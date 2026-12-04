@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 use crate::library::Library;
+use crate::stacks::Alcance;
 use crate::timeline::DATE;
 
 /// Longitud máxima del nombre de una etiqueta, en caracteres.
@@ -194,9 +195,16 @@ impl Library {
     /// Pone la etiqueta `tag` a las fotos `ids` en una transacción. Devuelve
     /// las que no la tenían, en el orden recibido y sin repetir, para
     /// «Deshacer». Los ids que no existen se ignoran.
+    /// Con las pilas enteras.
     pub fn add_tag(&mut self, ids: &[i64], tag: i64) -> Result<Vec<i64>> {
+        self.add_tag_in(ids, tag, Alcance::Pila)
+    }
+
+    /// Como [`Library::add_tag`], con el [`Alcance`] a elegir.
+    pub fn add_tag_in(&mut self, ids: &[i64], tag: i64, alcance: Alcance) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
         self.change_tag(
-            ids,
+            &ids,
             tag,
             "INSERT OR IGNORE INTO photo_tags (photo_id, tag_id)
              SELECT id, ?2 FROM photos WHERE id = ?1",
@@ -205,9 +213,16 @@ impl Library {
 
     /// Quita la etiqueta `tag` a las fotos `ids` en una transacción. Devuelve
     /// las que la tenían, para «Deshacer».
+    /// Con las pilas enteras.
     pub fn remove_tag(&mut self, ids: &[i64], tag: i64) -> Result<Vec<i64>> {
+        self.remove_tag_in(ids, tag, Alcance::Pila)
+    }
+
+    /// Como [`Library::remove_tag`], con el [`Alcance`] a elegir.
+    pub fn remove_tag_in(&mut self, ids: &[i64], tag: i64, alcance: Alcance) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
         self.change_tag(
-            ids,
+            &ids,
             tag,
             "DELETE FROM photo_tags WHERE photo_id = ?1 AND tag_id = ?2",
         )
@@ -242,7 +257,14 @@ impl Library {
 
     /// Cuántas de las fotos `ids` tiene cada etiqueta. Solo salen las
     /// etiquetas que tiene alguna; las demás no las tiene ninguna.
+    /// Con las pilas enteras.
     pub fn tag_usage(&self, ids: &[i64]) -> Result<Vec<TagUsage>> {
+        self.tag_usage_in(ids, Alcance::Pila)
+    }
+
+    /// Como [`Library::tag_usage`], con el [`Alcance`] a elegir.
+    pub fn tag_usage_in(&self, ids: &[i64], alcance: Alcance) -> Result<Vec<TagUsage>> {
+        let ids = self.resolver(ids, alcance)?;
         // La selección va a una tabla temporal, que vive en memoria y no
         // toca el archivo de la biblioteca.
         self.conn.execute_batch(
@@ -253,7 +275,7 @@ impl Library {
             let mut insert = self
                 .conn
                 .prepare("INSERT OR IGNORE INTO temp.tag_usage_ids (id) VALUES (?1)")?;
-            for &id in ids {
+            for &id in &ids {
                 insert.execute([id])?;
             }
         }

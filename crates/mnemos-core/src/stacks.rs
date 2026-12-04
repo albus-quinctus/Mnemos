@@ -21,6 +21,19 @@ use crate::files::unix_secs;
 use crate::library::Library;
 use crate::timeline::DATE;
 
+/// Sobre qué fotos actúa una acción por lotes cuando alguna está en una pila
+/// (spec 023).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Alcance {
+    /// La tarjeta entera: la acción toca todas las fotos de las pilas de los
+    /// ids recibidos (por defecto, lo que pasa en la cuadrícula).
+    #[default]
+    Pila,
+    /// Solo las fotos recibidas (vista de la pila y visor).
+    Foto,
+}
+
 /// De dónde salió una pila. Se enseña en la tarjeta y en Detalles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum StackKind {
@@ -241,6 +254,15 @@ impl Library {
     /// sobre tarjetas de la cuadrícula. Conserva el orden y no repite.
     pub fn expand_stacks(&self, ids: &[i64]) -> Result<Vec<i64>> {
         expand(&self.conn, ids)
+    }
+
+    /// Las fotos que toca una acción sobre `ids` con ese `alcance`: con
+    /// `Pila`, todas las de sus pilas; con `Foto`, las mismas `ids`.
+    pub(crate) fn resolver(&self, ids: &[i64], alcance: Alcance) -> Result<Vec<i64>> {
+        match alcance {
+            Alcance::Pila => expand(&self.conn, ids),
+            Alcance::Foto => Ok(ids.to_vec()),
+        }
     }
 }
 

@@ -27,6 +27,7 @@ use crate::error::{Error, Result};
 use crate::files::unix_secs;
 use crate::library::{Library, ORIGINALS_DIR};
 use crate::paths::RelPath;
+use crate::stacks::Alcance;
 use crate::thumbnails::thumbnail_rel_path;
 
 /// Días que pasa una foto en la Papelera antes de eliminarse para siempre.
@@ -101,20 +102,41 @@ enum Removed {
 impl Library {
     /// Envía a la Papelera las fotos `ids`. No toca los archivos: solo guarda
     /// la fecha de envío. Una foto que ya estaba conserva su fecha. Los ids
-    /// que no existen se ignoran.
+    /// que no existen se ignoran. Se lleva las pilas enteras.
     pub fn send_to_trash(&mut self, ids: &[i64]) -> Result<Vec<i64>> {
+        self.send_to_trash_in(ids, Alcance::Pila)
+    }
+
+    /// Como [`Library::send_to_trash`], con el [`Alcance`] a elegir. Con
+    /// `Foto` todavía no saca la foto de su pila (tarea 6b): por eso no es
+    /// pública.
+    pub(crate) fn send_to_trash_in(&mut self, ids: &[i64], alcance: Alcance) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
         self.update_each(
-            ids,
+            &ids,
             "UPDATE photos SET trashed_at = ?2 WHERE id = ?1 AND trashed_at IS NULL",
             Some(unix_secs(SystemTime::now())),
         )
     }
 
     /// Saca de la Papelera las fotos `ids`. Vuelven con su favorito, su
-    /// archivo y su edición, que no se tocaron al enviarlas.
+    /// archivo y su edición, que no se tocaron al enviarlas. Saca las pilas
+    /// enteras.
     pub fn restore_from_trash(&mut self, ids: &[i64]) -> Result<Vec<i64>> {
+        self.restore_from_trash_in(ids, Alcance::Pila)
+    }
+
+    /// Como [`Library::restore_from_trash`], con el [`Alcance`] a elegir. Con
+    /// `Foto` todavía no saca la foto de su pila (tarea 6b): por eso no es
+    /// pública.
+    pub(crate) fn restore_from_trash_in(
+        &mut self,
+        ids: &[i64],
+        alcance: Alcance,
+    ) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
         self.update_each(
-            ids,
+            &ids,
             "UPDATE photos SET trashed_at = NULL WHERE id = ?1 AND trashed_at IS NOT NULL",
             None,
         )
@@ -128,13 +150,28 @@ impl Library {
     /// fecha), o que no se puede borrar, se queda en la Papelera y sale en
     /// `failed`. Si el disco deja de estar a mitad, para con un error: lo ya
     /// eliminado queda eliminado y el resto sigue en la Papelera.
+    ///
+    /// Actúa sobre las pilas enteras, pero solo borra las fotos que están en
+    /// la Papelera: un miembro de la pila que no esté en ella se queda como
+    /// está.
     pub fn delete_permanently(
         &mut self,
         ids: &[i64],
+        progress: impl FnMut(usize, usize),
+    ) -> Result<DeleteReport> {
+        self.delete_permanently_in(ids, Alcance::Pila, progress)
+    }
+
+    /// Como [`Library::delete_permanently`], con el [`Alcance`] a elegir.
+    pub fn delete_permanently_in(
+        &mut self,
+        ids: &[i64],
+        alcance: Alcance,
         mut progress: impl FnMut(usize, usize),
     ) -> Result<DeleteReport> {
         self.check_disk()?;
-        let photos = self.trashed_photos(ids)?;
+        let ids = self.resolver(ids, alcance)?;
+        let photos = self.trashed_photos(&ids)?;
         let total = photos.len();
         let mut report = DeleteReport::default();
         for (done, photo) in photos.into_iter().enumerate() {
@@ -191,7 +228,9 @@ impl Library {
         let report = if expired.is_empty() {
             DeleteReport::default()
         } else {
-            self.delete_permanently(&expired, progress)?
+            // Sin expandir las pilas: solo se borra lo que ya caducó, aunque
+            // otra foto de su pila lleve menos tiempo en la Papelera.
+            self.delete_permanently_in(&expired, Alcance::Foto, progress)?
         };
         // La última apertura nunca va hacia atrás: un equipo con la fecha
         // retrasada no debe desactivar la comprobación para los demás.

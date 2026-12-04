@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::error::{Error, Result};
 use crate::files::unix_secs;
 use crate::library::Library;
+use crate::stacks::Alcance;
 
 /// Longitud máxima del nombre de un álbum, en caracteres.
 pub const MAX_ALBUM_NAME: usize = 100;
@@ -147,14 +148,38 @@ impl Library {
     /// Devuelve las que no estaban, en el orden recibido y sin repetir. Los
     /// ids que no existen se ignoran. Si cambia algo, el álbum sube arriba
     /// en la pantalla Álbumes.
+    /// Con las pilas enteras.
     pub fn add_to_album(&mut self, album: i64, ids: &[i64]) -> Result<Vec<i64>> {
-        self.change_album(album, ids, true)
+        self.add_to_album_in(album, ids, Alcance::Pila)
+    }
+
+    /// Como [`Library::add_to_album`], con el [`Alcance`] a elegir.
+    pub fn add_to_album_in(
+        &mut self,
+        album: i64,
+        ids: &[i64],
+        alcance: Alcance,
+    ) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
+        self.change_album(album, &ids, true)
     }
 
     /// Quita las fotos `ids` del álbum `album` (no de la biblioteca) en una
     /// transacción. Devuelve las que estaban, para «Deshacer».
+    /// Con las pilas enteras.
     pub fn remove_from_album(&mut self, album: i64, ids: &[i64]) -> Result<Vec<i64>> {
-        self.change_album(album, ids, false)
+        self.remove_from_album_in(album, ids, Alcance::Pila)
+    }
+
+    /// Como [`Library::remove_from_album`], con el [`Alcance`] a elegir.
+    pub fn remove_from_album_in(
+        &mut self,
+        album: i64,
+        ids: &[i64],
+        alcance: Alcance,
+    ) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
+        self.change_album(album, &ids, false)
     }
 
     fn change_album(&mut self, album: i64, ids: &[i64], add: bool) -> Result<Vec<i64>> {
