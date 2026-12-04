@@ -358,6 +358,8 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
        (portada, la copia); pruebas con original suelto y ya apilado.
 8. [ ] Tauri: comandos nuevos, argumento `alcance`, agrupación al abrir una
        biblioteca con fotos pendientes (en segundo plano); pruebas.
+       (8a hecha: agrupación al abrir y comandos de pilas; falta el argumento
+       `alcance`, que espera la tarea 6.)
 9. [ ] Interfaz: insignia en la cuadrícula, recuento «(7 fotos)» en la barra
        de selección, «Apilar» y «Desapilar», avisos; pruebas.
 10. [ ] Interfaz: tira del visor, `Mayús` + flechas, `S`, «Abrir pila», línea
