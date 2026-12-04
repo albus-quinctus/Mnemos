@@ -365,7 +365,12 @@ Comprobar
 9. [ ] Núcleo: migración 0017 y `verify` con cancelar, retomar y las tres
        listas.
        (9a hecha: migración 0017 y verify con dañados, que faltan, cancelar y retomar; falta «Que sobran», prueba de originales y medida)
-10. [ ] Línea de órdenes: `mnemos verificar` con progreso y resumen.
+10. [x] Línea de órdenes: `mnemos verificar` con progreso y resumen.
+       (hecha: `verificar <biblioteca> [--de-nuevo]`, progreso en una línea en
+       terminal, resumen con las tres listas (20 rutas como mucho), código 1
+       con dañados, que faltan o errores. Sin `Ctrl+C` propio: no hay manejo
+       de señales ni crate disponible sin red; la vuelta se guarda foto a
+       foto y se retoma al relanzar)
 
 Interfaz
 11. [ ] Diseño: capturas en claro y oscuro para aprobar.
