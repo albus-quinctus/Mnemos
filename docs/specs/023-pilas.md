@@ -356,6 +356,8 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
        papelera (con eliminar para siempre y vaciado), álbumes, etiquetas y
        exportar; salir de la pila al archivar o tirar una sola foto;
        deshacer; pruebas de cada fila de la tabla.
+       (6a hecha: Alcance y acciones con alcance pila; falta sacar de la pila
+       con alcance foto y deshacer)
 7. [x] `mnemos-core`: «Guardar como copia» apila la copia con su original
        (portada, la copia); pruebas con original suelto y ya apilado.
        (Hecho en `copies.rs`, dentro de la transacción de la copia. Original
