@@ -13,14 +13,15 @@ use std::time::{Duration, SystemTime};
 
 use mnemos_imaging::recipe::Geometry;
 use mnemos_imaging::{CopyFormat, EditedCopy, ThumbnailError};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::error::{Error, Result};
-use crate::files::hash_file;
+use crate::files::{hash_file, unix_secs};
 use crate::import::numbered_name;
 use crate::index::{MediaProps, NewPhoto, insert_photo};
 use crate::library::{DATA_DIR, Library, TMP_DIR};
 use crate::paths::RelPath;
+use crate::stacks::{StackKind, refresh};
 use crate::taken::Taken;
 
 /// Datos del original que pasan a la copia, además de la fecha de
@@ -39,6 +40,12 @@ impl Library {
     /// dimensiones nuevas). Toma del original la fecha de captura y su
     /// origen, la fecha de modificación, la descripción, la ubicación y el
     /// favorito. El original y su receta no cambian.
+    ///
+    /// La copia se apila con su original en la misma transacción y pasa a
+    /// ser la portada: entra en la pila del original si la tiene (sin
+    /// cambiar su tipo) o forma con él una pila «Editada». Si el original
+    /// está archivado o en la Papelera, la copia queda suelta. No hay un
+    /// deshacer propio: desapilar deja la copia suelta.
     pub fn save_edit_as_copy(&mut self, id: i64, geometry: &Geometry) -> Result<i64> {
         geometry.check()?;
         let (rel_path, orientation, modified) = self
@@ -125,9 +132,55 @@ impl Library {
             params![copy_id, original_id],
         )?;
         crate::tags::copy_tags(&tx, original_id, copy_id)?;
+        stack_with_copy(&tx, original_id, copy_id)?;
         tx.commit()?;
         Ok(copy_id)
     }
+}
+
+/// Apila la copia con su original y la deja de portada. Si el original ya
+/// está en una pila, la copia entra en ella (el tipo de la pila no cambia);
+/// si va suelto, nace una pila «Editada». Un original archivado o en la
+/// Papelera no se apila. Es una acción explícita del usuario, así que
+/// cuenta aunque el original esté fuera de la agrupación automática
+/// (`stack_manual`), que no se toca. La copia se marca como examinada y no
+/// manual para que la agrupación automática la deje donde está.
+fn stack_with_copy(tx: &Transaction<'_>, original_id: i64, copy_id: i64) -> Result<()> {
+    let (stack, in_place): (Option<i64>, bool) = tx.query_row(
+        "SELECT stack_id, archived_at IS NULL AND trashed_at IS NULL
+         FROM photos WHERE id = ?1",
+        [original_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let now = unix_secs(SystemTime::now());
+    tx.execute(
+        "UPDATE photos SET stack_auto_at = ?2, stack_manual = 0 WHERE id = ?1",
+        params![copy_id, now],
+    )?;
+    if !in_place {
+        return Ok(());
+    }
+    let stack = match stack {
+        Some(stack) => {
+            tx.execute(
+                "UPDATE stacks SET cover_id = ?2 WHERE id = ?1",
+                params![stack, copy_id],
+            )?;
+            stack
+        }
+        None => {
+            tx.execute(
+                "INSERT INTO stacks (cover_id, kind, created_at) VALUES (?1, ?2, ?3)",
+                params![copy_id, StackKind::Edited.as_sql(), now],
+            )?;
+            tx.last_insert_rowid()
+        }
+    };
+    tx.execute(
+        "UPDATE photos SET stack_id = ?1 WHERE id IN (?2, ?3)",
+        params![stack, original_id, copy_id],
+    )?;
+    refresh(tx, stack)
 }
 
 /// Nombre y extensión de la copia: los del original si el formato no
@@ -177,9 +230,9 @@ mod tests {
 
     use super::*;
     use crate::edits::recipe_rel_path;
-    use crate::files::unix_secs;
     use crate::index::tests::set_mtime;
     use crate::library::ORIGINALS_DIR;
+    use crate::stacks::invariant_violations;
 
     // 2023-11-14 22:13:20 UTC
     const NOV_2023: u64 = 1_700_000_000;
@@ -284,6 +337,193 @@ mod tests {
                 },
             )
             .unwrap()
+    }
+
+    /// Añade una segunda foto, `IMG_9999.jpg`, y devuelve su id.
+    fn otra_foto(s: &mut Setup) -> i64 {
+        let path = s.folder().join("IMG_9999.jpg");
+        image::RgbImage::from_fn(300, 200, |x, y| {
+            image::Rgb([(y % 256) as u8, (x % 256) as u8, 7])
+        })
+        .save_with_format(&path, image::ImageFormat::Jpeg)
+        .unwrap();
+        set_mtime(&path, NOV_2023 + 60);
+        s.lib.index().unwrap();
+        s.lib
+            .connection()
+            .query_row(
+                "SELECT id FROM photos WHERE rel_path LIKE '%IMG_9999.jpg'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    type Pila = (Option<i64>, bool, bool);
+
+    /// Pila, escondida y manual de una foto.
+    fn pila(s: &Setup, id: i64) -> Pila {
+        s.lib
+            .connection()
+            .query_row(
+                "SELECT stack_id, stack_hidden, stack_manual FROM photos WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+    }
+
+    fn pilas(s: &Setup) -> Vec<(i64, i64, String)> {
+        let mut stmt = s
+            .lib
+            .connection()
+            .prepare("SELECT id, cover_id, kind FROM stacks ORDER BY id")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn sin_incumplimientos(s: &Setup) {
+        assert_eq!(
+            invariant_violations(s.lib.connection()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn copia_de_foto_suelta_crea_pila_editada_con_la_copia_de_portada() {
+        let mut s = setup("IMG_1234.jpg", image::ImageFormat::Jpeg);
+        let copia = s.lib.save_edit_as_copy(s.id, &giro()).unwrap();
+
+        let stacks = pilas(&s);
+        assert_eq!(stacks.len(), 1);
+        let (stack, cover, kind) = stacks[0].clone();
+        assert_eq!((cover, kind.as_str()), (copia, "editada"));
+        assert_eq!(pila(&s, copia), (Some(stack), false, false));
+        assert_eq!(pila(&s, s.id), (Some(stack), true, false));
+        let auto: Option<i64> = s
+            .lib
+            .connection()
+            .query_row(
+                "SELECT stack_auto_at FROM photos WHERE id = ?1",
+                [copia],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(auto.is_some());
+        sin_incumplimientos(&s);
+    }
+
+    #[test]
+    fn copia_de_foto_apilada_entra_en_su_pila_y_es_portada() {
+        let mut s = setup("IMG_1234.jpg", image::ImageFormat::Jpeg);
+        let otra = otra_foto(&mut s);
+        s.lib.stack_photos(&[s.id, otra]).unwrap();
+        s.lib.set_stack_cover(s.id).unwrap();
+        let antes = pilas(&s);
+        assert_eq!(antes.len(), 1);
+
+        let copia = s.lib.save_edit_as_copy(s.id, &giro()).unwrap();
+
+        let despues = pilas(&s);
+        assert_eq!(despues.len(), 1, "no nace otra pila");
+        assert_eq!(despues[0], (antes[0].0, copia, "manual".to_string()));
+        let stack = Some(antes[0].0);
+        assert_eq!(pila(&s, copia), (stack, false, false));
+        assert_eq!(
+            pila(&s, s.id),
+            (stack, true, true),
+            "su stack_manual no cambia"
+        );
+        assert_eq!(pila(&s, otra), (stack, true, true));
+        sin_incumplimientos(&s);
+    }
+
+    #[test]
+    fn copia_de_foto_oculta_en_una_pila() {
+        let mut s = setup("IMG_1234.jpg", image::ImageFormat::Jpeg);
+        let otra = otra_foto(&mut s);
+        s.lib.stack_photos(&[s.id, otra]).unwrap();
+        s.lib.set_stack_cover(otra).unwrap();
+        assert!(pila(&s, s.id).1, "el original está oculto");
+
+        let copia = s.lib.save_edit_as_copy(s.id, &giro()).unwrap();
+
+        let stacks = pilas(&s);
+        assert_eq!(stacks.len(), 1);
+        assert_eq!(stacks[0].1, copia);
+        let stack = Some(stacks[0].0);
+        assert_eq!(pila(&s, copia), (stack, false, false));
+        assert_eq!(pila(&s, s.id), (stack, true, true));
+        assert_eq!(pila(&s, otra), (stack, true, true));
+        sin_incumplimientos(&s);
+    }
+
+    #[test]
+    fn copia_de_una_copia_va_a_la_misma_pila() {
+        let mut s = setup("IMG_1234.jpg", image::ImageFormat::Jpeg);
+        let primera = s.lib.save_edit_as_copy(s.id, &giro()).unwrap();
+        let segunda = s.lib.save_edit_as_copy(primera, &giro()).unwrap();
+
+        let stacks = pilas(&s);
+        assert_eq!(stacks.len(), 1);
+        assert_eq!((stacks[0].1, stacks[0].2.as_str()), (segunda, "editada"));
+        let mut miembros = s.lib.stack_members(stacks[0].0).unwrap();
+        miembros.sort();
+        assert_eq!(miembros, [s.id, primera, segunda]);
+        assert!(!pila(&s, segunda).1);
+        assert!(pila(&s, primera).1 && pila(&s, s.id).1);
+        sin_incumplimientos(&s);
+    }
+
+    #[test]
+    fn index_y_auto_stack_no_deshacen_la_pila() {
+        let mut s = setup("IMG_1234.jpg", image::ImageFormat::Jpeg);
+        s.lib.save_edit_as_copy(s.id, &giro()).unwrap();
+        let antes = pilas(&s);
+        let fotos =
+            |s: &Setup| -> Vec<(i64, Pila)> { (1..=2).map(|id| (id, pila(s, id))).collect() };
+        let estado = fotos(&s);
+
+        s.lib.index().unwrap();
+        s.lib.auto_stack_pending().unwrap();
+
+        assert_eq!(pilas(&s), antes);
+        assert_eq!(fotos(&s), estado);
+        sin_incumplimientos(&s);
+    }
+
+    #[test]
+    fn copia_de_foto_archivada_queda_suelta() {
+        let mut s = setup("IMG_1234.jpg", image::ImageFormat::Jpeg);
+        s.lib
+            .connection()
+            .execute("UPDATE photos SET archived_at = 1700000500", [])
+            .unwrap();
+
+        let copia = s.lib.save_edit_as_copy(s.id, &giro()).unwrap();
+
+        assert!(pilas(&s).is_empty());
+        assert_eq!(pila(&s, copia), (None, false, false));
+        assert_eq!(pila(&s, s.id), (None, false, false));
+        sin_incumplimientos(&s);
+    }
+
+    #[test]
+    fn desapilar_deja_la_copia_suelta() {
+        let mut s = setup("IMG_1234.jpg", image::ImageFormat::Jpeg);
+        let copia = s.lib.save_edit_as_copy(s.id, &giro()).unwrap();
+        let stack = pilas(&s)[0].0;
+
+        s.lib.unstack(&[stack]).unwrap();
+
+        assert!(pilas(&s).is_empty());
+        assert_eq!(pila(&s, copia).0, None);
+        assert_eq!(pila(&s, s.id).0, None);
+        assert!(!pila(&s, copia).1 && !pila(&s, s.id).1);
+        sin_incumplimientos(&s);
     }
 
     #[test]
@@ -395,6 +635,10 @@ mod tests {
                 .collect()
         };
         assert_eq!(nombres(copy_id), ["Abuela", "Playa"]);
+        // La búsqueda solo enseña la portada de una pila: se desapila para
+        // comprobar que las dos fotos llevan la etiqueta.
+        let stack = pilas(&s)[0].0;
+        s.lib.unstack(&[stack]).unwrap();
         let mut encontradas: Vec<i64> = s
             .lib
             .search_page(&crate::SearchQuery::parse("abuela"), None, 10)
@@ -468,6 +712,8 @@ mod tests {
         assert_eq!(s.count(), 1);
         assert!(s.tmp_is_empty());
         assert_eq!(file_state(&s.folder().join("IMG_1234.jpg")), before);
+        assert!(pilas(&s).is_empty(), "no queda ninguna pila nueva");
+        sin_incumplimientos(&s);
     }
 
     #[test]
