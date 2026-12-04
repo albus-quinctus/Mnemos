@@ -22,7 +22,7 @@ Orden acordado el 23 nov. Los números de migración están reservados para que 
 
 Sesión del 4 dic: fusionados en `develop` #155, #157, #158, #159, #161, #162, #164, #165, #166, #168, #169, #170, #171, #172 y #174. Quedan abiertos para Paulo los de Tauri (#160, #163, #167, #173) y este de documentación. Las migraciones se aplican por posición, no por número: hoy el orden en `MIGRATIONS` es 0001…0016, 0019, 0018, 0017.
 
-**Siguiente paso:** revisar y fusionar #160, #163, #167 y #173 (en ese orden: #173 va encima de #167), aprobar las capturas y empezar la interfaz de 022, 023 y 024.
+**Siguiente paso:** revisar y fusionar #160, #163, #167 y #173 (en ese orden: #163 va encima de #160 y #173 encima de #167), aprobar las capturas y empezar la interfaz de 022, 023 y 024.
 
 Decisiones de Paulo (23 nov): 7 copias diarias de la base; las acciones sobre una pila afectan a toda la pila; «Guardar como copia» apila la copia con su original; las palabras clave del XMP se importan como etiquetas; estrellas en las miniaturas.
 
