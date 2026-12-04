@@ -14,13 +14,25 @@ use std::time::SystemTime;
 use crate::error::Result;
 use crate::files::unix_secs;
 use crate::library::Library;
+use crate::stacks::Alcance;
 
 impl Library {
     /// Añade a Favoritos (`true`) o quita de Favoritos (`false`) las fotos
-    /// `ids`. Los ids que no existen se ignoran.
+    /// `ids` y las de sus pilas. Los ids que no existen se ignoran.
     pub fn set_favorite(&mut self, ids: &[i64], favorite: bool) -> Result<Vec<i64>> {
+        self.set_favorite_in(ids, favorite, Alcance::Pila)
+    }
+
+    /// Como [`Library::set_favorite`], con el [`Alcance`] a elegir.
+    pub fn set_favorite_in(
+        &mut self,
+        ids: &[i64],
+        favorite: bool,
+        alcance: Alcance,
+    ) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
         self.update_each(
-            ids,
+            &ids,
             "UPDATE photos SET favorite = ?2 WHERE id = ?1 AND favorite <> ?2",
             Some(i64::from(favorite)),
         )
@@ -28,8 +40,22 @@ impl Library {
 
     /// Archiva (`true`) o desarchiva (`false`) las fotos `ids`. Una foto ya
     /// archivada conserva su fecha de archivo. Los ids que no existen se
-    /// ignoran.
+    /// ignoran. Actúa sobre las pilas enteras.
     pub fn set_archived(&mut self, ids: &[i64], archived: bool) -> Result<Vec<i64>> {
+        self.set_archived_in(ids, archived, Alcance::Pila)
+    }
+
+    /// Como [`Library::set_archived`], con el [`Alcance`] a elegir. Con
+    /// `Foto` todavía no saca la foto de su pila (tarea 6b): por eso no es
+    /// pública.
+    pub(crate) fn set_archived_in(
+        &mut self,
+        ids: &[i64],
+        archived: bool,
+        alcance: Alcance,
+    ) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
+        let ids = ids.as_slice();
         if archived {
             self.update_each(
                 ids,

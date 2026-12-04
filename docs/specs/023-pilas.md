@@ -345,15 +345,19 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
        pruebas con nombres repetidos, mayúsculas y fechas lejanas.
 4. [x] `mnemos-core`: reglas 3 y 4 (ráfagas por nombre y por cámara y
        segundo); pruebas con nombres de Pixel, Samsung, iPhone y cámaras.
-5. [ ] `mnemos-core`: `Filter` con la regla de pilas en todas las vistas y la
+5. [x] `mnemos-core`: `Filter` con la regla de pilas en todas las vistas y la
        búsqueda, `View::Stack`, `GridPhoto.stack`, meses y recuentos por
        tarjetas; medidas con 10 000 fotos en `docs/rendimiento.md`.
-      (5a hecha: regla de pilas en vistas, búsqueda, selección y
-      `GridPhoto.stack`; falta `View::Stack`, recuentos y medidas)
+       (Hecha en #159 y en este PR: regla de pilas, `GridPhoto.stack`,
+       `View::Stack` con `Filter.ascending`, recuentos por tarjetas de
+       álbumes, etiquetas, recuerdos, colecciones y panel de filtros, y
+       medidas: todo por debajo de 100 ms sin migración nueva.)
 6. [ ] `mnemos-core`: `Alcance` y `expand_stacks` en favoritos, archivo,
        papelera (con eliminar para siempre y vaciado), álbumes, etiquetas y
        exportar; salir de la pila al archivar o tirar una sola foto;
        deshacer; pruebas de cada fila de la tabla.
+       (6a hecha: Alcance y acciones con alcance pila; falta sacar de la pila
+       con alcance foto y deshacer)
 7. [x] `mnemos-core`: «Guardar como copia» apila la copia con su original
        (portada, la copia); pruebas con original suelto y ya apilado.
        (Hecho en `copies.rs`, dentro de la transacción de la copia. Original

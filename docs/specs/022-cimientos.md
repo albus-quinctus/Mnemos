@@ -368,7 +368,12 @@ Comprobar
        «Que sobran» (recorrido final, sin ocultos ni archivos del sistema, solo
        en una vuelta completa y sin guardarse), prueba de originales intactos
        y medida con 10 000 archivos en este PR.)
-10. [ ] Línea de órdenes: `mnemos verificar` con progreso y resumen.
+10. [x] Línea de órdenes: `mnemos verificar` con progreso y resumen.
+       (hecha: `verificar <biblioteca> [--de-nuevo]`, progreso en una línea en
+       terminal, resumen con las tres listas (20 rutas como mucho), código 1
+       con dañados, que faltan o errores. Sin `Ctrl+C` propio: no hay manejo
+       de señales ni crate disponible sin red; la vuelta se guarda foto a
+       foto y se retoma al relanzar)
 
 Interfaz
 11. [ ] Diseño: capturas en claro y oscuro para aprobar.

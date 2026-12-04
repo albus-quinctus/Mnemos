@@ -86,10 +86,12 @@ impl Library {
             sql: scope_sql,
             params: scope_params,
             order,
+            ascending,
         } = filter;
         let sql = sql(order);
+        let dir = if ascending { "ASC" } else { "DESC" };
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id FROM photos WHERE 1 {scope_sql} {sql} ORDER BY {order} DESC, id DESC"
+            "SELECT id FROM photos WHERE 1 {scope_sql} {sql} ORDER BY {order} {dir}, id {dir}"
         ))?;
         let ids = stmt
             .query_map(
