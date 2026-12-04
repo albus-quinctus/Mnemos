@@ -960,4 +960,160 @@ mod tests {
             vec![4]
         );
     }
+
+    // --- Alcance foto y deshacer (tarea 6b) ---
+
+    /// Estado de pilas más sitio de cada foto (archivada, en la Papelera).
+    fn estado_completo(lib: &Library) -> (Estado, Vec<(i64, bool, bool)>) {
+        let mut stmt = lib
+            .conn
+            .prepare(
+                "SELECT id, archived_at IS NOT NULL, trashed_at IS NOT NULL
+                 FROM photos ORDER BY id",
+            )
+            .unwrap();
+        let sitio = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        (estado(lib), sitio)
+    }
+
+    #[test]
+    fn con_foto_la_foto_sale_de_la_pila_y_la_pila_sigue() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        let movidas = lib.set_archived_in(&[1], true, Alcance::Foto).unwrap();
+        assert_eq!(movidas.changed, vec![1]);
+        assert_eq!(ids_where(&lib, "archived_at IS NOT NULL"), vec![1]);
+        assert_eq!(pila_de(&lib, 1), None);
+        assert_eq!(ids_where(&lib, "stack_manual = 1 AND id = 1"), vec![1]);
+        assert_eq!(lib.stack_members(pila).unwrap(), vec![3, 2]);
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn sacar_la_portada_pasa_la_portada_a_la_siguiente_por_fecha() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        assert_eq!(lib.stack_members(pila).unwrap()[0], 3);
+        lib.send_to_trash_in(&[3], Alcance::Foto).unwrap();
+        assert_eq!(ids_where(&lib, "trashed_at IS NOT NULL"), vec![3]);
+        // La más antigua de las que quedan.
+        assert_eq!(lib.stack_members(pila).unwrap(), vec![1, 2]);
+        assert_eq!(ids_where(&lib, "stack_hidden = 1"), vec![2]);
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn una_pila_de_dos_deja_de_ser_pila_al_sacar_una_foto() {
+        let (_dir, mut lib) = library(3);
+        lib.stack_photos(&[1, 2]).unwrap();
+        let pila = pila_de(&lib, 1).unwrap();
+        lib.set_archived_in(&[2], true, Alcance::Foto).unwrap();
+        assert!(!stack_exists(&lib.conn, pila).unwrap());
+        let (fotos, pilas) = estado(&lib);
+        assert!(pilas.is_empty());
+        assert!(fotos.iter().all(|f| f.1.is_none() && !f.2));
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn deshacer_movidas_deja_exactamente_el_estado_de_antes() {
+        let (_dir, mut lib, _) = pila_de_tres();
+        let antes = estado_completo(&lib);
+
+        // Sacar la portada de una pila de 3 al archivarla.
+        let movidas = lib.set_archived_in(&[3], true, Alcance::Foto).unwrap();
+        assert_ne!(estado_completo(&lib), antes);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), antes);
+        sin_problemas(&lib);
+
+        // Tirar una foto del medio.
+        let movidas = lib.send_to_trash_in(&[2], Alcance::Foto).unwrap();
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), antes);
+        sin_problemas(&lib);
+
+        // Con alcance pila.
+        let movidas = lib.send_to_trash_in(&[2], Alcance::Pila).unwrap();
+        assert_eq!(movidas.changed.len(), 3);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), antes);
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn deshacer_movidas_devuelve_una_pila_que_se_habia_deshecho() {
+        let (_dir, mut lib) = library(3);
+        lib.stack_photos(&[1, 2]).unwrap();
+        let antes = estado_completo(&lib);
+        let movidas = lib.send_to_trash_in(&[1], Alcance::Foto).unwrap();
+        assert!(estado(&lib).1.is_empty());
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), antes);
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn deshacer_con_alcance_pila_no_toca_fotos_de_fuera() {
+        let (_dir, mut lib) = library(6);
+        lib.stack_photos(&[1, 2, 3]).unwrap();
+        lib.stack_photos(&[5, 6]).unwrap();
+        // La 4 ya estaba archivada: no cambia con la acción ni con deshacer.
+        lib.set_archived(&[4], true).unwrap();
+        let antes = estado_completo(&lib);
+        let movidas = lib.set_archived_in(&[3], true, Alcance::Pila).unwrap();
+        assert_eq!(sorted(movidas.changed.clone()), vec![1, 2, 3]);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), antes);
+        assert_eq!(ids_where(&lib, "archived_at IS NOT NULL"), vec![4]);
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn con_foto_una_seleccion_que_cubre_la_pila_la_mueve_intacta() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        let antes = estado(&lib);
+        let movidas = lib
+            .set_archived_in(&[1, 2, 3], true, Alcance::Foto)
+            .unwrap();
+        assert_eq!(movidas.changed, vec![1, 2, 3]);
+        assert_eq!(ids_where(&lib, "archived_at IS NOT NULL"), vec![1, 2, 3]);
+        assert_eq!(estado(&lib), antes);
+        assert_eq!(lib.stack_members(pila).unwrap().len(), 3);
+        sin_problemas(&lib);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert!(ids_where(&lib, "archived_at IS NOT NULL").is_empty());
+        assert_eq!(estado(&lib), antes);
+    }
+
+    #[test]
+    fn desarchivar_y_restaurar_con_foto_sacan_la_foto_de_la_pila() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        lib.set_archived(&[1], true).unwrap();
+        let archivada = estado_completo(&lib);
+        let movidas = lib.set_archived_in(&[1], false, Alcance::Foto).unwrap();
+        assert_eq!(movidas.changed, vec![1]);
+        assert_eq!(ids_where(&lib, "archived_at IS NOT NULL"), vec![2, 3]);
+        assert_eq!(pila_de(&lib, 1), None);
+        assert_eq!(lib.stack_members(pila).unwrap(), vec![3, 2]);
+        sin_problemas(&lib);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), archivada);
+        sin_problemas(&lib);
+
+        let (_dir, mut lib, pila) = pila_de_tres();
+        lib.send_to_trash(&[1]).unwrap();
+        let en_papelera = estado_completo(&lib);
+        let movidas = lib.restore_from_trash_in(&[2], Alcance::Foto).unwrap();
+        assert_eq!(movidas.changed, vec![2]);
+        assert_eq!(ids_where(&lib, "trashed_at IS NOT NULL"), vec![1, 3]);
+        assert_eq!(pila_de(&lib, 2), None);
+        assert_eq!(lib.stack_members(pila).unwrap(), vec![3, 1]);
+        sin_problemas(&lib);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), en_papelera);
+        sin_problemas(&lib);
+    }
 }
