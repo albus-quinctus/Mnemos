@@ -27,7 +27,7 @@ use crate::error::{Error, Result};
 use crate::files::unix_secs;
 use crate::library::{Library, ORIGINALS_DIR};
 use crate::paths::RelPath;
-use crate::stacks::Alcance;
+use crate::stacks::{Alcance, refresh};
 use crate::thumbnails::thumbnail_rel_path;
 
 /// Días que pasa una foto en la Papelera antes de eliminarse para siempre.
@@ -342,14 +342,24 @@ impl Library {
         Ok(photos)
     }
 
-    /// Borra la fila de una foto ya sin archivo, con su entrada de búsqueda;
+    /// Borra la fila de una foto ya sin archivo, con su entrada de búsqueda y
+    /// rehaciendo su pila;
     /// sus álbumes y etiquetas se van con ella (`ON DELETE CASCADE`). Si
     /// ninguna otra foto tiene su huella, borra también su receta y sus
     /// miniaturas, que solo eran suyas.
     fn forget_photo(&mut self, photo: &Trashed) -> Result<()> {
         let tx = self.conn.transaction()?;
+        let stack: Option<i64> = tx.query_row(
+            "SELECT stack_id FROM photos WHERE id = ?1",
+            [photo.id],
+            |r| r.get(0),
+        )?;
         tx.execute("DELETE FROM photo_search WHERE rowid = ?1", [photo.id])?;
         tx.execute("DELETE FROM photos WHERE id = ?1", [photo.id])?;
+        // La pila no puede quedarse con la portada borrada ni con una sola foto.
+        if let Some(stack) = stack {
+            refresh(&tx, stack)?;
+        }
         let orphan = match &photo.hash {
             Some(hash) => {
                 let others: i64 = tx.query_row(
