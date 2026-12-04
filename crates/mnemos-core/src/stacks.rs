@@ -13,7 +13,7 @@
 use std::collections::HashSet;
 use std::time::SystemTime;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
@@ -199,44 +199,7 @@ impl Library {
     /// Deja las pilas y las fotos que tocó un cambio como estaban antes de él.
     pub fn restore_stacks(&mut self, undo: &StackUndo) -> Result<()> {
         let tx = self.conn.transaction()?;
-        for &stack in &undo.created {
-            tx.execute(
-                "UPDATE photos SET stack_id = NULL, stack_hidden = 0 WHERE stack_id = ?1",
-                [stack],
-            )?;
-            tx.execute("DELETE FROM stacks WHERE id = ?1", [stack])?;
-        }
-        for s in &undo.stacks {
-            let updated = tx.execute(
-                "UPDATE stacks SET cover_id = ?2, kind = ?3, created_at = ?4 WHERE id = ?1",
-                params![s.id, s.cover_id, s.kind.as_sql(), s.created_at],
-            )?;
-            if updated == 0 {
-                tx.execute(
-                    "INSERT INTO stacks (id, cover_id, kind, created_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![s.id, s.cover_id, s.kind.as_sql(), s.created_at],
-                )?;
-            }
-        }
-        // Las pilas en las que están ahora las fotos, para rehacerlas después.
-        let mut touched: HashSet<i64> = undo.stacks.iter().map(|s| s.id).collect();
-        {
-            let mut put = tx.prepare(
-                "UPDATE photos SET stack_id = ?2, stack_hidden = 0, stack_manual = ?3
-                 WHERE id = ?1",
-            )?;
-            for p in &undo.photos {
-                if let Some(now) = stack_of(&tx, p.id)? {
-                    touched.insert(now);
-                }
-                put.execute(params![p.id, p.stack_id, p.stack_manual])?;
-            }
-        }
-        for stack in touched {
-            if stack_exists(&tx, stack)? {
-                refresh(&tx, stack)?;
-            }
-        }
+        restore_stacks_tx(&tx, undo)?;
         tx.commit()?;
         Ok(())
     }
@@ -261,6 +224,50 @@ impl Library {
     pub(crate) fn resolver(&self, ids: &[i64], alcance: Alcance) -> Result<Vec<i64>> {
         resolver_en(&self.conn, ids, alcance)
     }
+}
+
+/// Lo que hace [`Library::restore_stacks`], dentro de la transacción de quien
+/// llama.
+pub(crate) fn restore_stacks_tx(tx: &Transaction, undo: &StackUndo) -> Result<()> {
+    for &stack in &undo.created {
+        tx.execute(
+            "UPDATE photos SET stack_id = NULL, stack_hidden = 0 WHERE stack_id = ?1",
+            [stack],
+        )?;
+        tx.execute("DELETE FROM stacks WHERE id = ?1", [stack])?;
+    }
+    for s in &undo.stacks {
+        let updated = tx.execute(
+            "UPDATE stacks SET cover_id = ?2, kind = ?3, created_at = ?4 WHERE id = ?1",
+            params![s.id, s.cover_id, s.kind.as_sql(), s.created_at],
+        )?;
+        if updated == 0 {
+            tx.execute(
+                "INSERT INTO stacks (id, cover_id, kind, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![s.id, s.cover_id, s.kind.as_sql(), s.created_at],
+            )?;
+        }
+    }
+    // Las pilas en las que están ahora las fotos, para rehacerlas después.
+    let mut touched: HashSet<i64> = undo.stacks.iter().map(|s| s.id).collect();
+    {
+        let mut put = tx.prepare(
+            "UPDATE photos SET stack_id = ?2, stack_hidden = 0, stack_manual = ?3
+                 WHERE id = ?1",
+        )?;
+        for p in &undo.photos {
+            if let Some(now) = stack_of(tx, p.id)? {
+                touched.insert(now);
+            }
+            put.execute(params![p.id, p.stack_id, p.stack_manual])?;
+        }
+    }
+    for stack in touched {
+        if stack_exists(tx, stack)? {
+            refresh(tx, stack)?;
+        }
+    }
+    Ok(())
 }
 
 /// Las fotos que toca una acción sobre `ids` con ese `alcance`, dentro de la

@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::files::unix_secs;
 use crate::library::Library;
-use crate::stacks::{Alcance, StackUndo, resolver_en, sacar_de_sus_pilas};
+use crate::stacks::{Alcance, StackUndo, resolver_en, restore_stacks_tx, sacar_de_sus_pilas};
 
 impl Library {
     /// Añade a Favoritos (`true`) o quita de Favoritos (`false`) las fotos
@@ -79,6 +79,22 @@ impl Library {
         Ok(movidas)
     }
 
+    /// Aplica la acción contraria a la que hizo `movidas`, solo sobre las
+    /// fotos que cambiaron, y deja las pilas como estaban antes. Todo en una
+    /// sola transacción.
+    pub fn deshacer_movidas(&mut self, movidas: &Movidas) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        mover_tx(
+            &tx,
+            &movidas.changed,
+            Alcance::Foto,
+            movidas.movimiento.contrario(),
+        )?;
+        restore_stacks_tx(&tx, &movidas.pilas)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Ejecuta `sql` (con `?1` = id y, si hay `value`, `?2`) para cada id dentro de
     /// una transacción. Una fila por sentencia evita el límite de parámetros
     /// de SQLite con selecciones de decenas de miles de fotos.
@@ -106,6 +122,16 @@ pub enum Movimiento {
 }
 
 impl Movimiento {
+    /// La acción que lo deshace.
+    fn contrario(self) -> Self {
+        match self {
+            Self::Archivar => Self::Desarchivar,
+            Self::Desarchivar => Self::Archivar,
+            Self::Papelera => Self::Restaurar,
+            Self::Restaurar => Self::Papelera,
+        }
+    }
+
     fn sql(self) -> (&'static str, Option<i64>) {
         match self {
             Self::Archivar => (
