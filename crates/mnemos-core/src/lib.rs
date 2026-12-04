@@ -33,6 +33,7 @@ mod takeout;
 pub mod thumbnails;
 pub mod timeline;
 pub mod trash;
+pub mod verify;
 
 pub use albums::{Album, MAX_ALBUM_NAME};
 pub use collections::Collection;
@@ -59,3 +60,4 @@ pub use tags::{MAX_TAG_NAME, Tag, TagUsage};
 pub use thumbnails::{ThumbnailEvent, ThumbnailJob, ThumbnailQueue, ThumbnailReport};
 pub use timeline::{GridPhoto, Month, TimelineCursor, TimelinePage, View};
 pub use trash::{AutoEmpty, DeleteFailure, DeleteReport, TRASH_DAYS, TrashEntry};
+pub use verify::{VerifyOptions, VerifyProgress, VerifyReport, VerifyRound};
