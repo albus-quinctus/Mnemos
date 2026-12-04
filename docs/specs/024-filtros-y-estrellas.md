@@ -304,7 +304,8 @@ fusionarla.
        resultados; pruebas de la interfaz.
        (Backend Tauri hecho: filtros en la búsqueda, opciones_filtros y ámbito
        con filtros; falta la interfaz, que espera las capturas.)
-10. [ ] `tests/originales_intactos.rs` (importar con `.xmp`, reindexar, valorar
+10. [x] `tests/originales_intactos.rs` (importar con `.xmp`, reindexar, valorar
         y filtrar sin tocar originales ni crear `.xmp`) y sección «Filtros y
-        estrellas» en `docs/arquitectura.md`.
+        estrellas» en `docs/arquitectura.md`. Hecho: prueba
+        `estrellas_y_filtros_no_tocan_los_originales` y sección nueva.
 11. [ ] Probarlo en la app real con la biblioteca del disco (Paulo).
