@@ -904,6 +904,146 @@ mod borrado {
         assert!(other.exists());
     }
 
+    fn sin_problemas(s: &Setup) {
+        let problemas = crate::stacks::invariant_violations(&s.lib.conn);
+        assert!(problemas.is_empty(), "{problemas:?}");
+    }
+
+    /// Apila las tres fotos de `setup` y devuelve (a, b, copia, pila).
+    fn apilar_las_tres(s: &mut Setup) -> (i64, i64, i64, i64) {
+        let (a, b, copia) = (s.id("a.png"), s.id("b.png"), s.id("copia de a.png"));
+        s.lib.stack_photos(&[a, b, copia]).unwrap();
+        let pila = s.count("SELECT id FROM stacks");
+        (a, b, copia, pila)
+    }
+
+    #[test]
+    fn eliminar_la_portada_con_alcance_pila_borra_las_tres_y_la_pila() {
+        let mut s = setup();
+        let (a, b, copia, pila) = apilar_las_tres(&mut s);
+        let portada = s.count(&format!("SELECT cover_id FROM stacks WHERE id = {pila}"));
+        s.lib.send_to_trash(&[portada]).unwrap();
+        assert_eq!(
+            s.count("SELECT count(*) FROM photos WHERE trashed_at IS NOT NULL"),
+            3
+        );
+
+        let report = s.delete(&[portada]);
+        let mut borradas = report.deleted.clone();
+        borradas.sort_unstable();
+        let mut esperadas = vec![a, b, copia];
+        esperadas.sort_unstable();
+        assert_eq!(borradas, esperadas);
+        assert_eq!(s.count("SELECT count(*) FROM photos"), 0);
+        assert_eq!(s.count("SELECT count(*) FROM stacks"), 0);
+        assert!(!s.file("a.png").exists());
+        assert!(!s.file("b.png").exists());
+        assert!(!s.file("copia de a.png").exists());
+        sin_problemas(&s);
+    }
+
+    #[test]
+    fn eliminar_con_alcance_foto_rehace_la_pila_en_cada_paso() {
+        let mut s = setup();
+        let (a, b, copia, pila) = apilar_las_tres(&mut s);
+        s.lib.send_to_trash(&[a]).unwrap();
+        let portada = s.count(&format!("SELECT cover_id FROM stacks WHERE id = {pila}"));
+        // Se borra solo la portada: la pila sigue con las otras dos.
+        let report = s
+            .lib
+            .delete_permanently_in(&[portada], Alcance::Foto, |_, _| {})
+            .unwrap();
+        assert_eq!(report.deleted, [portada]);
+        let restantes = s.lib.stack_members(pila).unwrap();
+        assert_eq!(restantes.len(), 2);
+        assert!(!restantes.contains(&portada));
+        sin_problemas(&s);
+        // Borrar otra deja una sola foto: la pila desaparece.
+        let otra = restantes[1];
+        s.lib
+            .delete_permanently_in(&[otra], Alcance::Foto, |_, _| {})
+            .unwrap();
+        assert_eq!(s.count("SELECT count(*) FROM stacks"), 0);
+        assert_eq!(
+            s.count("SELECT count(*) FROM photos WHERE stack_id IS NOT NULL"),
+            0
+        );
+        assert_eq!(s.count("SELECT count(*) FROM photos"), 1);
+        let _ = (a, b, copia);
+        sin_problemas(&s);
+    }
+
+    #[test]
+    fn un_borrado_fallido_deja_la_pila_coherente() {
+        let mut s = setup();
+        let (a, b, copia, pila) = apilar_las_tres(&mut s);
+        s.lib.send_to_trash(&[a]).unwrap();
+        // «b.png» cambia fuera de la app: no se borra y sigue en la Papelera.
+        set_mtime(&s.file("b.png"), 1_700_000_500);
+        let report = s.delete(&[a]);
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].id, b);
+        assert_eq!(report.deleted.len(), 2);
+        assert!(s.file("b.png").exists());
+        // Queda una sola foto: ya no es pila.
+        assert_eq!(s.count("SELECT count(*) FROM stacks"), 0);
+        assert_eq!(
+            s.count("SELECT count(*) FROM photos WHERE stack_id IS NOT NULL"),
+            0
+        );
+        assert_eq!(
+            s.count("SELECT count(*) FROM photos WHERE trashed_at IS NOT NULL"),
+            1
+        );
+        let _ = (copia, pila);
+        sin_problemas(&s);
+    }
+
+    #[test]
+    fn un_borrado_fallido_con_dos_que_quedan_conserva_la_pila() {
+        let mut s = setup();
+        let (a, b, copia, pila) = apilar_las_tres(&mut s);
+        s.lib.send_to_trash(&[a]).unwrap();
+        set_mtime(&s.file("b.png"), 1_700_000_500);
+        set_mtime(&s.file("copia de a.png"), 1_700_000_500);
+        let report = s.delete(&[a]);
+        assert_eq!(report.deleted.len(), 1);
+        assert_eq!(report.failed.len(), 2);
+        let mut miembros = s.lib.stack_members(pila).unwrap();
+        miembros.sort_unstable();
+        let mut esperados = vec![b, copia];
+        esperados.sort_unstable();
+        assert_eq!(miembros, esperados);
+        sin_problemas(&s);
+    }
+
+    #[test]
+    fn no_borra_un_miembro_de_la_pila_que_no_esta_en_la_papelera() {
+        let mut s = setup();
+        let (a, b, copia, pila) = apilar_las_tres(&mut s);
+        // Estado raro (la pila mezcla sitios): solo una foto está en la Papelera.
+        s.lib
+            .conn
+            .execute("UPDATE photos SET trashed_at = 5 WHERE id = ?1", [a])
+            .unwrap();
+        let report = s.delete(&[a]);
+        assert_eq!(report.deleted, [a]);
+        assert!(report.failed.is_empty());
+        assert!(s.file("b.png").exists());
+        assert!(s.file("copia de a.png").exists());
+        assert_eq!(
+            s.count("SELECT count(*) FROM photos WHERE trashed_at IS NULL"),
+            2
+        );
+        // Las dos que quedan siguen siendo pila.
+        let mut miembros = s.lib.stack_members(pila).unwrap();
+        miembros.sort_unstable();
+        let mut esperados = vec![b, copia];
+        esperados.sort_unstable();
+        assert_eq!(miembros, esperados);
+        sin_problemas(&s);
+    }
+
     #[test]
     fn informa_del_progreso() {
         let mut s = setup();
@@ -980,6 +1120,85 @@ mod vaciado {
         assert!(file(&dir, "reciente.png").exists());
         assert!(file(&dir, "fuera.png").exists());
         assert_eq!(lib.last_open().unwrap(), Some(HOY));
+    }
+
+    fn sin_problemas(lib: &Library) {
+        let problemas = crate::stacks::invariant_violations(&lib.conn);
+        assert!(problemas.is_empty(), "{problemas:?}");
+    }
+
+    /// Apila `ids` directamente en la base de datos (`stack_photos` no admite
+    /// fotos de la Papelera). La portada es la primera.
+    fn apilar(lib: &Library, ids: &[i64]) {
+        lib.conn
+            .execute(
+                "INSERT INTO stacks (cover_id, kind, created_at) VALUES (?1, 'manual', 0)",
+                [ids[0]],
+            )
+            .unwrap();
+        let stack = lib.conn.last_insert_rowid();
+        for &id in ids {
+            lib.conn
+                .execute(
+                    "UPDATE photos SET stack_id = ?2, stack_hidden = (id <> ?3) WHERE id = ?1",
+                    [id, stack, ids[0]],
+                )
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn el_vaciado_de_una_pila_caducada_no_deja_huerfanos() {
+        let (dir, mut lib) = setup();
+        let id = |lib: &Library, name: &str| -> i64 {
+            lib.conn
+                .query_row(
+                    "SELECT id FROM photos WHERE rel_path = ?1",
+                    [format!("{ORIGINALS_DIR}/{name}")],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        let (vieja, justa) = (id(&lib, "vieja.png"), id(&lib, "justa.png"));
+        apilar(&lib, &[vieja, justa]);
+        // Las dos caducadas: se van con la pila.
+        set_last_open(&lib, HOY - DAY);
+        let report = emptied(lib.empty_expired_trash(HOY, false, |_, _| {}).unwrap());
+        assert_eq!(report.deleted.len(), 2);
+        assert!(!file(&dir, "vieja.png").exists());
+        let stacks: i64 = lib
+            .conn
+            .query_row("SELECT count(*) FROM stacks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stacks, 0);
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn el_vaciado_no_se_lleva_a_un_miembro_que_aun_no_caduca() {
+        let (dir, mut lib) = setup();
+        let id = |lib: &Library, name: &str| -> i64 {
+            lib.conn
+                .query_row(
+                    "SELECT id FROM photos WHERE rel_path = ?1",
+                    [format!("{ORIGINALS_DIR}/{name}")],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        let (vieja, reciente) = (id(&lib, "vieja.png"), id(&lib, "reciente.png"));
+        apilar(&lib, &[vieja, reciente]);
+        set_last_open(&lib, HOY - DAY);
+        let report = emptied(lib.empty_expired_trash(HOY, false, |_, _| {}).unwrap());
+        assert!(report.deleted.contains(&vieja));
+        assert!(!report.deleted.contains(&reciente));
+        assert!(file(&dir, "reciente.png").exists());
+        let stacks: i64 = lib
+            .conn
+            .query_row("SELECT count(*) FROM stacks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stacks, 0);
+        sin_problemas(&lib);
     }
 
     #[test]

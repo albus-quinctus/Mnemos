@@ -736,4 +736,186 @@ mod tests {
         lib.conn.execute("DELETE FROM stacks", []).unwrap();
         assert_eq!(pila_de(&lib, 1), None);
     }
+
+    // --- Acciones con alcance (tarea 6a) ---
+
+    /// Fotos 1..=n con las tres primeras apiladas (pila de 3) y la 4 suelta.
+    fn pila_de_tres() -> (tempfile::TempDir, Library, i64) {
+        let (dir, mut lib) = library(4);
+        lib.stack_photos(&[1, 2, 3]).unwrap();
+        let pila = pila_de(&lib, 1).unwrap();
+        (dir, lib, pila)
+    }
+
+    fn ids_where(lib: &Library, condition: &str) -> Vec<i64> {
+        lib.conn
+            .prepare(&format!(
+                "SELECT id FROM photos WHERE {condition} ORDER BY id"
+            ))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn sorted(mut ids: Vec<i64>) -> Vec<i64> {
+        ids.sort_unstable();
+        ids
+    }
+
+    #[test]
+    fn el_alcance_se_escribe_en_minusculas_y_por_defecto_es_pila() {
+        assert_eq!(Alcance::default(), Alcance::Pila);
+        assert_eq!(serde_json::to_string(&Alcance::Pila).unwrap(), "\"pila\"");
+        assert_eq!(
+            serde_json::from_str::<Alcance>("\"foto\"").unwrap(),
+            Alcance::Foto
+        );
+    }
+
+    #[test]
+    fn el_alcance_foto_no_expande_y_el_de_pila_si() {
+        let (_dir, lib, _) = pila_de_tres();
+        assert_eq!(lib.resolver(&[2, 4], Alcance::Foto).unwrap(), vec![2, 4]);
+        assert_eq!(
+            sorted(lib.resolver(&[2, 4], Alcance::Pila).unwrap()),
+            vec![1, 2, 3, 4]
+        );
+    }
+
+    #[test]
+    fn favorita_con_alcance_pila_cambia_las_tres_y_con_foto_una() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        let changed = lib.set_favorite(&[3], true).unwrap();
+        assert_eq!(sorted(changed), vec![1, 2, 3]);
+        assert_eq!(ids_where(&lib, "favorite = 1"), vec![1, 2, 3]);
+        lib.set_favorite_in(&[2], false, Alcance::Foto).unwrap();
+        assert_eq!(ids_where(&lib, "favorite = 1"), vec![1, 3]);
+        assert_eq!(pila_de(&lib, 2), Some(pila));
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn archivar_y_desarchivar_con_alcance_pila_mueven_las_tres() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        let changed = lib.set_archived(&[3], true).unwrap();
+        assert_eq!(sorted(changed.clone()), vec![1, 2, 3]);
+        assert_eq!(ids_where(&lib, "archived_at IS NOT NULL"), vec![1, 2, 3]);
+        assert_eq!(lib.stack_members(pila).unwrap().len(), 3);
+        sin_problemas(&lib);
+        lib.set_archived(&[3], false).unwrap();
+        assert!(ids_where(&lib, "archived_at IS NOT NULL").is_empty());
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn papelera_y_restaurar_con_alcance_pila_mueven_las_tres() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        lib.send_to_trash(&[3]).unwrap();
+        assert_eq!(ids_where(&lib, "trashed_at IS NOT NULL"), vec![1, 2, 3]);
+        assert_eq!(lib.stack_members(pila).unwrap().len(), 3);
+        sin_problemas(&lib);
+        lib.restore_from_trash(&[3]).unwrap();
+        assert!(ids_where(&lib, "trashed_at IS NOT NULL").is_empty());
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn album_con_alcance_pila_añade_y_quita_las_tres_y_con_foto_una() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        let album = lib.create_album("Viaje").unwrap();
+        let en_album = |lib: &Library| -> Vec<i64> {
+            lib.conn
+                .prepare("SELECT photo_id FROM album_photos WHERE album_id = ?1 ORDER BY photo_id")
+                .unwrap()
+                .query_map([album], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        lib.add_to_album(album, &[3]).unwrap();
+        assert_eq!(en_album(&lib), vec![1, 2, 3]);
+        lib.remove_from_album_in(album, &[2], Alcance::Foto)
+            .unwrap();
+        assert_eq!(en_album(&lib), vec![1, 3]);
+        lib.remove_from_album(album, &[1]).unwrap();
+        assert!(en_album(&lib).is_empty());
+        lib.add_to_album_in(album, &[2], Alcance::Foto).unwrap();
+        assert_eq!(en_album(&lib), vec![2]);
+        assert_eq!(pila_de(&lib, 2), Some(pila));
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn etiqueta_con_alcance_pila_pone_quita_y_cuenta_las_tres() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        let tag = lib.create_tag("playa").unwrap().id;
+        assert_eq!(sorted(lib.add_tag(&[3], tag).unwrap()), vec![1, 2, 3]);
+        let usage = |lib: &Library, ids: &[i64], alcance| {
+            lib.tag_usage_in(ids, alcance)
+                .unwrap()
+                .iter()
+                .map(|u| u.photos)
+                .sum::<u64>()
+        };
+        assert_eq!(usage(&lib, &[3], Alcance::Pila), 3);
+        assert_eq!(usage(&lib, &[3], Alcance::Foto), 1);
+        assert_eq!(lib.tag_usage(&[3]).unwrap()[0].photos, 3);
+        assert_eq!(
+            lib.remove_tag_in(&[1], tag, Alcance::Foto).unwrap(),
+            vec![1]
+        );
+        assert_eq!(usage(&lib, &[3], Alcance::Pila), 2);
+        assert_eq!(sorted(lib.remove_tag(&[2], tag).unwrap()), vec![2, 3]);
+        assert_eq!(lib.add_tag_in(&[1], tag, Alcance::Foto).unwrap(), vec![1]);
+        assert_eq!(pila_de(&lib, 1), Some(pila));
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn exportar_con_alcance_pila_lleva_las_tres_y_con_foto_una() {
+        let (_dir, lib, _) = pila_de_tres();
+        let ids = |items: Vec<crate::export_many::ExportItem>| -> Vec<i64> {
+            sorted(items.iter().map(|i| i.id).collect())
+        };
+        assert_eq!(ids(lib.export_items(&[2]).unwrap()), vec![1, 2, 3]);
+        assert_eq!(
+            ids(lib.export_items_in(&[2], Alcance::Foto).unwrap()),
+            vec![2]
+        );
+        assert_eq!(
+            ids(lib.export_items_in(&[2, 4], Alcance::Pila).unwrap()),
+            vec![1, 2, 3, 4]
+        );
+    }
+
+    #[test]
+    fn valorar_con_alcance_pila_cambia_las_tres_y_con_foto_una() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        let previas = lib.set_rating(&[3], 4).unwrap();
+        assert_eq!(
+            sorted(previas.iter().map(|p| p.id).collect()),
+            vec![1, 2, 3]
+        );
+        assert_eq!(ids_where(&lib, "rating = 4"), vec![1, 2, 3]);
+        lib.set_rating_in(&[2], 1, Alcance::Foto).unwrap();
+        assert_eq!(ids_where(&lib, "rating = 1"), vec![2]);
+        assert_eq!(ids_where(&lib, "rating = 4"), vec![1, 3]);
+        // Deshacer devuelve lo anterior.
+        lib.restore_ratings(&previas).unwrap();
+        assert!(ids_where(&lib, "rating <> 0").is_empty());
+        assert_eq!(pila_de(&lib, 2), Some(pila));
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn una_foto_suelta_se_comporta_igual_con_los_dos_alcances() {
+        let (_dir, mut lib, _) = pila_de_tres();
+        assert_eq!(lib.set_favorite(&[4], true).unwrap(), vec![4]);
+        assert_eq!(
+            lib.set_favorite_in(&[4], false, Alcance::Foto).unwrap(),
+            vec![4]
+        );
+    }
 }
