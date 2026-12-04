@@ -5,8 +5,8 @@
 //! páginas. La paginación va por cursor (fecha e id de la última foto), así que
 //! cada página cuesta lo mismo aunque la biblioteca tenga 100 000 fotos.
 
-use rusqlite::params_from_iter;
 use rusqlite::types::Value;
+use rusqlite::{OptionalExtension, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use crate::collections::Collection;
@@ -43,6 +43,10 @@ pub(crate) struct Filter {
     /// `DATE` en todas las vistas menos la Papelera, que va por la fecha en
     /// que se envió cada foto (`trashed_at`).
     pub order: &'static str,
+    /// Del más antiguo al más reciente, con el cursor al revés: solo la vista
+    /// de una pila ([`View::Stack`]). Las demás van de lo más reciente a lo
+    /// más antiguo.
+    pub ascending: bool,
 }
 
 impl Default for Filter {
@@ -51,6 +55,7 @@ impl Default for Filter {
             sql: String::new(),
             params: Vec::new(),
             order: DATE,
+            ascending: false,
         }
     }
 }
@@ -115,6 +120,11 @@ pub enum View {
     /// (spec 022). Las fotos sin fecha de captura no salen.
     #[serde(rename = "rango")]
     Range { desde: i64, hasta: i64 },
+    /// Las fotos de una pila (spec 023): la portada primero y luego las demás
+    /// por fecha, como [`Library::stack_members`]. Sin la regla de pilas ni
+    /// filtro de archivadas o Papelera: enseña todos los miembros.
+    #[serde(rename = "pila")]
+    Stack(i64),
 }
 
 impl View {
@@ -124,6 +134,8 @@ impl View {
     /// enseña las fotos de la papelera.
     pub(crate) fn filter(self) -> Filter {
         match self {
+            // Los miembros de una pila salen todos, sin la regla de pilas.
+            View::Stack(_) => self.base_filter(),
             View::Photos | View::Archive | View::Trash => self.base_filter().covers(),
             _ => self.base_filter().cards(),
         }
@@ -142,6 +154,7 @@ impl View {
                         .to_owned(),
                     params: vec![Value::from(tag)],
                     order: DATE,
+                    ascending: false,
                 };
             }
             View::Album(album) => {
@@ -151,6 +164,15 @@ impl View {
                         .to_owned(),
                     params: vec![Value::from(album)],
                     order: DATE,
+                    ascending: false,
+                };
+            }
+            View::Stack(stack) => {
+                return Filter {
+                    sql: " AND stack_id = ?".to_owned(),
+                    params: vec![Value::from(stack)],
+                    order: DATE,
+                    ascending: true,
                 };
             }
             View::Collection(collection) => return collection.filter(),
@@ -163,6 +185,7 @@ impl View {
                             .to_owned(),
                     params: vec![Value::from(desde), Value::from(hasta)],
                     order: DATE,
+                    ascending: false,
                 };
             }
         };
@@ -170,6 +193,7 @@ impl View {
             sql: sql.to_owned(),
             params: Vec::new(),
             order,
+            ascending: false,
         }
     }
 }
@@ -268,15 +292,83 @@ impl Library {
         after: Option<TimelineCursor>,
         limit: u32,
     ) -> Result<TimelinePage> {
+        if let View::Stack(stack) = view {
+            return self.stack_page(stack, after, limit);
+        }
         self.page_where(&view.filter(), after, limit)
+    }
+
+    /// Página de la vista de una pila: la portada se antepone en la primera
+    /// página y el resto (`stack_hidden = 1`) va por fecha ascendente. Como la
+    /// portada no está entre las demás, un cursor con su id significa «la
+    /// portada ya se ha enseñado: sigue desde la primera de las demás». Una
+    /// pila que no existe no tiene fotos.
+    fn stack_page(
+        &self,
+        stack: i64,
+        after: Option<TimelineCursor>,
+        limit: u32,
+    ) -> Result<TimelinePage> {
+        let empty = || TimelinePage {
+            photos: Vec::new(),
+            next: None,
+        };
+        let cover: Option<i64> = self
+            .conn
+            .query_row("SELECT cover_id FROM stacks WHERE id = ?1", [stack], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(cover) = cover else {
+            return Ok(empty());
+        };
+        let rest = Filter {
+            sql: " AND stack_id = ? AND stack_hidden = 1".to_owned(),
+            params: vec![Value::from(stack)],
+            order: DATE,
+            ascending: true,
+        };
+        let limit = limit.clamp(1, MAX_PAGE);
+        match after {
+            Some(c) if c.id != cover => self.page_where(&rest, Some(c), limit),
+            Some(_) => self.page_where(&rest, None, limit),
+            None => {
+                let first = Filter {
+                    sql: " AND stack_id = ? AND stack_hidden = 0".to_owned(),
+                    params: vec![Value::from(stack)],
+                    order: DATE,
+                    ascending: true,
+                };
+                let mut page = self.page_where(&first, None, 1)?;
+                if limit == 1 {
+                    // Solo cabe la portada: sigue «después de la portada» si
+                    // la pila tiene más fotos.
+                    let more = self.page_where(&rest, None, 1)?;
+                    page.next = page
+                        .photos
+                        .last()
+                        .filter(|_| !more.photos.is_empty())
+                        .map(|p| TimelineCursor {
+                            date: p.date,
+                            id: p.id,
+                        });
+                    return Ok(page);
+                }
+                let tail = self.page_where(&rest, None, limit - 1)?;
+                page.photos.extend(tail.photos);
+                page.next = tail.next;
+                Ok(page)
+            }
+        }
     }
 
     pub(crate) fn months_where(&self, filter: &Filter) -> Result<Vec<Month>> {
         let order = filter.order;
         let mut stmt = self.conn.prepare(&format!(
             "SELECT strftime('%Y-%m', {wall}, 'unixepoch') AS month, count(*)
-             FROM photos WHERE 1 {} GROUP BY month ORDER BY month DESC",
+             FROM photos WHERE 1 {} GROUP BY month ORDER BY month {dir}",
             filter.sql,
+            dir = if filter.ascending { "ASC" } else { "DESC" },
             wall = wall_sql(order)
         ))?;
         let months = stmt
@@ -297,7 +389,12 @@ impl Library {
         limit: u32,
     ) -> Result<TimelinePage> {
         let limit = limit.clamp(1, MAX_PAGE);
-        let (date, id) = after.map_or((i64::MAX, i64::MAX), |c| (c.date, c.id));
+        let (cmp, dir, start) = if filter.ascending {
+            (">", "ASC", i64::MIN)
+        } else {
+            ("<", "DESC", i64::MAX)
+        };
+        let (date, id) = after.map_or((start, start), |c| (c.date, c.id));
         let order = filter.order;
         // Se pide una de más para saber si hay página siguiente.
         let mut stmt = self.conn.prepare(&format!(
@@ -310,8 +407,8 @@ impl Library {
                     (SELECT count(*) FROM photos p WHERE p.stack_id = photos.stack_id),
                     (SELECT kind FROM stacks s WHERE s.id = photos.stack_id)
              FROM photos
-             WHERE ({order}, id) < (?, ?) {}
-             ORDER BY {order} DESC, id DESC
+             WHERE ({order}, id) {cmp} (?, ?) {}
+             ORDER BY {order} {dir}, id {dir}
              LIMIT ?",
             filter.sql,
             wall = wall_sql(order)
@@ -1105,5 +1202,111 @@ mod tests {
             let plan = plan.join(" ");
             assert!(!plan.contains("TEMP B-TREE"), "{view:?}: {plan}");
         }
+    }
+
+    // --- Vista de una pila (spec 023) ---
+
+    /// Una pila de cinco fotos (ids 1 a 5, de la más antigua a la más
+    /// reciente) con la 3 de portada, más una foto suelta (6). Devuelve el id
+    /// de la pila.
+    fn pila_de_cinco() -> (tempfile::TempDir, Library, i64) {
+        let rows: Vec<(String, i64)> = (0..6)
+            .map(|i| (format!("Originales/p{i}.jpg"), OCT_2026 + i * 60))
+            .collect();
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|(r, d)| (r.as_str(), *d, Some(*d), 1))
+            .collect();
+        let (dir, mut lib) = library(&rows);
+        lib.stack_photos(&[1, 2, 3, 4, 5]).unwrap();
+        lib.set_stack_cover(3).unwrap();
+        let stack = lib
+            .conn
+            .query_row("SELECT stack_id FROM photos WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        (dir, lib, stack)
+    }
+
+    fn ids(page: &TimelinePage) -> Vec<i64> {
+        page.photos.iter().map(|p| p.id).collect()
+    }
+
+    #[test]
+    fn la_pila_enseña_la_portada_y_luego_las_demas_por_fecha() {
+        let (_d, lib, stack) = pila_de_cinco();
+        let page = lib.view_page(View::Stack(stack), None, 100).unwrap();
+        assert_eq!(ids(&page), [3, 1, 2, 4, 5]);
+        assert_eq!(ids(&page), lib.stack_members(stack).unwrap());
+        assert_eq!(page.next, None);
+        // La portada lleva la insignia; las demás, no.
+        assert_eq!(page.photos[0].stack.map(|s| s.photos), Some(5));
+        assert!(page.photos[1..].iter().all(|p| p.stack.is_some()));
+        // La foto suelta no sale.
+        assert!(!ids(&page).contains(&6));
+    }
+
+    #[test]
+    fn la_pila_pagina_sin_repetir_ni_saltar_con_limites_1_y_2() {
+        let (_d, lib, stack) = pila_de_cinco();
+        for limit in [1, 2, 3] {
+            let mut seen = Vec::new();
+            let mut after = None;
+            let mut pages = 0;
+            loop {
+                let page = lib.view_page(View::Stack(stack), after, limit).unwrap();
+                assert!(!page.photos.is_empty() && page.photos.len() <= limit as usize);
+                seen.extend(ids(&page));
+                pages += 1;
+                match page.next {
+                    Some(next) => after = Some(next),
+                    None => break,
+                }
+            }
+            assert_eq!(seen, [3, 1, 2, 4, 5], "límite {limit}");
+            assert_eq!(pages, 5usize.div_ceil(limit as usize), "límite {limit}");
+        }
+    }
+
+    #[test]
+    fn la_pila_pagina_aunque_la_portada_sea_la_ultima_por_fecha() {
+        let (_d, mut lib, stack) = pila_de_cinco();
+        lib.set_stack_cover(5).unwrap();
+        for limit in [1, 2] {
+            let mut seen = Vec::new();
+            let mut after = None;
+            while {
+                let page = lib.view_page(View::Stack(stack), after, limit).unwrap();
+                seen.extend(ids(&page));
+                after = page.next;
+                after.is_some()
+            } {}
+            assert_eq!(seen, [5, 1, 2, 3, 4], "límite {limit}");
+        }
+    }
+
+    #[test]
+    fn una_pila_que_no_existe_da_una_vista_vacia() {
+        let (_d, lib, _) = pila_de_cinco();
+        let page = lib.view_page(View::Stack(999), None, 10).unwrap();
+        assert!(page.photos.is_empty());
+        assert_eq!(page.next, None);
+        assert!(lib.view_months(View::Stack(999)).unwrap().is_empty());
+        assert!(
+            lib.select_all(Scope::View(View::Stack(999)))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn la_pila_cuenta_sus_fotos_por_meses_y_se_serializa_como_pila() {
+        let (_d, lib, stack) = pila_de_cinco();
+        assert_eq!(meses(&lib, View::Stack(stack)), [("2026-10".to_owned(), 5)]);
+        assert_eq!(
+            serde_json::to_string(&View::Stack(7)).unwrap(),
+            r#"{"pila":7}"#
+        );
+        let v: View = serde_json::from_str(r#"{"pila":7}"#).unwrap();
+        assert_eq!(v, View::Stack(7));
     }
 }

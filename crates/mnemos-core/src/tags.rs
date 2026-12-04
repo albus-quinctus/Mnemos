@@ -69,9 +69,11 @@ impl Library {
     fn tags_where<P: rusqlite::Params>(&self, condition: &str, params: P) -> Result<Vec<Tag>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT t.id, t.name,
-                    (SELECT count(*) FROM photo_tags pt JOIN photos p ON p.id = pt.photo_id
+                    (SELECT count(DISTINCT coalesce(-p.stack_id, p.id))
+                       FROM photo_tags pt JOIN photos p ON p.id = pt.photo_id
                       WHERE pt.tag_id = t.id AND p.trashed_at IS NULL),
-                    (SELECT p.id FROM photo_tags pt JOIN photos p ON p.id = pt.photo_id
+                    (SELECT coalesce((SELECT cover_id FROM stacks s WHERE s.id = p.stack_id), p.id)
+                       FROM photo_tags pt JOIN photos p ON p.id = pt.photo_id
                       WHERE pt.tag_id = t.id AND p.trashed_at IS NULL
                       ORDER BY {DATE} DESC, p.id DESC LIMIT 1) AS cover
                FROM tags t {condition}
@@ -703,5 +705,28 @@ pub(crate) mod tests {
             serde_json::to_string(&View::Tag(7)).unwrap(),
             r#"{"etiqueta":7}"#
         );
+    }
+
+    #[test]
+    fn el_recuento_cuenta_tarjetas_y_la_portada_es_la_de_la_pila() {
+        let (_dir, mut lib) = library(5);
+        let playa = lib.create_tag("Playa").unwrap();
+        tag_photos(&mut lib, playa.id, &[2, 3, 4]);
+        lib.stack_photos(&[1, 2, 3]).unwrap();
+        let tag = lib.tag(playa.id).unwrap();
+        // Una tarjeta para la pila (con dos fotos de la etiqueta) y la 4.
+        assert_eq!((tag.photos, tag.cover), (2, Some(4)));
+
+        // La más reciente de la etiqueta (la 4) pasa a una pila con otra
+        // portada.
+        lib.stack_photos(&[4, 5]).unwrap();
+        lib.set_stack_cover(5).unwrap();
+        let tag = lib.tag(playa.id).unwrap();
+        assert_eq!((tag.photos, tag.cover), (2, Some(5)));
+        assert_eq!(tag.cover_edit_version, None);
+        lib.conn
+            .execute("UPDATE photos SET edit_version = 6 WHERE id = 5", [])
+            .unwrap();
+        assert_eq!(lib.tag(playa.id).unwrap().cover_edit_version, Some(6));
     }
 }
