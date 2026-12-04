@@ -6,8 +6,8 @@ use std::process::ExitCode;
 
 use mnemos_core::duplicates::MAX_GROUPS_PAGE;
 use mnemos_core::{
-    DeleteReport, FileError, ImportReport, IndexReport, Library, LibraryInfo, Result,
-    ThumbnailReport,
+    BackupInfo, BackupKind, DeleteReport, FileError, ImportReport, IndexReport, Library,
+    LibraryInfo, Result, ThumbnailReport, list_backups, restore_backup,
 };
 
 const USAGE: &str = "Uso:
@@ -20,7 +20,10 @@ const USAGE: &str = "Uso:
   mnemos etiquetas <biblioteca>       Lista las etiquetas y cuántas fotos tienen
   mnemos papelera <biblioteca>        Lista la papelera y cuándo se elimina cada foto
   mnemos papelera vaciar <biblioteca> [--confirmar]
-                                      Elimina PARA SIEMPRE las fotos de la papelera";
+                                      Elimina PARA SIEMPRE las fotos de la papelera
+  mnemos copias <biblioteca>          Lista las copias de la base de datos
+  mnemos restaurar <biblioteca> <copia> [--confirmar]
+                                      Restaura la base desde una copia (sin --confirmar solo informa)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -41,6 +44,9 @@ fn main() -> ExitCode {
         ["etiquetas", lib] => abrir(lib).and_then(|lib| print_tags(&lib)),
         ["papelera", "vaciar", lib] => empty_trash(Path::new(lib), false),
         ["papelera", "vaciar", lib, "--confirmar"] => empty_trash(Path::new(lib), true),
+        ["copias", lib] => print_backups(Path::new(lib)),
+        ["restaurar", lib, name] => restore(Path::new(lib), name, false),
+        ["restaurar", lib, name, "--confirmar"] => restore(Path::new(lib), name, true),
         ["papelera", lib] => abrir(lib).and_then(|lib| print_trash(&lib)),
         _ => {
             eprintln!("{USAGE}");
@@ -56,6 +62,10 @@ fn main() -> ExitCode {
             eprintln!(
                 "Hay copias de la base en la carpeta .mnemos/copias/ de la biblioteca. \
                  MNEMOS no ha tocado la base dañada."
+            );
+            eprintln!(
+                "Mira las copias con `mnemos copias <biblioteca>` y restaura una con \
+                 `mnemos restaurar <biblioteca> <copia>`."
             );
             ExitCode::from(3)
         }
@@ -225,6 +235,115 @@ fn print_delete(r: &DeleteReport) -> bool {
         eprintln!("  {}: {}", f.rel_path, f.reason);
     }
     false
+}
+
+/// Lista las copias de la base (spec 022). No abre la biblioteca, así que
+/// sirve también con la base dañada.
+fn print_backups(root: &Path) -> Result<bool> {
+    let backups = list_backups(root)?;
+    if backups.is_empty() {
+        println!("No hay copias de la base.");
+        return Ok(true);
+    }
+    println!("Copias de la base: {}", backups.len());
+    for b in &backups {
+        let mut line = format!(
+            "  {}  {}  {}",
+            b.name,
+            fecha_legible(&b.fecha),
+            tipo_copia(b.kind)
+        );
+        if let Some(v) = b.schema {
+            line.push_str(&format!("  v{v}"));
+        }
+        line.push_str(&format!("  {}", human_bytes(b.bytes)));
+        if let Some(n) = b.photos {
+            line.push_str(&format!("  {n} {}", if n == 1 { "foto" } else { "fotos" }));
+        }
+        if !b.ok {
+            line.push_str(" (dañada)");
+        }
+        println!("{line}");
+    }
+    Ok(true)
+}
+
+fn tipo_copia(kind: BackupKind) -> String {
+    match kind {
+        BackupKind::Daily => "diaria".to_owned(),
+        BackupKind::BeforeMigration(v) => format!("antes de migrar (v{v})"),
+        BackupKind::BeforeRestore => "antes de restaurar".to_owned(),
+    }
+}
+
+/// «2026-11-24 10:32:05» -> «24 nov 2026 10:32»; «2026-11-24» -> «24 nov 2026».
+fn fecha_legible(fecha: &str) -> String {
+    const MESES: [&str; 12] = [
+        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+    ];
+    let (dia, hora) = match fecha.split_once(' ') {
+        Some((d, h)) => (d, Some(h)),
+        None => (fecha, None),
+    };
+    let mut partes = dia.split('-');
+    let (Some(y), Some(m), Some(d)) = (partes.next(), partes.next(), partes.next()) else {
+        return fecha.to_owned();
+    };
+    let Some(mes) = m
+        .parse::<usize>()
+        .ok()
+        .and_then(|m| MESES.get(m.wrapping_sub(1)))
+    else {
+        return fecha.to_owned();
+    };
+    let dia = d.trim_start_matches('0');
+    match hora.and_then(|h| h.get(..5)) {
+        Some(hm) => format!("{dia} {mes} {y} {hm}"),
+        None => format!("{dia} {mes} {y}"),
+    }
+}
+
+/// Restaura la base desde una copia. Sin `--confirmar` solo informa. No usa
+/// `abrir`: no hace copia diaria, para no tocar nada antes de restaurar.
+fn restore(root: &Path, name: &str, confirmed: bool) -> Result<bool> {
+    if !confirmed {
+        let backups = list_backups(root)?;
+        let Some(b) = backups.iter().find(|b| b.name == name) else {
+            return Err(mnemos_core::Error::BackupNotFound(name.to_owned()));
+        };
+        if !b.ok {
+            return Err(mnemos_core::Error::RestoreBackupDamaged(name.to_owned()));
+        }
+        describe_restore(b);
+        return Ok(true);
+    }
+    let report = restore_backup(root, name)?;
+    println!("Restaurada: {}.", report.restored);
+    if let Some(safety) = &report.safety {
+        let shown = safety.file_name().map_or_else(
+            || safety.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        println!("Copia de la base anterior: {shown}.");
+    }
+    if let Some(v) = report.migrated_from {
+        println!("La copia era del esquema v{v} y se ha actualizado.");
+    }
+    println!("Si la app está abierta, recárgala.");
+    Ok(true)
+}
+
+fn describe_restore(b: &BackupInfo) {
+    let fotos = b
+        .photos
+        .map_or(String::new(), |n| format!(" con {n} fotos"));
+    println!(
+        "Se restaurará la copia {} ({}){fotos}.",
+        b.name,
+        fecha_legible(&b.fecha)
+    );
+    println!("La base actual se guardará antes en .mnemos/copias/. Tus fotos no se tocan.");
+    println!("No se ha cambiado nada. Para restaurar de verdad, añade --confirmar.");
 }
 
 fn human_bytes(bytes: u64) -> String {
