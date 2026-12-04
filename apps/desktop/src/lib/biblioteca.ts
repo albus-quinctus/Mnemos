@@ -98,17 +98,38 @@ export function vistaFotos(
   return invoke("vista_fotos", { vista, despues, limite });
 }
 
-// Devuelven los ids que han cambiado de verdad: aplicar lo contrario solo a
-// esos es «Deshacer».
+// Sobre qué fotos actúa una acción por lotes cuando alguna está en una pila
+// (spec 023): «pila» (por defecto) toca todas las de sus pilas; «foto», solo
+// las recibidas.
+export type Alcance = "pila" | "foto";
+
+// Lo que devuelven archivar, enviar a la Papelera y restaurar: la interfaz lo
+// guarda y lo entrega a `deshacerMovidas`. Solo `changed` es legible; `pilas`
+// es opaco.
+export type Movimiento = "archivar" | "desarchivar" | "papelera" | "restaurar";
+
+export interface Movidas {
+  changed: number[];
+  pilas: unknown;
+  movimiento: Movimiento;
+}
+
+// Marcar favoritos devuelve los ids que han cambiado de verdad: aplicar lo
+// contrario solo a esos es «Deshacer».
 export function marcarFavoritos(
   ids: number[],
   favorito: boolean,
+  alcance?: Alcance,
 ): Promise<number[]> {
-  return invoke("marcar_favoritos", { ids, favorito });
+  return invoke("marcar_favoritos", { ids, favorito, alcance: alcance ?? null });
 }
 
-export function archivar(ids: number[], archivar: boolean): Promise<number[]> {
-  return invoke("archivar", { ids, archivar });
+export function archivar(
+  ids: number[],
+  archivar: boolean,
+  alcance?: Alcance,
+): Promise<Movidas> {
+  return invoke("archivar", { ids, archivar, alcance: alcance ?? null });
 }
 
 // Ids en el orden de la cuadrícula, sin cargar páginas.
@@ -300,8 +321,14 @@ export function exportarVarias(
   ids: number[],
   carpeta: string,
   tamano: TamanoExportacion,
+  alcance?: Alcance,
 ): Promise<void> {
-  return invoke("exportar_varias", { ids, carpeta, tamano });
+  return invoke("exportar_varias", {
+    ids,
+    carpeta,
+    tamano,
+    alcance: alcance ?? null,
+  });
 }
 
 export function cancelarExportacion(): Promise<void> {
@@ -320,8 +347,11 @@ export function descargar(id: number): Promise<string> {
 }
 
 /** Lote de la spec 017 hacia Descargas; devuelve la carpeta. */
-export function descargarVarias(ids: number[]): Promise<string> {
-  return invoke("descargar_varias", { ids });
+export function descargarVarias(
+  ids: number[],
+  alcance?: Alcance,
+): Promise<string> {
+  return invoke("descargar_varias", { ids, alcance: alcance ?? null });
 }
 
 export function guardarComo(id: number, ruta: string): Promise<string> {
@@ -453,20 +483,26 @@ export function duplicadosGrupos(
 // Días que pasa una foto en la Papelera antes de eliminarse para siempre.
 export const DIAS_PAPELERA = 30;
 
-// Enviar y restaurar no tocan los archivos y devuelven los ids que han
-// cambiado de verdad, para «Deshacer».
-export function enviarAPapelera(ids: number[]): Promise<number[]> {
-  return invoke("enviar_a_papelera", { ids });
+// Enviar y restaurar no tocan los archivos y devuelven `Movidas`, para
+// «Deshacer» con `deshacerMovidas`.
+export function enviarAPapelera(
+  ids: number[],
+  alcance?: Alcance,
+): Promise<Movidas> {
+  return invoke("enviar_a_papelera", { ids, alcance: alcance ?? null });
 }
 
-export function restaurar(ids: number[]): Promise<number[]> {
-  return invoke("restaurar", { ids });
+export function restaurar(ids: number[], alcance?: Alcance): Promise<Movidas> {
+  return invoke("restaurar", { ids, alcance: alcance ?? null });
 }
 
 // Borran originales: la interfaz pide confirmación antes. Vuelven enseguida;
 // el avance y el resultado llegan como eventos `papelera`.
-export function eliminarParaSiempre(ids: number[]): Promise<void> {
-  return invoke("eliminar_para_siempre", { ids });
+export function eliminarParaSiempre(
+  ids: number[],
+  alcance?: Alcance,
+): Promise<void> {
+  return invoke("eliminar_para_siempre", { ids, alcance: alcance ?? null });
 }
 
 export function vaciarPapelera(): Promise<void> {
@@ -550,21 +586,32 @@ export function borrarEtiqueta(id: number): Promise<number[]> {
 }
 
 /** Devuelve las fotos que no la tenían, para «Deshacer». */
-export function ponerEtiqueta(ids: number[], etiqueta: number): Promise<number[]> {
-  return invoke("poner_etiqueta", { ids, etiqueta });
+export function ponerEtiqueta(
+  ids: number[],
+  etiqueta: number,
+  alcance?: Alcance,
+): Promise<number[]> {
+  return invoke("poner_etiqueta", { ids, etiqueta, alcance: alcance ?? null });
 }
 
 /** Devuelve las fotos que la tenían, para «Deshacer». */
-export function quitarEtiqueta(ids: number[], etiqueta: number): Promise<number[]> {
-  return invoke("quitar_etiqueta", { ids, etiqueta });
+export function quitarEtiqueta(
+  ids: number[],
+  etiqueta: number,
+  alcance?: Alcance,
+): Promise<number[]> {
+  return invoke("quitar_etiqueta", { ids, etiqueta, alcance: alcance ?? null });
 }
 
 export function etiquetasDeFoto(id: number): Promise<Etiqueta[]> {
   return invoke("etiquetas_de_foto", { id });
 }
 
-export function usoEtiquetas(ids: number[]): Promise<UsoEtiqueta[]> {
-  return invoke("uso_etiquetas", { ids });
+export function usoEtiquetas(
+  ids: number[],
+  alcance?: Alcance,
+): Promise<UsoEtiqueta[]> {
+  return invoke("uso_etiquetas", { ids, alcance: alcance ?? null });
 }
 
 // Las otras fotos con la misma huella (spec 018). Comparten la receta de
@@ -614,13 +661,21 @@ export function eliminarAlbum(id: number): Promise<void> {
 }
 
 /** Devuelve las fotos que no estaban en el álbum. */
-export function anadirAAlbum(album: number, ids: number[]): Promise<number[]> {
-  return invoke("anadir_a_album", { album, ids });
+export function anadirAAlbum(
+  album: number,
+  ids: number[],
+  alcance?: Alcance,
+): Promise<number[]> {
+  return invoke("anadir_a_album", { album, ids, alcance: alcance ?? null });
 }
 
 /** Devuelve las fotos que estaban, para «Deshacer». */
-export function quitarDeAlbum(album: number, ids: number[]): Promise<number[]> {
-  return invoke("quitar_de_album", { album, ids });
+export function quitarDeAlbum(
+  album: number,
+  ids: number[],
+  alcance?: Alcance,
+): Promise<number[]> {
+  return invoke("quitar_de_album", { album, ids, alcance: alcance ?? null });
 }
 
 // Explorar (spec 021).
@@ -691,4 +746,16 @@ export function fotosDePila(pila: number): Promise<number[]> {
 
 export function deshacerPila(deshacer: DeshacerPila): Promise<void> {
   return invoke("deshacer_pila", { deshacer });
+}
+
+// Deshace un archivado, un envío a la Papelera o una restauración con lo que
+// devolvió el comando: las fotos vuelven a su estado y a sus pilas.
+export function deshacerMovidas(movidas: Movidas): Promise<void> {
+  return invoke("deshacer_movidas", { movidas });
+}
+
+// Cuántas fotos toca una acción con alcance «pila» sobre estos ids, para
+// avisos como «Se eliminarán N fotos para siempre».
+export function recuentoPila(ids: number[]): Promise<number> {
+  return invoke("recuento_pila", { ids });
 }

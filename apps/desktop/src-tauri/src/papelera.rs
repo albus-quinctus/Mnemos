@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mnemos_core::{AutoEmpty, DeleteReport, Library};
+use mnemos_core::{Alcance, AutoEmpty, DeleteReport, Library, Movidas};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -104,35 +104,47 @@ impl EventoPapelera {
     }
 }
 
-/// Envía las fotos a la Papelera. No toca los archivos. Devuelve los ids que
-/// han cambiado, para «Deshacer».
+/// Envía las fotos a la Papelera. No toca los archivos. Devuelve lo que hace
+/// falta para «Deshacer» con `deshacer_movidas`. Sin `alcance` actúa sobre la
+/// pila entera.
 #[tauri::command]
 pub fn enviar_a_papelera(
     ids: Vec<i64>,
+    alcance: Option<Alcance>,
     estado: State<'_, OpenLibrary>,
-) -> Result<Vec<i64>, String> {
-    with_library_mut(&estado, |lib| lib.send_to_trash(&ids))
+) -> Result<Movidas, String> {
+    let alcance = alcance.unwrap_or_default();
+    with_library_mut(&estado, |lib| lib.send_to_trash_in(&ids, alcance))
 }
 
-/// Saca las fotos de la Papelera. Devuelve los ids que han cambiado.
+/// Saca las fotos de la Papelera. Devuelve lo que hace falta para «Deshacer»
+/// con `deshacer_movidas`. Sin `alcance` actúa sobre la pila entera.
 #[tauri::command]
-pub fn restaurar(ids: Vec<i64>, estado: State<'_, OpenLibrary>) -> Result<Vec<i64>, String> {
-    with_library_mut(&estado, |lib| lib.restore_from_trash(&ids))
+pub fn restaurar(
+    ids: Vec<i64>,
+    alcance: Option<Alcance>,
+    estado: State<'_, OpenLibrary>,
+) -> Result<Movidas, String> {
+    let alcance = alcance.unwrap_or_default();
+    with_library_mut(&estado, |lib| lib.restore_from_trash_in(&ids, alcance))
 }
 
 /// Elimina para siempre las fotos de la selección que estén en la Papelera.
-/// La interfaz ya ha pedido confirmación.
+/// La interfaz ya ha pedido confirmación. Sin `alcance` actúa sobre la pila
+/// entera.
 #[tauri::command]
 pub fn eliminar_para_siempre(
     ids: Vec<i64>,
+    alcance: Option<Alcance>,
     app: AppHandle,
     estado: State<'_, OpenLibrary>,
 ) -> Result<(), String> {
     let root = raiz(&estado)?;
+    let alcance = alcance.unwrap_or_default();
     en_segundo_plano(
         &app,
         Motivo::Seleccion,
-        move |lib, avance| lib.delete_permanently(&ids, avance),
+        move |lib, avance| lib.delete_permanently_in(&ids, alcance, avance),
         root,
     )
 }

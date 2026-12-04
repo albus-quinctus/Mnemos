@@ -771,7 +771,9 @@ pub fn run() {
             pilas::desapilar,
             pilas::usar_como_portada,
             pilas::pila,
-            pilas::deshacer_pila
+            pilas::deshacer_pila,
+            pilas::deshacer_movidas,
+            pilas::recuento_pila
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar MNEMOS");

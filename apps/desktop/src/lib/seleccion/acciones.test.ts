@@ -15,19 +15,35 @@ vi.mock("../biblioteca", () => ({
     if (fallar) throw new Error("disco desconectado");
     const cambian = ids.filter((id) => estado.get(id)!.archived !== archivar);
     for (const id of cambian) estado.get(id)!.archived = archivar;
-    return cambian;
+    return {
+      changed: cambian,
+      pilas: null,
+      movimiento: archivar ? "archivar" : "desarchivar",
+    };
   }),
   enviarAPapelera: vi.fn(async (ids: number[]) => {
     if (fallar) throw new Error("disco desconectado");
     const cambian = ids.filter((id) => !estado.get(id)!.trashed);
     for (const id of cambian) estado.get(id)!.trashed = true;
-    return cambian;
+    return { changed: cambian, pilas: null, movimiento: "papelera" };
   }),
   restaurar: vi.fn(async (ids: number[]) => {
     const cambian = ids.filter((id) => estado.get(id)!.trashed);
     for (const id of cambian) estado.get(id)!.trashed = false;
-    return cambian;
+    return { changed: cambian, pilas: null, movimiento: "restaurar" };
   }),
+  // Aplica el movimiento contrario a las fotos que cambiaron.
+  deshacerMovidas: vi.fn(
+    async (m: { changed: number[]; movimiento: string }) => {
+      for (const id of m.changed) {
+        const e = estado.get(id)!;
+        if (m.movimiento === "archivar") e.archived = false;
+        if (m.movimiento === "desarchivar") e.archived = true;
+        if (m.movimiento === "papelera") e.trashed = false;
+        if (m.movimiento === "restaurar") e.trashed = true;
+      }
+    },
+  ),
   seleccionarTodo: vi.fn(),
   seleccionarDia: vi.fn(),
   seleccionarRango: vi.fn(),

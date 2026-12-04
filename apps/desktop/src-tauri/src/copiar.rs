@@ -126,6 +126,7 @@ pub async fn descargar(
 #[tauri::command]
 pub fn descargar_varias(
     ids: Vec<i64>,
+    alcance: Option<mnemos_core::Alcance>,
     app: AppHandle,
     estado: State<'_, OpenLibrary>,
     exportacion: State<'_, Exportacion>,
@@ -140,6 +141,7 @@ pub fn descargar_varias(
         ids,
         texto.clone(),
         ExportSize::Original,
+        alcance,
         app,
         estado,
         exportacion,

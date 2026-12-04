@@ -4,7 +4,8 @@
 //! datos; ninguno toca los archivos.
 
 use mnemos_core::{
-    DayTitle, Library, Month, Scope, SearchQuery, TimelineCursor, TimelinePage, View,
+    Alcance, DayTitle, Library, Month, Movidas, Scope, SearchQuery, TimelineCursor, TimelinePage,
+    View,
 };
 use serde::Deserialize;
 use tauri::State;
@@ -48,25 +49,30 @@ pub fn vista_fotos(
 }
 
 /// Añade a Favoritos (`favorito = true`) o quita. Devuelve los ids que han
-/// cambiado, para «Deshacer».
+/// cambiado, para «Deshacer». Sin `alcance` actúa sobre la pila entera.
 #[tauri::command]
 pub fn marcar_favoritos(
     ids: Vec<i64>,
     favorito: bool,
+    alcance: Option<Alcance>,
     estado: State<'_, OpenLibrary>,
 ) -> Result<Vec<i64>, String> {
-    with_library_mut(&estado, |lib| lib.set_favorite(&ids, favorito))
+    let alcance = alcance.unwrap_or_default();
+    with_library_mut(&estado, |lib| lib.set_favorite_in(&ids, favorito, alcance))
 }
 
-/// Archiva (`archivar = true`) o desarchiva. Devuelve los ids que han
-/// cambiado, para «Deshacer».
+/// Archiva (`archivar = true`) o desarchiva. Devuelve lo que hace falta para
+/// «Deshacer» con `deshacer_movidas`. Sin `alcance` actúa sobre la pila
+/// entera.
 #[tauri::command]
 pub fn archivar(
     ids: Vec<i64>,
     archivar: bool,
+    alcance: Option<Alcance>,
     estado: State<'_, OpenLibrary>,
-) -> Result<Vec<i64>, String> {
-    with_library_mut(&estado, |lib| lib.set_archived(&ids, archivar))
+) -> Result<Movidas, String> {
+    let alcance = alcance.unwrap_or_default();
+    with_library_mut(&estado, |lib| lib.set_archived_in(&ids, archivar, alcance))
 }
 
 /// Ids de todo el ámbito, en el orden de la cuadrícula (`Ctrl` + `A`).

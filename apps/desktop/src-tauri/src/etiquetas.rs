@@ -1,7 +1,7 @@
 //! Comandos de la spec 016: etiquetas. Solo cambian la base de datos;
 //! ninguno toca los archivos.
 
-use mnemos_core::{Error, Library, Tag, TagUsage};
+use mnemos_core::{Alcance, Error, Library, Tag, TagUsage};
 use serde::Serialize;
 use tauri::State;
 
@@ -58,9 +58,11 @@ pub fn borrar_etiqueta(id: i64, estado: State<'_, OpenLibrary>) -> Result<Vec<i6
 pub fn poner_etiqueta(
     ids: Vec<i64>,
     etiqueta: i64,
+    alcance: Option<Alcance>,
     estado: State<'_, OpenLibrary>,
 ) -> Result<Vec<i64>, String> {
-    with_library_mut(&estado, |lib| lib.add_tag(&ids, etiqueta))
+    let alcance = alcance.unwrap_or_default();
+    with_library_mut(&estado, |lib| lib.add_tag_in(&ids, etiqueta, alcance))
 }
 
 /// Quita una etiqueta a varias fotos. Devuelve las que la tenían.
@@ -68,9 +70,11 @@ pub fn poner_etiqueta(
 pub fn quitar_etiqueta(
     ids: Vec<i64>,
     etiqueta: i64,
+    alcance: Option<Alcance>,
     estado: State<'_, OpenLibrary>,
 ) -> Result<Vec<i64>, String> {
-    with_library_mut(&estado, |lib| lib.remove_tag(&ids, etiqueta))
+    let alcance = alcance.unwrap_or_default();
+    with_library_mut(&estado, |lib| lib.remove_tag_in(&ids, etiqueta, alcance))
 }
 
 /// Etiquetas de una foto.
@@ -83,9 +87,11 @@ pub fn etiquetas_de_foto(id: i64, estado: State<'_, OpenLibrary>) -> Result<Vec<
 #[tauri::command]
 pub fn uso_etiquetas(
     ids: Vec<i64>,
+    alcance: Option<Alcance>,
     estado: State<'_, OpenLibrary>,
 ) -> Result<Vec<TagUsage>, String> {
-    with_library(&estado, |lib| lib.tag_usage(&ids))
+    let alcance = alcance.unwrap_or_default();
+    with_library(&estado, |lib| lib.tag_usage_in(&ids, alcance))
 }
 
 #[cfg(test)]

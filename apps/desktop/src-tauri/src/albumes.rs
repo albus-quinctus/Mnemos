@@ -1,7 +1,7 @@
 //! Comandos de la spec 014: álbumes. Solo cambian la base de datos; ninguno
 //! toca los archivos ni borra fotos.
 
-use mnemos_core::{Album, Error, Library};
+use mnemos_core::{Album, Alcance, Error, Library};
 use tauri::State;
 
 use crate::{OpenLibrary, with_library, with_library_mut};
@@ -57,9 +57,11 @@ pub fn eliminar_album(id: i64, estado: State<'_, OpenLibrary>) -> Result<(), Str
 pub fn anadir_a_album(
     album: i64,
     ids: Vec<i64>,
+    alcance: Option<Alcance>,
     estado: State<'_, OpenLibrary>,
 ) -> Result<Vec<i64>, String> {
-    with_library_mut(&estado, |lib| lib.add_to_album(album, &ids))
+    let alcance = alcance.unwrap_or_default();
+    with_library_mut(&estado, |lib| lib.add_to_album_in(album, &ids, alcance))
 }
 
 /// Quita fotos de un álbum (no de la biblioteca). Devuelve las que estaban,
@@ -68,9 +70,13 @@ pub fn anadir_a_album(
 pub fn quitar_de_album(
     album: i64,
     ids: Vec<i64>,
+    alcance: Option<Alcance>,
     estado: State<'_, OpenLibrary>,
 ) -> Result<Vec<i64>, String> {
-    with_library_mut(&estado, |lib| lib.remove_from_album(album, &ids))
+    let alcance = alcance.unwrap_or_default();
+    with_library_mut(&estado, |lib| {
+        lib.remove_from_album_in(album, &ids, alcance)
+    })
 }
 
 #[cfg(test)]

@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mnemos_core::ExportSize;
 use mnemos_core::export_many::{BatchEnd, BatchReport, export_many};
+use mnemos_core::{Alcance, ExportSize};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -104,12 +104,16 @@ pub fn exportar_varias(
     ids: Vec<i64>,
     carpeta: String,
     tamano: ExportSize,
+    alcance: Option<Alcance>,
     app: AppHandle,
     estado: State<'_, OpenLibrary>,
     exportacion: State<'_, Exportacion>,
 ) -> Result<(), String> {
     let (root, items) = with_library(&estado, |lib| {
-        Ok((lib.root().to_path_buf(), lib.export_items(&ids)?))
+        Ok((
+            lib.root().to_path_buf(),
+            lib.export_items_in(&ids, alcance.unwrap_or_default())?,
+        ))
     })?;
     let cancelar = Arc::new(AtomicBool::new(false));
     {

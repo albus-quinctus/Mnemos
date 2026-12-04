@@ -6,6 +6,7 @@ import {
   anadirAAlbum,
   archivar,
   crearAlbum,
+  deshacerMovidas,
   enviarAPapelera,
   marcarFavoritos,
   quitarDeAlbum,
@@ -134,10 +135,10 @@ export function alternarFavoritos() {
 export function alternarArchivo() {
   return ejecutar(async () => {
     const archivada = !enArchivo();
-    const cambiadas = await archivar([...seleccion.ids], archivada);
+    const movidas = await archivar([...seleccion.ids], archivada);
     terminar(
-      fotosTexto(cambiadas.length, archivada ? "archivada" : "desarchivada"),
-      () => archivar(cambiadas, !archivada),
+      fotosTexto(movidas.changed.length, archivada ? "archivada" : "desarchivada"),
+      () => deshacerMovidas(movidas),
     );
   });
 }
@@ -148,9 +149,9 @@ export function alternarArchivo() {
  */
 export function enviarSeleccionAPapelera() {
   return ejecutar(async () => {
-    const cambiadas = await enviarAPapelera([...seleccion.ids]);
-    terminar(`${fotosTexto(cambiadas.length, "movida")} a la papelera`, () =>
-      restaurar(cambiadas),
+    const movidas = await enviarAPapelera([...seleccion.ids]);
+    terminar(`${fotosTexto(movidas.changed.length, "movida")} a la papelera`, () =>
+      deshacerMovidas(movidas),
     );
   });
 }
@@ -208,15 +209,18 @@ export function quitarSeleccionDeAlbum() {
 /** Saca la selección de la Papelera, con «Deshacer». */
 export function restaurarSeleccion() {
   return ejecutar(async () => {
-    const cambiadas = await restaurar([...seleccion.ids]);
-    terminar(fotosTexto(cambiadas.length, "restaurada"), () => enviarAPapelera(cambiadas));
+    const movidas = await restaurar([...seleccion.ids]);
+    terminar(fotosTexto(movidas.changed.length, "restaurada"), () =>
+      deshacerMovidas(movidas),
+    );
   });
 }
 
 /** Restaurar desde el visor de la Papelera, con «Deshacer». */
 export async function restaurarFoto(id: number): Promise<boolean> {
+  let movidas;
   try {
-    await restaurar([id]);
+    movidas = await restaurar([id]);
   } catch (e) {
     mostrarAviso({ texto: mensajeDeError(e), error: true });
     return false;
@@ -224,7 +228,7 @@ export async function restaurarFoto(id: number): Promise<boolean> {
   mostrarAviso({
     texto: fotosTexto(1, "restaurada"),
     deshacer: async () => {
-      await enviarAPapelera([id]);
+      await deshacerMovidas(movidas);
       avisarCambio();
     },
   });
@@ -232,7 +236,7 @@ export async function restaurarFoto(id: number): Promise<boolean> {
 }
 
 // Tras una acción correcta se quita la selección y las cuadrículas recargan.
-export function terminar(texto: string, revertir: () => Promise<number[]>) {
+export function terminar(texto: string, revertir: () => Promise<unknown>) {
   limpiarSeleccion();
   avisarCambio();
   mostrarAviso({
@@ -268,8 +272,9 @@ export async function marcarFavorita(id: number, favorito: boolean): Promise<boo
 
 /** Archivar o desarchivar desde el visor, con «Deshacer» en el aviso. */
 export async function archivarFoto(id: number, archivada: boolean): Promise<boolean> {
+  let movidas;
   try {
-    await archivar([id], archivada);
+    movidas = await archivar([id], archivada);
   } catch (e) {
     mostrarAviso({ texto: mensajeDeError(e), error: true });
     return false;
@@ -277,7 +282,7 @@ export async function archivarFoto(id: number, archivada: boolean): Promise<bool
   mostrarAviso({
     texto: fotosTexto(1, archivada ? "archivada" : "desarchivada"),
     deshacer: async () => {
-      await archivar([id], !archivada);
+      await deshacerMovidas(movidas);
       avisarCambio();
     },
   });
@@ -286,8 +291,9 @@ export async function archivarFoto(id: number, archivada: boolean): Promise<bool
 
 /** Enviar a la Papelera desde el visor (spec 015), con «Deshacer». */
 export async function enviarFotoAPapelera(id: number): Promise<boolean> {
+  let movidas;
   try {
-    await enviarAPapelera([id]);
+    movidas = await enviarAPapelera([id]);
   } catch (e) {
     mostrarAviso({ texto: mensajeDeError(e), error: true });
     return false;
@@ -295,7 +301,7 @@ export async function enviarFotoAPapelera(id: number): Promise<boolean> {
   mostrarAviso({
     texto: `${fotosTexto(1, "movida")} a la papelera`,
     deshacer: async () => {
-      await restaurar([id]);
+      await deshacerMovidas(movidas);
       avisarCambio();
     },
   });
