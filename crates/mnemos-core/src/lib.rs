@@ -36,6 +36,7 @@ pub mod trash;
 pub mod verify;
 
 pub use albums::{Album, MAX_ALBUM_NAME};
+pub use backups::{BackupInfo, BackupKind, RestoreReport, list_backups, restore_backup};
 pub use collections::Collection;
 pub use day_titles::{DayTitle, MAX_DAY_TITLE};
 pub use duplicates::{
