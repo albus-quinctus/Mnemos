@@ -18,6 +18,10 @@
 //!
 //! Spec 024, tarea 10: leer el XMP, valorar y filtrar tampoco tocan los
 //! originales ni crean ningún `.xmp`.
+//!
+//! Spec 022, tarea 9: comprobar la biblioteca (completa, cancelada, retomada
+//! y desde cero) solo lee: huella y fecha de todo, también de lo que sobra,
+//! quedan iguales.
 
 #![cfg(test)]
 
@@ -26,7 +30,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use mnemos_core::{Library, Scope, SearchFilters, SearchQuery, TimelineCursor, View};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use mnemos_core::{
+    Library, Scope, SearchFilters, SearchQuery, TimelineCursor, VerifyOptions, View,
+};
 use mnemos_imaging::recipe::Geometry;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
@@ -526,4 +534,60 @@ fn estrellas_y_filtros_no_tocan_los_originales() {
     );
     assert_eq!(estado(origen.path()), origen_antes, "el origen ha cambiado");
     assert!(xmp_en(raiz.path()).is_empty(), "se ha creado un `.xmp`");
+}
+
+#[test]
+fn comprobar_la_biblioteca_no_toca_los_originales() {
+    let (_origen, raiz, mut lib, _fotos) = biblioteca();
+    // Un archivo añadido a mano, otro del sistema, y un original alterado y
+    // otro borrado para que haya algo que contar.
+    let originales = raiz.path().join("Originales");
+    fs::write(originales.join("a-mano.jpg"), b"a mano").unwrap();
+    fs::write(originales.join(".DS_Store"), b"sistema").unwrap();
+    let jpgs: Vec<PathBuf> = estado(raiz.path())
+        .into_keys()
+        .filter(|p| p.starts_with("Originales") && p.extension().is_some_and(|e| e == "jpg"))
+        .map(|p| raiz.path().join(p))
+        .collect();
+    assert!(jpgs.len() >= 2, "hacen falta al menos dos originales");
+    fs::write(&jpgs[0], b"alterado").unwrap();
+    fs::remove_file(&jpgs[1]).unwrap();
+    let antes = estado(raiz.path());
+
+    // Vuelta completa.
+    let informe = lib
+        .verify(VerifyOptions::default(), &AtomicBool::new(false), |_| {})
+        .unwrap();
+    assert_eq!(informe.damaged.len(), 1);
+    assert_eq!(informe.missing.len(), 1);
+    assert_eq!(informe.extra.len(), 1);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "comprobar ha cambiado un original"
+    );
+
+    // Cancelada a la primera foto, retomada y vuelta a empezar.
+    let cancelar = AtomicBool::new(false);
+    let informe = lib
+        .verify(VerifyOptions { restart: true }, &cancelar, |_| {
+            cancelar.store(true, Ordering::Relaxed);
+        })
+        .unwrap();
+    assert!(informe.cancelled);
+    lib.verify(VerifyOptions::default(), &AtomicBool::new(false), |_| {})
+        .unwrap();
+    lib.verify(
+        VerifyOptions { restart: true },
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+
+    drop(lib);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "cancelar, retomar o empezar de nuevo ha cambiado un original"
+    );
 }

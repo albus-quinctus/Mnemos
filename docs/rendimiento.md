@@ -167,3 +167,11 @@ Spec 024, tarea 8. 10 000 filas repartidas en 15 años, con 5 cámaras y 8 objet
 | Rango de un año, valoración mínima, álbum, etiqueta | 0,5–2,5 ms |
 | Texto «img» con fotos de 3 estrellas o más | 6 ms |
 | Todos los filtros a la vez con texto | 7 ms |
+
+### Comprobar la biblioteca, 10 000 archivos (2026-12-04)
+Spec 022, tarea 9. 10 000 archivos de unos 2 KB de verdad en disco (20 MB), con 50 dañados, 50 que faltan y 50 que sobran. Contenedor de desarrollo, en modo release y con los archivos en la caché del sistema: `cargo test --release -p mnemos-core --test rendimiento_comprobar -- --ignored --nocapture`. Con archivos tan pequeños manda el coste por archivo (abrir, leer, escribir marcas en la base), no el ancho de banda; en el disco externo mandará la lectura.
+
+| Paso | Tiempo |
+|---|---|
+| Primera vuelta: leer y comprobar los 10 000, y listar los que sobran | 1,23 s (123 µs por archivo) |
+| Segunda vuelta desde cero (reescribe las marcas) | 0,83 s |

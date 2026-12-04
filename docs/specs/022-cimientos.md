@@ -360,9 +360,12 @@ Copias
        `mnemos restaurar … --confirmar`).
 
 Comprobar
-9. [ ] Núcleo: migración 0017 y `verify` con cancelar, retomar y las tres
+9. [x] Núcleo: migración 0017 y `verify` con cancelar, retomar y las tres
        listas.
-       (9a hecha: migración 0017 y verify con dañados, que faltan, cancelar y retomar; falta «Que sobran», prueba de originales y medida)
+       (Migración 0017, dañados, que faltan, cancelar y retomar en #165;
+       «Que sobran» (recorrido final, sin ocultos ni archivos del sistema, solo
+       en una vuelta completa y sin guardarse), prueba de originales intactos
+       y medida con 10 000 archivos en este PR.)
 10. [ ] Línea de órdenes: `mnemos verificar` con progreso y resumen.
 
 Interfaz
