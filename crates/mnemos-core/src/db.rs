@@ -77,7 +77,7 @@ pub fn open(path: &Path) -> Result<Connection> {
 }
 
 /// Errores de SQLite que significan que el archivo no es una base válida.
-fn is_damage(e: &Error) -> bool {
+pub(crate) fn is_damage(e: &Error) -> bool {
     matches!(
         e,
         Error::Db(rusqlite::Error::SqliteFailure(f, _))

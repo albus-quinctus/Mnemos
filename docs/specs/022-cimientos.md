@@ -358,6 +358,7 @@ Copias
        buena; el orden sale del nombre.
 8. [ ] Núcleo y línea de órdenes: listar copias y restaurar (`mnemos copias`,
        `mnemos restaurar … --confirmar`).
+       (8a hecha: núcleo list_backups/restore_backup; falta la CLI)
 
 Comprobar
 9. [x] Núcleo: migración 0017 y `verify` con cancelar, retomar y las tres
