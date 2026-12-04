@@ -11,6 +11,7 @@ mod exportacion;
 mod media;
 mod organizacion;
 mod papelera;
+mod pilas;
 mod portatil;
 mod videos;
 
@@ -111,6 +112,7 @@ fn adoptar(
     lock(&miniaturas.0).take();
     *lock(&estado.0) = Some(lib);
     start_thumbnails(app, &root, miniaturas)?;
+    pilas::agrupar_al_abrir(app, &root);
     recordar(app, &root);
     Ok(info)
 }
@@ -764,7 +766,12 @@ pub fn run() {
             etiquetas::quitar_etiqueta,
             etiquetas::etiquetas_de_foto,
             etiquetas::uso_etiquetas,
-            explorar::explorar
+            explorar::explorar,
+            pilas::apilar,
+            pilas::desapilar,
+            pilas::usar_como_portada,
+            pilas::pila,
+            pilas::deshacer_pila
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar MNEMOS");
