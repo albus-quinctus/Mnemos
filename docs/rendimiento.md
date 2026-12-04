@@ -168,6 +168,14 @@ Spec 024, tarea 8. 10 000 filas repartidas en 15 años, con 5 cámaras y 8 objet
 | Texto «img» con fotos de 3 estrellas o más | 6 ms |
 | Todos los filtros a la vez con texto | 7 ms |
 
+### Comprobar la biblioteca, 10 000 archivos (2026-12-04)
+Spec 022, tarea 9. 10 000 archivos de unos 2 KB de verdad en disco (20 MB), con 50 dañados, 50 que faltan y 50 que sobran. Contenedor de desarrollo, en modo release y con los archivos en la caché del sistema: `cargo test --release -p mnemos-core --test rendimiento_comprobar -- --ignored --nocapture`. Con archivos tan pequeños manda el coste por archivo (abrir, leer, escribir marcas en la base), no el ancho de banda; en el disco externo mandará la lectura.
+
+| Paso | Tiempo |
+|---|---|
+| Primera vuelta: leer y comprobar los 10 000, y listar los que sobran | 1,23 s (123 µs por archivo) |
+| Segunda vuelta desde cero (reescribe las marcas) | 0,83 s |
+
 ### Pilas en el núcleo, 10 000 fotos y 1 000 pilas (2026-12-04)
 Spec 023, tarea 5. 10 000 filas con 1 000 pilas de 2 a 4 fotos (2 999 fotos apiladas, 8 001 tarjetas) repartidas por toda la línea de tiempo, 30 álbumes y 100 etiquetas, incluidos un álbum y una etiqueta de 1 000 fotos y otros de solo 5 fotos entre las más antiguas (con `+id`, esas vistas recorren el índice temporal hasta el final). Contenedor de desarrollo, en modo release, tres pasadas: `cargo test --release -p mnemos-core --test rendimiento_pilas -- --ignored --nocapture`. El objetivo es menos de 100 ms (2 s para la agrupación); no ha hecho falta ningún índice ni migración nueva.
 

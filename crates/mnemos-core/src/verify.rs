@@ -6,6 +6,7 @@
 //! (`verified_at`, `verify_problem`) y `.mnemos/comprobacion.json`, con la
 //! vuelta en curso, para poder cancelar y retomar.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
@@ -14,9 +15,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
+use walkdir::WalkDir;
 
 use crate::error::Result;
-use crate::files::unix_secs;
+use crate::files::{is_hidden, unix_secs};
 use crate::index::FileError;
 use crate::library::{DATA_DIR, Library, ORIGINALS_DIR};
 use crate::paths::RelPath;
@@ -215,12 +217,19 @@ impl Library {
             return self.report(round, true, errors);
         }
         flush(&mut self.conn, &mut batch, started)?;
-        if !cancelled {
+        // «Que sobran» solo sale de una vuelta completa y no se guarda: la
+        // vuelta que termina la calcula con lo que hay en ese momento.
+        let extra = if cancelled {
+            Vec::new()
+        } else {
             round.finished_at = Some(now().max(started));
             write_round(&root, &round)?;
-        }
+            find_extra(&self.conn, &root, &mut errors)?
+        };
         progress(&state.snapshot());
-        self.report(round, cancelled, errors)
+        let mut report = self.report(round, cancelled, errors)?;
+        report.extra = extra;
+        Ok(report)
     }
 
     /// Listas finales, que salen de la base.
@@ -251,6 +260,49 @@ impl Library {
             finished_at: round.finished_at,
         })
     }
+}
+
+/// Nombres de archivos del sistema que no cuentan como «sobran».
+fn is_system_file(name: &str) -> bool {
+    name.starts_with("._")
+        || name == ".DS_Store"
+        || name.eq_ignore_ascii_case("Thumbs.db")
+        || name.eq_ignore_ascii_case("desktop.ini")
+}
+
+/// Archivos de `Originales/` que no están en la base, sin contar los ocultos
+/// ni los del sistema. Un solo recorrido contra un conjunto de rutas.
+fn find_extra(conn: &Connection, root: &Path, errors: &mut Vec<FileError>) -> Result<Vec<RelPath>> {
+    let mut known = HashSet::new();
+    let mut stmt = conn.prepare("SELECT rel_path FROM photos")?;
+    for rel in stmt.query_map([], |r| r.get::<_, String>(0))? {
+        known.insert(rel?);
+    }
+    let walker = WalkDir::new(root.join(ORIGINALS_DIR))
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| !is_hidden(e));
+    let mut extra = Vec::new();
+    for entry in walker {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                let path = err.path().unwrap_or(root).to_owned();
+                errors.push(FileError::new(&path, err));
+                continue;
+            }
+        };
+        if !entry.file_type().is_file() || is_system_file(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        match RelPath::from_absolute(root, entry.path()) {
+            Ok(rel) if !known.contains(rel.as_str()) => extra.push(rel),
+            Ok(_) => {}
+            Err(err) => errors.push(FileError::new(entry.path(), err)),
+        }
+    }
+    extra.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    Ok(extra)
 }
 
 /// Contadores de la ejecución en curso.
@@ -706,6 +758,57 @@ mod tests {
             .query_row("SELECT content_hash FROM photos", [], |r| r.get(0))
             .unwrap();
         assert_eq!(hash, None);
+    }
+
+    #[test]
+    fn lista_alterado_borrado_y_anadido_a_mano() {
+        let (dir, mut lib) = biblioteca(&[
+            ("Originales/2024/a.jpg", b"aaaa"),
+            ("Originales/2024/b.jpg", b"bbbb"),
+            ("Originales/2024/c.jpg", b"cccc"),
+        ]);
+        let o = dir.path().join("Originales");
+        fs::write(o.join("2024/b.jpg"), b"bbbX").unwrap();
+        fs::remove_file(o.join("2024/c.jpg")).unwrap();
+        fs::write(o.join("2024/nueva.jpg"), b"nnnn").unwrap();
+        fs::write(o.join("suelto.txt"), b"x").unwrap();
+        // Ocultos y del sistema no sobran, ni nada de `.mnemos/`.
+        for nombre in [".DS_Store", "Thumbs.db", "desktop.ini", "._x", ".oculto"] {
+            fs::write(o.join(nombre), b"x").unwrap();
+            fs::write(o.join("2024").join(nombre), b"x").unwrap();
+        }
+        fs::write(dir.path().join(DATA_DIR).join("otro.bin"), b"x").unwrap();
+
+        let r = lib
+            .verify(VerifyOptions::default(), &nunca(), |_| {})
+            .unwrap();
+        assert_eq!(rels(&r.damaged), ["Originales/2024/b.jpg"]);
+        assert_eq!(rels(&r.missing), ["Originales/2024/c.jpg"]);
+        assert_eq!(
+            rels(&r.extra),
+            ["Originales/2024/nueva.jpg", "Originales/suelto.txt"]
+        );
+    }
+
+    #[test]
+    fn si_se_cancela_no_se_calculan_los_que_sobran() {
+        let (dir, mut lib) =
+            biblioteca(&[("Originales/a.jpg", b"aaaa"), ("Originales/b.jpg", b"bbbb")]);
+        fs::write(dir.path().join("Originales/nueva.jpg"), b"nnnn").unwrap();
+        let cancel = AtomicBool::new(false);
+        let r = lib
+            .verify(VerifyOptions::default(), &cancel, |p| {
+                if p.checked == 1 {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            })
+            .unwrap();
+        assert!(r.cancelled && r.extra.is_empty());
+        // La vuelta que se completa al retomar sí los lista.
+        let r2 = lib
+            .verify(VerifyOptions::default(), &nunca(), |_| {})
+            .unwrap();
+        assert_eq!(rels(&r2.extra), ["Originales/nueva.jpg"]);
     }
 
     #[test]

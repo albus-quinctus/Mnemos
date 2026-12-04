@@ -1,13 +1,16 @@
 //! `mnemos`: herramienta de línea de órdenes para gestionar bibliotecas.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use mnemos_core::duplicates::MAX_GROUPS_PAGE;
 use mnemos_core::{
     BackupInfo, BackupKind, DeleteReport, FileError, ImportReport, IndexReport, Library,
-    LibraryInfo, Result, ThumbnailReport, list_backups, restore_backup,
+    LibraryInfo, Result, ThumbnailReport, VerifyOptions, VerifyProgress, VerifyReport,
+    list_backups, restore_backup,
 };
 
 const USAGE: &str = "Uso:
@@ -15,6 +18,10 @@ const USAGE: &str = "Uso:
   mnemos info <biblioteca>            Muestra el resumen de la biblioteca
   mnemos index <biblioteca>           Registra las fotos que hay en Originales/
   mnemos import <biblioteca> <origen> Copia las fotos de <origen> a la biblioteca
+  mnemos verificar <biblioteca> [--de-nuevo]
+                                      Lee los originales y busca archivos dañados, que
+                                      faltan o que sobran (no cambia nada). Continúa la
+                                      comprobación a medias salvo con --de-nuevo
   mnemos miniaturas <biblioteca>      Genera las miniaturas que faltan
   mnemos duplicados <biblioteca>      Lista las fotos repetidas (no borra nada)
   mnemos etiquetas <biblioteca>       Lista las etiquetas y cuántas fotos tienen
@@ -37,6 +44,8 @@ fn main() -> ExitCode {
         ["import", lib, source] => abrir(lib)
             .and_then(|mut lib| lib.import_from(Path::new(source)))
             .map(|r| print_import(&r)),
+        ["verificar", lib] => verify(lib, false),
+        ["verificar", lib, "--de-nuevo"] => verify(lib, true),
         ["miniaturas", lib] => abrir(lib)
             .and_then(|lib| lib.generate_thumbnails())
             .map(|r| print_thumbnails(&r)),
@@ -180,6 +189,169 @@ fn print_duplicates(lib: &Library) -> Result<bool> {
             None => return Ok(true),
         }
     }
+}
+
+/// Comprueba los originales (spec 022). Solo lee: no repara nada.
+fn verify(root: &str, restart: bool) -> Result<bool> {
+    let mut lib = abrir(root)?;
+    match lib.verify_status()? {
+        Some(round) if round.finished_at.is_none() => {
+            if restart {
+                eprintln!("Empezando una comprobación nueva.");
+            } else {
+                eprintln!("Continuando la comprobación que quedó a medias.");
+            }
+        }
+        _ => {}
+    }
+    // Sin una señal que lo active (ver nota en la spec), `cancel` queda en
+    // falso; la comprobación guarda lo hecho foto a foto, así que cortarla
+    // por la fuerza tampoco pierde nada.
+    let cancel = AtomicBool::new(false);
+    let mut line = ProgressLine::new();
+    let mut total = None;
+    let report = lib.verify(VerifyOptions { restart }, &cancel, |p| {
+        total = Some(p.total);
+        line.show(p);
+    })?;
+    line.finish();
+    let total = match total {
+        Some(t) => t,
+        None => lib
+            .connection()
+            .query_row("SELECT COUNT(*) FROM photos", [], |r| r.get::<_, u64>(0))
+            .map_err(mnemos_core::Error::from)?,
+    };
+    Ok(print_verify(&report, total))
+}
+
+/// Línea de progreso que se reescribe en stderr, solo si es un terminal.
+struct ProgressLine {
+    enabled: bool,
+    last: Option<Instant>,
+    shown: bool,
+}
+
+impl ProgressLine {
+    /// Como mucho cuatro reescrituras por segundo.
+    const EVERY: Duration = Duration::from_millis(250);
+
+    fn new() -> Self {
+        Self {
+            enabled: io::stderr().is_terminal(),
+            last: None,
+            shown: false,
+        }
+    }
+
+    fn show(&mut self, p: &VerifyProgress) {
+        if !self.enabled {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .last
+            .is_some_and(|t| now.duration_since(t) < Self::EVERY)
+        {
+            return;
+        }
+        self.last = Some(now);
+        self.shown = true;
+        eprint!("\r\x1b[K{}", progress_text(p));
+        let _ = io::stderr().flush();
+    }
+
+    /// Borra la línea para que el resumen salga limpio.
+    fn finish(&mut self) {
+        if self.shown {
+            eprint!("\r\x1b[K");
+            let _ = io::stderr().flush();
+        }
+    }
+}
+
+fn progress_text(p: &VerifyProgress) -> String {
+    let mut text = format!(
+        "Comprobadas {} de {} · {} de {}",
+        group_thousands(p.checked),
+        group_thousands(p.total),
+        human_bytes(p.bytes_read),
+        human_bytes(p.bytes_total)
+    );
+    if let Some(eta) = p.eta {
+        text.push_str(&format!(" · quedan ~{}", human_duration(eta)));
+    }
+    text
+}
+
+fn human_duration(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 60 {
+        format!("{} s", secs.max(1))
+    } else if secs < 3600 {
+        format!("{} min", secs.div_ceil(60))
+    } else {
+        format!("{} h {} min", secs / 3600, (secs % 3600).div_ceil(60) % 60)
+    }
+}
+
+/// «1234567» pasa a «1 234 567».
+fn group_thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Rutas que se enseñan como mucho por lista.
+const MAX_LISTED: usize = 20;
+
+fn print_verify_list(title: &str, paths: &[mnemos_core::RelPath]) {
+    if paths.is_empty() {
+        return;
+    }
+    println!("{title}: {}", paths.len());
+    for p in paths.iter().take(MAX_LISTED) {
+        println!("  {p}");
+    }
+    if paths.len() > MAX_LISTED {
+        println!("  y {} más", paths.len() - MAX_LISTED);
+    }
+}
+
+/// Resumen de la comprobación. Devuelve `true` si todo está en orden.
+fn print_verify(r: &VerifyReport, total: u64) -> bool {
+    if r.cancelled {
+        eprintln!("Comprobación detenida. Vuelve a lanzar la orden para continuar.");
+    }
+    print_verify_list("Dañados", &r.damaged);
+    print_verify_list("Que faltan", &r.missing);
+    print_verify_list("Que sobran", &r.extra);
+    let clean = print_errors(&r.errors)
+        && r.damaged.is_empty()
+        && r.missing.is_empty()
+        && r.extra.is_empty();
+    if r.cancelled {
+        return false;
+    }
+    if clean {
+        let (fotos, comprobadas) = if total == 1 {
+            ("foto", "comprobada")
+        } else {
+            ("fotos", "comprobadas")
+        };
+        println!(
+            "Todo en orden: {} {fotos} {comprobadas}.",
+            group_thousands(total)
+        );
+    }
+    // Que sobren archivos se cuenta, pero no es un fallo de la biblioteca.
+    r.damaged.is_empty() && r.missing.is_empty() && r.errors.is_empty()
 }
 
 /// Lista la Papelera (spec 015). Solo consulta.
