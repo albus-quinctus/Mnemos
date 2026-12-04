@@ -302,6 +302,8 @@ fusionarla.
 9. [ ] Tauri e interfaz: argumento `filtros` en la búsqueda, comando
        `opciones_filtros`, botón y panel de filtros, pastillas, `Esc`, sin
        resultados; pruebas de la interfaz.
+       (Backend Tauri hecho: filtros en la búsqueda, opciones_filtros y ámbito
+       con filtros; falta la interfaz, que espera las capturas.)
 10. [ ] `tests/originales_intactos.rs` (importar con `.xmp`, reindexar, valorar
         y filtrar sin tocar originales ni crear `.xmp`) y sección «Filtros y
         estrellas» en `docs/arquitectura.md`.

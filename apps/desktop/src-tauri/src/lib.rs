@@ -8,6 +8,7 @@ mod entorno_linux;
 mod etiquetas;
 mod explorar;
 mod exportacion;
+mod filtros;
 mod media;
 mod organizacion;
 mod papelera;
@@ -22,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use mnemos_core::thumbnails::{DEFAULT_WORKERS, ThumbnailEvent};
 use mnemos_core::{
     EditSummary, ExportSize, ImportReport, Library, LibraryInfo, Month, PhotoDetails, Progreso,
-    SearchQuery, ThumbnailQueue, TimelineCursor, TimelinePage,
+    SearchFilters, SearchQuery, ThumbnailQueue, TimelineCursor, TimelinePage,
 };
 use mnemos_imaging::recipe::Geometry;
 use serde::Serialize;
@@ -305,8 +306,13 @@ fn fotos(
 
 /// Meses con resultados para `texto` y cuántos tiene cada uno (spec 003).
 #[tauri::command]
-fn buscar_meses(texto: String, estado: State<'_, OpenLibrary>) -> Result<Vec<Month>, String> {
-    let consulta = SearchQuery::parse(&texto);
+fn buscar_meses(
+    texto: String,
+    filtros: Option<SearchFilters>,
+    estado: State<'_, OpenLibrary>,
+) -> Result<Vec<Month>, String> {
+    let mut consulta = SearchQuery::parse(&texto);
+    consulta.filters = filtros.unwrap_or_default();
     with_library(&estado, |lib| lib.search_months(&consulta))
 }
 
@@ -314,11 +320,13 @@ fn buscar_meses(texto: String, estado: State<'_, OpenLibrary>) -> Result<Vec<Mon
 #[tauri::command]
 fn buscar_fotos(
     texto: String,
+    filtros: Option<SearchFilters>,
     despues: Option<TimelineCursor>,
     limite: u32,
     estado: State<'_, OpenLibrary>,
 ) -> Result<TimelinePage, String> {
-    let consulta = SearchQuery::parse(&texto);
+    let mut consulta = SearchQuery::parse(&texto);
+    consulta.filters = filtros.unwrap_or_default();
     with_library(&estado, |lib| lib.search_page(&consulta, despues, limite))
 }
 
@@ -768,7 +776,8 @@ pub fn run() {
             etiquetas::uso_etiquetas,
             explorar::explorar,
             valoraciones::valorar,
-            valoraciones::deshacer_valoracion
+            valoraciones::deshacer_valoracion,
+            filtros::opciones_filtros
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar MNEMOS");
