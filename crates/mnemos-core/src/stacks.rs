@@ -13,7 +13,7 @@
 use std::collections::HashSet;
 use std::time::SystemTime;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
@@ -199,44 +199,7 @@ impl Library {
     /// Deja las pilas y las fotos que tocó un cambio como estaban antes de él.
     pub fn restore_stacks(&mut self, undo: &StackUndo) -> Result<()> {
         let tx = self.conn.transaction()?;
-        for &stack in &undo.created {
-            tx.execute(
-                "UPDATE photos SET stack_id = NULL, stack_hidden = 0 WHERE stack_id = ?1",
-                [stack],
-            )?;
-            tx.execute("DELETE FROM stacks WHERE id = ?1", [stack])?;
-        }
-        for s in &undo.stacks {
-            let updated = tx.execute(
-                "UPDATE stacks SET cover_id = ?2, kind = ?3, created_at = ?4 WHERE id = ?1",
-                params![s.id, s.cover_id, s.kind.as_sql(), s.created_at],
-            )?;
-            if updated == 0 {
-                tx.execute(
-                    "INSERT INTO stacks (id, cover_id, kind, created_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![s.id, s.cover_id, s.kind.as_sql(), s.created_at],
-                )?;
-            }
-        }
-        // Las pilas en las que están ahora las fotos, para rehacerlas después.
-        let mut touched: HashSet<i64> = undo.stacks.iter().map(|s| s.id).collect();
-        {
-            let mut put = tx.prepare(
-                "UPDATE photos SET stack_id = ?2, stack_hidden = 0, stack_manual = ?3
-                 WHERE id = ?1",
-            )?;
-            for p in &undo.photos {
-                if let Some(now) = stack_of(&tx, p.id)? {
-                    touched.insert(now);
-                }
-                put.execute(params![p.id, p.stack_id, p.stack_manual])?;
-            }
-        }
-        for stack in touched {
-            if stack_exists(&tx, stack)? {
-                refresh(&tx, stack)?;
-            }
-        }
+        restore_stacks_tx(&tx, undo)?;
         tx.commit()?;
         Ok(())
     }
@@ -259,19 +222,98 @@ impl Library {
     /// Las fotos que toca una acción sobre `ids` con ese `alcance`: con
     /// `Pila`, todas las de sus pilas; con `Foto`, las mismas `ids`.
     pub(crate) fn resolver(&self, ids: &[i64], alcance: Alcance) -> Result<Vec<i64>> {
-        match alcance {
-            Alcance::Pila => expand(&self.conn, ids),
-            Alcance::Foto => Ok(ids.to_vec()),
+        resolver_en(&self.conn, ids, alcance)
+    }
+}
+
+/// Lo que hace [`Library::restore_stacks`], dentro de la transacción de quien
+/// llama.
+pub(crate) fn restore_stacks_tx(tx: &Transaction, undo: &StackUndo) -> Result<()> {
+    for &stack in &undo.created {
+        tx.execute(
+            "UPDATE photos SET stack_id = NULL, stack_hidden = 0 WHERE stack_id = ?1",
+            [stack],
+        )?;
+        tx.execute("DELETE FROM stacks WHERE id = ?1", [stack])?;
+    }
+    for s in &undo.stacks {
+        let updated = tx.execute(
+            "UPDATE stacks SET cover_id = ?2, kind = ?3, created_at = ?4 WHERE id = ?1",
+            params![s.id, s.cover_id, s.kind.as_sql(), s.created_at],
+        )?;
+        if updated == 0 {
+            tx.execute(
+                "INSERT INTO stacks (id, cover_id, kind, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![s.id, s.cover_id, s.kind.as_sql(), s.created_at],
+            )?;
         }
     }
+    // Las pilas en las que están ahora las fotos, para rehacerlas después.
+    let mut touched: HashSet<i64> = undo.stacks.iter().map(|s| s.id).collect();
+    {
+        let mut put = tx.prepare(
+            "UPDATE photos SET stack_id = ?2, stack_hidden = 0, stack_manual = ?3
+                 WHERE id = ?1",
+        )?;
+        for p in &undo.photos {
+            if let Some(now) = stack_of(tx, p.id)? {
+                touched.insert(now);
+            }
+            put.execute(params![p.id, p.stack_id, p.stack_manual])?;
+        }
+    }
+    for stack in touched {
+        if stack_exists(tx, stack)? {
+            refresh(tx, stack)?;
+        }
+    }
+    Ok(())
+}
+
+/// Las fotos que toca una acción sobre `ids` con ese `alcance`, dentro de la
+/// transacción de quien llama.
+pub(crate) fn resolver_en(conn: &Connection, ids: &[i64], alcance: Alcance) -> Result<Vec<i64>> {
+    match alcance {
+        Alcance::Pila => expand(conn, ids),
+        Alcance::Foto => Ok(ids.to_vec()),
+    }
+}
+
+/// Saca de sus pilas las fotos `moved` (que acaban de cambiar de sitio solas,
+/// spec 023) y devuelve cómo estaban todas las fotos de esas pilas. Si
+/// `moved` cubre una pila entera, la pila se mueve intacta y no se toca. Cada
+/// foto que sale queda fuera de la agrupación automática; la pila se rehace
+/// (siguiente portada por fecha, o desaparece si queda con una foto).
+pub(crate) fn sacar_de_sus_pilas(conn: &Connection, moved: &[i64]) -> Result<StackUndo> {
+    let moving: HashSet<i64> = moved.iter().copied().collect();
+    let mut stacks = Vec::new();
+    for &id in moved {
+        if let Some(stack) = stack_of(conn, id)?.filter(|s| !stacks.contains(s)) {
+            stacks.push(stack);
+        }
+    }
+    let mut leaving = Vec::new();
+    let mut all = Vec::new();
+    for stack in stacks {
+        let members = members_of(conn, stack)?;
+        if members.iter().all(|m| moving.contains(m)) {
+            continue;
+        }
+        leaving.extend(members.iter().copied().filter(|m| moving.contains(m)));
+        all.extend(members);
+    }
+    let undo = snapshot(conn, &all)?;
+    for &photo in &leaving {
+        remove_from_stack(conn, photo)?;
+        conn.execute("UPDATE photos SET stack_manual = 1 WHERE id = ?1", [photo])?;
+    }
+    Ok(undo)
 }
 
 /// Saca `photo` de su pila (al archivarla o tirarla sola, spec 023) y rehace
 /// la pila: si era la portada, pasa a serlo la siguiente; si solo queda una
 /// foto, la pila desaparece. La foto queda fuera de la agrupación automática.
 /// No hace nada si la foto va suelta.
-// Lo usarán archivar y tirar una sola foto desde la pila (tarea 6).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn remove_from_stack(conn: &Connection, photo: i64) -> Result<()> {
     let Some(stack) = stack_of(conn, photo)? else {
         return Ok(());
@@ -917,5 +959,161 @@ mod tests {
             lib.set_favorite_in(&[4], false, Alcance::Foto).unwrap(),
             vec![4]
         );
+    }
+
+    // --- Alcance foto y deshacer (tarea 6b) ---
+
+    /// Estado de pilas más sitio de cada foto (archivada, en la Papelera).
+    fn estado_completo(lib: &Library) -> (Estado, Vec<(i64, bool, bool)>) {
+        let mut stmt = lib
+            .conn
+            .prepare(
+                "SELECT id, archived_at IS NOT NULL, trashed_at IS NOT NULL
+                 FROM photos ORDER BY id",
+            )
+            .unwrap();
+        let sitio = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        (estado(lib), sitio)
+    }
+
+    #[test]
+    fn con_foto_la_foto_sale_de_la_pila_y_la_pila_sigue() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        let movidas = lib.set_archived_in(&[1], true, Alcance::Foto).unwrap();
+        assert_eq!(movidas.changed, vec![1]);
+        assert_eq!(ids_where(&lib, "archived_at IS NOT NULL"), vec![1]);
+        assert_eq!(pila_de(&lib, 1), None);
+        assert_eq!(ids_where(&lib, "stack_manual = 1 AND id = 1"), vec![1]);
+        assert_eq!(lib.stack_members(pila).unwrap(), vec![3, 2]);
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn sacar_la_portada_pasa_la_portada_a_la_siguiente_por_fecha() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        assert_eq!(lib.stack_members(pila).unwrap()[0], 3);
+        lib.send_to_trash_in(&[3], Alcance::Foto).unwrap();
+        assert_eq!(ids_where(&lib, "trashed_at IS NOT NULL"), vec![3]);
+        // La más antigua de las que quedan.
+        assert_eq!(lib.stack_members(pila).unwrap(), vec![1, 2]);
+        assert_eq!(ids_where(&lib, "stack_hidden = 1"), vec![2]);
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn una_pila_de_dos_deja_de_ser_pila_al_sacar_una_foto() {
+        let (_dir, mut lib) = library(3);
+        lib.stack_photos(&[1, 2]).unwrap();
+        let pila = pila_de(&lib, 1).unwrap();
+        lib.set_archived_in(&[2], true, Alcance::Foto).unwrap();
+        assert!(!stack_exists(&lib.conn, pila).unwrap());
+        let (fotos, pilas) = estado(&lib);
+        assert!(pilas.is_empty());
+        assert!(fotos.iter().all(|f| f.1.is_none() && !f.2));
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn deshacer_movidas_deja_exactamente_el_estado_de_antes() {
+        let (_dir, mut lib, _) = pila_de_tres();
+        let antes = estado_completo(&lib);
+
+        // Sacar la portada de una pila de 3 al archivarla.
+        let movidas = lib.set_archived_in(&[3], true, Alcance::Foto).unwrap();
+        assert_ne!(estado_completo(&lib), antes);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), antes);
+        sin_problemas(&lib);
+
+        // Tirar una foto del medio.
+        let movidas = lib.send_to_trash_in(&[2], Alcance::Foto).unwrap();
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), antes);
+        sin_problemas(&lib);
+
+        // Con alcance pila.
+        let movidas = lib.send_to_trash_in(&[2], Alcance::Pila).unwrap();
+        assert_eq!(movidas.changed.len(), 3);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), antes);
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn deshacer_movidas_devuelve_una_pila_que_se_habia_deshecho() {
+        let (_dir, mut lib) = library(3);
+        lib.stack_photos(&[1, 2]).unwrap();
+        let antes = estado_completo(&lib);
+        let movidas = lib.send_to_trash_in(&[1], Alcance::Foto).unwrap();
+        assert!(estado(&lib).1.is_empty());
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), antes);
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn deshacer_con_alcance_pila_no_toca_fotos_de_fuera() {
+        let (_dir, mut lib) = library(6);
+        lib.stack_photos(&[1, 2, 3]).unwrap();
+        lib.stack_photos(&[5, 6]).unwrap();
+        // La 4 ya estaba archivada: no cambia con la acción ni con deshacer.
+        lib.set_archived(&[4], true).unwrap();
+        let antes = estado_completo(&lib);
+        let movidas = lib.set_archived_in(&[3], true, Alcance::Pila).unwrap();
+        assert_eq!(sorted(movidas.changed.clone()), vec![1, 2, 3]);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), antes);
+        assert_eq!(ids_where(&lib, "archived_at IS NOT NULL"), vec![4]);
+        sin_problemas(&lib);
+    }
+
+    #[test]
+    fn con_foto_una_seleccion_que_cubre_la_pila_la_mueve_intacta() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        let antes = estado(&lib);
+        let movidas = lib
+            .set_archived_in(&[1, 2, 3], true, Alcance::Foto)
+            .unwrap();
+        assert_eq!(movidas.changed, vec![1, 2, 3]);
+        assert_eq!(ids_where(&lib, "archived_at IS NOT NULL"), vec![1, 2, 3]);
+        assert_eq!(estado(&lib), antes);
+        assert_eq!(lib.stack_members(pila).unwrap().len(), 3);
+        sin_problemas(&lib);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert!(ids_where(&lib, "archived_at IS NOT NULL").is_empty());
+        assert_eq!(estado(&lib), antes);
+    }
+
+    #[test]
+    fn desarchivar_y_restaurar_con_foto_sacan_la_foto_de_la_pila() {
+        let (_dir, mut lib, pila) = pila_de_tres();
+        lib.set_archived(&[1], true).unwrap();
+        let archivada = estado_completo(&lib);
+        let movidas = lib.set_archived_in(&[1], false, Alcance::Foto).unwrap();
+        assert_eq!(movidas.changed, vec![1]);
+        assert_eq!(ids_where(&lib, "archived_at IS NOT NULL"), vec![2, 3]);
+        assert_eq!(pila_de(&lib, 1), None);
+        assert_eq!(lib.stack_members(pila).unwrap(), vec![3, 2]);
+        sin_problemas(&lib);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), archivada);
+        sin_problemas(&lib);
+
+        let (_dir, mut lib, pila) = pila_de_tres();
+        lib.send_to_trash(&[1]).unwrap();
+        let en_papelera = estado_completo(&lib);
+        let movidas = lib.restore_from_trash_in(&[2], Alcance::Foto).unwrap();
+        assert_eq!(movidas.changed, vec![2]);
+        assert_eq!(ids_where(&lib, "trashed_at IS NOT NULL"), vec![1, 3]);
+        assert_eq!(pila_de(&lib, 2), None);
+        assert_eq!(lib.stack_members(pila).unwrap(), vec![3, 1]);
+        sin_problemas(&lib);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(estado_completo(&lib), en_papelera);
+        sin_problemas(&lib);
     }
 }

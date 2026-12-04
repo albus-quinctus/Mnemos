@@ -352,12 +352,14 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
        `View::Stack` con `Filter.ascending`, recuentos por tarjetas de
        álbumes, etiquetas, recuerdos, colecciones y panel de filtros, y
        medidas: todo por debajo de 100 ms sin migración nueva.)
-6. [ ] `mnemos-core`: `Alcance` y `expand_stacks` en favoritos, archivo,
+6. [x] `mnemos-core`: `Alcance` y `expand_stacks` en favoritos, archivo,
        papelera (con eliminar para siempre y vaciado), álbumes, etiquetas y
        exportar; salir de la pila al archivar o tirar una sola foto;
        deshacer; pruebas de cada fila de la tabla.
-       (6a hecha: Alcance y acciones con alcance pila; falta sacar de la pila
-       con alcance foto y deshacer)
+       (Hecha en #171 y en este PR: `Alcance` en cada acción de la tabla y,
+       con `Foto`, archivar, desarchivar, tirar y restaurar sacan la foto de
+       su pila; `Movidas` y `deshacer_movidas` devuelven fotos y pilas como
+       estaban.)
 7. [x] `mnemos-core`: «Guardar como copia» apila la copia con su original
        (portada, la copia); pruebas con original suelto y ya apilado.
        (Hecho en `copies.rs`, dentro de la transacción de la copia. Original
