@@ -376,7 +376,9 @@ Interfaz
         problemas».
 
 Cierre
-14. [ ] Prueba de originales intactos ampliada (copias, restauración,
+14. [x] Prueba de originales intactos ampliada (copias, restauración,
         comprobación) y sección en `docs/arquitectura.md`.
+        (La comprobación ya la cubrió la 9b; aquí el test de copias,
+        retención, restaurar sana y dañada y reabrir, y la sección.)
 15. [ ] Prueba de Paulo con el disco real: hora local tras reindexar, copia
         diaria, restaurar y comprobar la biblioteca `MNEMOS/`.
