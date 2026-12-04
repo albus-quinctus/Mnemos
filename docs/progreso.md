@@ -12,9 +12,9 @@ Orden acordado el 23 nov. Los números de migración están reservados para que 
 
 | Spec | Contenido | Migración | Estado |
 |---|---|---|---|
-| 022 | Cimientos: copias de la base, restaurar, hora local de captura, comprobar biblioteca | 0016, 0017 | En curso. Hechas 1–5 (hora local, copia diaria) y el núcleo y la CLI de la 6 (base dañada, #151). Faltan 7–10 (retención, restaurar, 0017 y `verify`, `mnemos verificar`), 14, y la interfaz (pantalla de base dañada, 12–13), que espera las capturas de la 11 |
+| 022 | Cimientos: copias de la base, restaurar, hora local de captura, comprobar biblioteca | 0016, 0017 | En curso. Hechas 1–5 y 7 (hora local, copia diaria, retención) y el núcleo y la CLI de la 6 (base dañada, #151). Faltan 8–10 (restaurar, 0017 y `verify`, `mnemos verificar`), 14, y la interfaz (pantalla de base dañada, 12–13), que espera las capturas de la 11 |
 | 023 | Pilas (RAW+JPEG, ráfagas, «-editado») | 0018 | En curso. Hechas 2–4 (0018, `stacks.rs`, agrupación automática). Faltan 5–8 (núcleo y Tauri), 12, y la interfaz (9–11), que espera las capturas de la 1 |
-| 024 | Filtros de búsqueda y estrellas (XMP de solo lectura) | 0019 | En curso. Hechas 2–5 y 8 (XMP, 0019, valorar, `filters.rs`). Faltan 10 y la parte de Tauri de 6 y 9; la interfaz (6, 7, 9) espera las capturas de la 1 |
+| 024 | Filtros de búsqueda y estrellas (XMP de solo lectura) | 0019 | En curso. Hechas 2–5 y 8 (XMP, 0019, valorar, `filters.rs`). Hecha también la 10 (originales intactos). Falta la parte de Tauri de 6 y 9; la interfaz (6, 7, 9) espera las capturas de la 1 |
 | 025 | Live Photos y fotos con movimiento | 0020 | Espera la prueba de vídeos en Sway |
 | 026 | Lugares sin conexión (Explorar fase B) y cola de trabajos | — | F4, después |
 | 027 | Duplicados parecidos | — | F4, después |

@@ -354,8 +354,9 @@ Copias
 6. [ ] Núcleo: `quick_check` al abrir y error claro de base dañada; pantalla de
        base dañada en la app. (Núcleo y CLI hechos en #151; falta la pantalla,
        que espera las capturas de la tarea 11.)
-7. [ ] Retención de copias (7 diarias, 3 antes de migrar, 3 antes de
-       restaurar).
+7. [x] Retención de copias (7 diarias, 3 antes de migrar, 3 antes de
+       restaurar). `prune_backups` en `backups.rs`, tras cada copia nueva y
+       buena; el orden sale del nombre.
 8. [ ] Núcleo y línea de órdenes: listar copias y restaurar (`mnemos copias`,
        `mnemos restaurar … --confirmar`).
 
