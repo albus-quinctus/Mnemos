@@ -154,10 +154,49 @@ mod tests {
         let vista: Ambito = serde_json::from_str(r#"{"vista": "archivo"}"#).unwrap();
         assert!(matches!(vista, Ambito::Vista(View::Archive)));
         let busqueda: Ambito = serde_json::from_str(r#"{"busqueda": "playa 2024"}"#).unwrap();
-        assert!(
-            matches!(busqueda, Ambito::Busqueda(ConsultaBusqueda::Texto(ref t)) if t == "playa 2024")
-        );
+        assert!(matches!(
+            busqueda,
+            Ambito::Busqueda(ConsultaBusqueda::Texto(ref t)) if t == "playa 2024"
+        ));
         let papelera: Ambito = serde_json::from_str(r#"{"vista": "papelera"}"#).unwrap();
         assert!(matches!(papelera, Ambito::Vista(View::Trash)));
+    }
+
+    #[test]
+    fn el_ambito_de_busqueda_lee_texto_y_filtros() {
+        let json = r#"{"busqueda": {"texto": "playa", "filtros": {"favoritas": true, "valoracion_minima": 3}}}"#;
+        let ambito: Ambito = serde_json::from_str(json).unwrap();
+        let Ambito::Busqueda(consulta) = &ambito else {
+            panic!("debería ser una búsqueda");
+        };
+        let c = consulta.consulta();
+        assert_eq!(c.words, vec!["playa".to_string()]);
+        assert!(c.filters.favorites);
+        assert_eq!(c.filters.min_rating, Some(3));
+
+        // Sin `filtros`, la consulta no tiene ninguno.
+        let sin: Ambito = serde_json::from_str(r#"{"busqueda": {"texto": "playa"}}"#).unwrap();
+        let Ambito::Busqueda(consulta) = &sin else {
+            panic!("debería ser una búsqueda");
+        };
+        assert!(consulta.consulta().filters.is_empty());
+        // Con solo texto, tampoco.
+        let texto: Ambito = serde_json::from_str(r#"{"busqueda": "playa"}"#).unwrap();
+        let Ambito::Busqueda(consulta) = &texto else {
+            panic!("debería ser una búsqueda");
+        };
+        assert!(consulta.consulta().filters.is_empty());
+    }
+
+    #[test]
+    fn seleccionar_todo_aplica_los_filtros_del_ambito() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        // Biblioteca vacía: el ámbito con filtros se aplica sin error.
+        let ambito: Ambito =
+            serde_json::from_str(r#"{"busqueda": {"texto": "", "filtros": {"tipo": "raw"}}}"#)
+                .unwrap();
+        let ids = ambito.con_scope(|s| lib.select_all(s)).unwrap();
+        assert!(ids.is_empty());
     }
 }
