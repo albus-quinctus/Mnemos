@@ -15,6 +15,9 @@
 //!
 //! Spec 021, tarea 8: Explorar, sus colecciones y los recuerdos solo leen la
 //! base de datos.
+//!
+//! Spec 024, tarea 10: leer el XMP, valorar y filtrar tampoco tocan los
+//! originales ni crean ningún `.xmp`.
 
 #![cfg(test)]
 
@@ -23,7 +26,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use mnemos_core::{Library, Scope, SearchQuery, TimelineCursor, View};
+use mnemos_core::{Library, Scope, SearchFilters, SearchQuery, TimelineCursor, View};
 use mnemos_imaging::recipe::Geometry;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
@@ -381,4 +384,146 @@ fn explorar_no_toca_los_originales() {
         antes,
         "Explorar ha cambiado un original"
     );
+}
+
+/// XMP con valoración, descripción y palabras clave.
+fn paquete(rating: u8, descripcion: &str, claves: &[&str]) -> String {
+    let items: String = claves
+        .iter()
+        .map(|k| format!("<rdf:li>{k}</rdf:li>"))
+        .collect();
+    format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Description xmp:Rating="{rating}"><dc:description><rdf:Alt><rdf:li xml:lang="x-default">{descripcion}</rdf:li></rdf:Alt></dc:description><dc:subject><rdf:Bag>{items}</rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>"#
+    )
+}
+
+/// `base` con un segmento APP1 de XMP justo después de SOI.
+fn jpeg_con_xmp(base: &[u8], paquete: &str) -> Vec<u8> {
+    let mut seg = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+    seg.extend_from_slice(paquete.as_bytes());
+    let mut out = base[..2].to_vec();
+    out.extend([0xFF, 0xE1]);
+    out.extend(((seg.len() + 2) as u16).to_be_bytes());
+    out.extend(seg);
+    out.extend_from_slice(&base[2..]);
+    out
+}
+
+/// Rutas de todos los `.xmp` bajo `raiz`, sin mirar mayúsculas ni `.mnemos/`.
+fn xmp_en(raiz: &Path) -> Vec<PathBuf> {
+    let mut encontrados = Vec::new();
+    let mut pendientes = vec![raiz.to_path_buf()];
+    while let Some(dir) = pendientes.pop() {
+        for entrada in fs::read_dir(&dir).unwrap() {
+            let ruta = entrada.unwrap().path();
+            if ruta.file_name().is_some_and(|n| n == ".mnemos") {
+                continue;
+            }
+            if ruta.is_dir() {
+                pendientes.push(ruta);
+            } else if ruta
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("xmp"))
+            {
+                encontrados.push(ruta);
+            }
+        }
+    }
+    encontrados
+}
+
+#[test]
+fn estrellas_y_filtros_no_tocan_los_originales() {
+    let origen = tempfile::tempdir().unwrap();
+    let base = fs::read(Path::new(FIXTURES).join("fecha-exif.jpg")).unwrap();
+    let otra = fs::read(Path::new(FIXTURES).join("cmyk.jpg")).unwrap();
+    // a.jpg: XMP incrustado y otro, lateral, que gana.
+    fs::write(
+        origen.path().join("a.jpg"),
+        jpeg_con_xmp(&base, &paquete(2, "", &["Dentro"])),
+    )
+    .unwrap();
+    fs::write(origen.path().join("a.jpg.xmp"), paquete(5, "", &["Fuera"])).unwrap();
+    // b.jpg: otra imagen, con su `.xmp` de Lightroom.
+    fs::write(origen.path().join("b.jpg"), &otra).unwrap();
+    fs::write(origen.path().join("b.xmp"), paquete(3, "", &[])).unwrap();
+    // c.jpg: sin XMP.
+    fs::write(origen.path().join("c.jpg"), &base).unwrap();
+    let origen_antes = estado(origen.path());
+
+    let raiz = tempfile::tempdir().unwrap();
+    let mut lib = Library::create(raiz.path()).unwrap();
+    let informe = lib.import_from(origen.path()).unwrap();
+    assert!(informe.errors.is_empty(), "{:?}", informe.errors);
+
+    let fotos = lib.view_page(View::Photos, None, 100).unwrap().photos;
+    let mut estrellas: Vec<u8> = fotos.iter().map(|f| f.rating).filter(|&r| r > 0).collect();
+    estrellas.sort_unstable();
+    assert_eq!(estrellas, [3, 5], "gana el `.xmp` junto al origen");
+    let ids: Vec<i64> = fotos.iter().map(|f| f.id).collect();
+    let opciones = lib.filter_options().unwrap();
+    let fuera = opciones
+        .tags
+        .iter()
+        .find(|t| t.name == "Fuera")
+        .expect("la etiqueta del `.xmp` lateral")
+        .id;
+
+    assert_eq!(estado(origen.path()), origen_antes, "el origen ha cambiado");
+    assert!(xmp_en(raiz.path()).is_empty(), "se ha copiado un `.xmp`");
+
+    let antes = estado(raiz.path());
+
+    // Reindexar y leer lo que falte.
+    lib.index().unwrap();
+    lib.read_pending_metadata().unwrap();
+
+    // Valorar, deshacer y quitar las estrellas.
+    let previas = lib.set_rating(&ids, 4).unwrap();
+    lib.restore_ratings(&previas).unwrap();
+    lib.set_rating(&ids[..1], 0).unwrap();
+
+    // Filtrar, con la cámara solo si hay alguna.
+    let opciones = lib.filter_options().unwrap();
+    let mut filtros = vec![
+        SearchFilters {
+            min_rating: Some(3),
+            ..SearchFilters::default()
+        },
+        SearchFilters {
+            tag: Some(fuera),
+            ..SearchFilters::default()
+        },
+        SearchFilters {
+            favorites: true,
+            ..SearchFilters::default()
+        },
+    ];
+    if let Some(camara) = opciones.cameras.first() {
+        filtros.push(SearchFilters {
+            camera: Some(camara.name.clone()),
+            ..SearchFilters::default()
+        });
+    }
+    for filtros in filtros {
+        let consulta = SearchQuery {
+            filters: filtros,
+            ..SearchQuery::default()
+        };
+        lib.search_page(&consulta, None, 100).unwrap();
+        lib.search_months(&consulta).unwrap();
+        lib.select_all(Scope::Search(&consulta)).unwrap();
+    }
+
+    // Volver a importar el mismo origen.
+    lib.import_from(origen.path()).unwrap();
+
+    drop(lib);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "estrellas o filtros han cambiado un original"
+    );
+    assert_eq!(estado(origen.path()), origen_antes, "el origen ha cambiado");
+    assert!(xmp_en(raiz.path()).is_empty(), "se ha creado un `.xmp`");
 }
