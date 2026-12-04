@@ -259,6 +259,7 @@ fusionarla.
 1. [ ] Capturas del diseño (estrellas en el visor y en Detalles, menú «Valorar»
        de la barra de selección, panel de filtros, pastillas, sin resultados),
        en claro y oscuro (`capturas/024-*.png`), para que Paulo las apruebe.
+       (Hechas; esperan la aprobación de Paulo.)
 2. [x] `mnemos-imaging`: `xmp.rs` con `quick-xml` (JPEG, PNG, WebP, TIFF/RAW y
        `.xmp` suelto), valoración EXIF; pruebas con muestras reales y con XMP
        mal formado, enorme y con entidades; `cargo deny`. `read_xmp`,
