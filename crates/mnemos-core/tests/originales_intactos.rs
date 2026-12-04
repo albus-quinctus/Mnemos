@@ -22,6 +22,10 @@
 //! Spec 022, tarea 9: comprobar la biblioteca (completa, cancelada, retomada
 //! y desde cero) solo lee: huella y fecha de todo, también de lo que sobra,
 //! quedan iguales.
+//!
+//! Spec 022, tarea 14: las copias de la base (diaria y con retención), listar,
+//! restaurar con la base sana o dañada y reabrir tampoco los tocan, y dentro
+//! de `.mnemos/` solo cambian la base, `copias/` y `tmp/`.
 
 #![cfg(test)]
 
@@ -33,7 +37,8 @@ use std::time::SystemTime;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mnemos_core::{
-    Library, Scope, SearchFilters, SearchQuery, TimelineCursor, VerifyOptions, View,
+    BackupKind, Error, Library, Scope, SearchFilters, SearchQuery, TimelineCursor, VerifyOptions,
+    View, list_backups, restore_backup,
 };
 use mnemos_imaging::recipe::Geometry;
 
@@ -589,5 +594,115 @@ fn comprobar_la_biblioteca_no_toca_los_originales() {
         estado(raiz.path()),
         antes,
         "cancelar, retomar o empezar de nuevo ha cambiado un original"
+    );
+}
+
+/// Huella de cada archivo de `.mnemos/` salvo la base (y sus archivos de
+/// apoyo), `copias/` y `tmp/`, que son lo único que las copias pueden tocar.
+fn estado_de_datos(raiz: &Path) -> BTreeMap<PathBuf, String> {
+    let datos = raiz.join(".mnemos");
+    let mut estado = BTreeMap::new();
+    let mut pendientes = vec![datos.clone()];
+    while let Some(dir) = pendientes.pop() {
+        for entrada in fs::read_dir(&dir).unwrap() {
+            let entrada = entrada.unwrap();
+            let ruta = entrada.path();
+            let relativa = ruta.strip_prefix(&datos).unwrap().to_path_buf();
+            let nombre = relativa.to_string_lossy().into_owned();
+            if nombre == "copias" || nombre == "tmp" || nombre.starts_with("mnemos.db") {
+                continue;
+            }
+            if entrada.file_type().unwrap().is_dir() {
+                pendientes.push(ruta);
+            } else {
+                let huella = blake3::hash(&fs::read(&ruta).unwrap()).to_hex().to_string();
+                estado.insert(relativa, huella);
+            }
+        }
+    }
+    estado
+}
+
+#[test]
+fn copias_y_restaurar_no_tocan_los_originales() {
+    let (_origen, raiz, lib, fotos) = biblioteca();
+    let antes = estado(raiz.path());
+    let datos_antes = estado_de_datos(raiz.path());
+    let copias = raiz.path().join(".mnemos/copias");
+
+    // Copia diaria: la primera del día se hace, la segunda no.
+    let diaria = lib.daily_backup().unwrap().expect("copia de hoy");
+    assert!(lib.daily_backup().unwrap().is_none());
+
+    // Retención: con 8 diarias viejas y 4 de «antes de restaurar» ya
+    // guardadas, las copias nuevas dejan 7 y 3. Un archivo ajeno de
+    // `copias/` no se toca.
+    fs::create_dir_all(&copias).unwrap();
+    for dia in 1..=8 {
+        fs::copy(&diaria, copias.join(format!("mnemos-2020-01-0{dia}.db"))).unwrap();
+    }
+    for hora in 1..=4 {
+        fs::copy(
+            &diaria,
+            copias.join(format!(
+                "mnemos-2020-02-01-10000{hora}-antes-de-restaurar.db"
+            )),
+        )
+        .unwrap();
+    }
+    fs::write(copias.join("notas.txt"), b"ajeno").unwrap();
+    fs::remove_file(&diaria).unwrap();
+    assert!(lib.daily_backup().unwrap().is_some());
+    let contar = |tipo: fn(&BackupKind) -> bool| {
+        list_backups(raiz.path())
+            .unwrap()
+            .iter()
+            .filter(|b| tipo(&b.kind))
+            .count()
+    };
+    let diarias = |k: &BackupKind| matches!(k, BackupKind::Daily);
+    let de_restaurar = |k: &BackupKind| matches!(k, BackupKind::BeforeRestore);
+    assert_eq!(contar(diarias), 7);
+    assert!(!copias.join("mnemos-2020-01-01.db").exists());
+    assert!(!copias.join("mnemos-2020-01-02.db").exists());
+    assert!(copias.join("mnemos-2020-01-03.db").exists());
+    assert_eq!(fs::read(copias.join("notas.txt")).unwrap(), b"ajeno");
+
+    // Restaurar con la base sana: guarda otra copia de «antes de restaurar»
+    // y la retención las deja en 3.
+    let informe = restore_backup(raiz.path(), "mnemos-2020-01-03.db").unwrap();
+    assert!(informe.safety.is_some_and(|s| s.starts_with(&copias)));
+    assert_eq!(contar(de_restaurar), 3);
+    assert_eq!(contar(diarias), 7);
+
+    // La base dañada a propósito: no abre, y restaurar la guarda aparte.
+    drop(lib);
+    let base = raiz.path().join(".mnemos/mnemos.db");
+    fs::write(&base, b"basura de base").unwrap();
+    assert!(matches!(
+        Library::open(raiz.path()),
+        Err(Error::DatabaseDamaged(_))
+    ));
+    let informe = restore_backup(raiz.path(), "mnemos-2020-01-04.db").unwrap();
+    let guardada = informe.safety.unwrap();
+    assert_eq!(fs::read(&guardada).unwrap(), b"basura de base");
+    assert!(guardada.starts_with(&copias));
+
+    // Reabrir aplica las migraciones y deja la biblioteca como estaba.
+    let lib = Library::open(raiz.path()).unwrap();
+    assert_eq!(
+        lib.view_page(View::Photos, None, 100).unwrap().photos.len(),
+        fotos.len()
+    );
+    drop(lib);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "copiar o restaurar ha cambiado un original"
+    );
+    assert_eq!(
+        estado_de_datos(raiz.path()),
+        datos_antes,
+        "ha cambiado algo de `.mnemos/` fuera de la base, `copias/` y `tmp/`"
     );
 }
