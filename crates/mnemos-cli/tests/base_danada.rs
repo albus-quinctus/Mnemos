@@ -24,6 +24,8 @@ mod base_danada {
         assert!(err.contains("está dañada"), "{err}");
         assert!(err.contains("Tus fotos están bien"), "{err}");
         assert!(err.contains(".mnemos/copias/"), "{err}");
+        assert!(err.contains("mnemos copias"), "{err}");
+        assert!(err.contains("mnemos restaurar"), "{err}");
         assert_eq!(std::fs::read(&db).unwrap(), basura);
     }
 }
