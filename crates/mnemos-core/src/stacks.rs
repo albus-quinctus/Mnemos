@@ -48,7 +48,7 @@ impl StackKind {
         }
     }
 
-    fn from_sql(text: &str) -> rusqlite::Result<Self> {
+    pub(crate) fn from_sql(text: &str) -> rusqlite::Result<Self> {
         Ok(match text {
             "raw_jpeg" => StackKind::RawJpeg,
             "editada" => StackKind::Edited,

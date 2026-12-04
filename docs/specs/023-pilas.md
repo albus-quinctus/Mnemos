@@ -348,6 +348,8 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
 5. [ ] `mnemos-core`: `Filter` con la regla de pilas en todas las vistas y la
        búsqueda, `View::Stack`, `GridPhoto.stack`, meses y recuentos por
        tarjetas; medidas con 10 000 fotos en `docs/rendimiento.md`.
+      (5a hecha: regla de pilas en vistas, búsqueda, selección y
+      `GridPhoto.stack`; falta `View::Stack`, recuentos y medidas)
 6. [ ] `mnemos-core`: `Alcance` y `expand_stacks` en favoritos, archivo,
        papelera (con eliminar para siempre y vaciado), álbumes, etiquetas y
        exportar; salir de la pila al archivar o tirar una sola foto;
