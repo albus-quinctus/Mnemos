@@ -300,7 +300,8 @@ fusionarla.
 9. [ ] Tauri e interfaz: argumento `filtros` en la búsqueda, comando
        `opciones_filtros`, botón y panel de filtros, pastillas, `Esc`, sin
        resultados; pruebas de la interfaz.
-10. [ ] `tests/originales_intactos.rs` (importar con `.xmp`, reindexar, valorar
+10. [x] `tests/originales_intactos.rs` (importar con `.xmp`, reindexar, valorar
         y filtrar sin tocar originales ni crear `.xmp`) y sección «Filtros y
-        estrellas» en `docs/arquitectura.md`.
+        estrellas» en `docs/arquitectura.md`. Hecho: prueba
+        `estrellas_y_filtros_no_tocan_los_originales` y sección nueva.
 11. [ ] Probarlo en la app real con la biblioteca del disco (Paulo).
