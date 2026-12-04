@@ -17,7 +17,6 @@
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::time::SystemTime;
 
 use rusqlite::OptionalExtension;
 use serde::Serialize;
@@ -26,6 +25,7 @@ use crate::edits::recipe_rel_path;
 use crate::error::{Error, Result};
 use crate::files::unix_secs;
 use crate::library::{Library, ORIGINALS_DIR};
+use crate::organize::{Movidas, Movimiento};
 use crate::paths::RelPath;
 use crate::stacks::{Alcance, refresh};
 use crate::thumbnails::thumbnail_rel_path;
@@ -104,42 +104,28 @@ impl Library {
     /// la fecha de envío. Una foto que ya estaba conserva su fecha. Los ids
     /// que no existen se ignoran. Se lleva las pilas enteras.
     pub fn send_to_trash(&mut self, ids: &[i64]) -> Result<Vec<i64>> {
-        self.send_to_trash_in(ids, Alcance::Pila)
+        Ok(self.send_to_trash_in(ids, Alcance::Pila)?.changed)
     }
 
     /// Como [`Library::send_to_trash`], con el [`Alcance`] a elegir. Con
-    /// `Foto` todavía no saca la foto de su pila (tarea 6b): por eso no es
-    /// pública.
-    pub(crate) fn send_to_trash_in(&mut self, ids: &[i64], alcance: Alcance) -> Result<Vec<i64>> {
-        let ids = self.resolver(ids, alcance)?;
-        self.update_each(
-            &ids,
-            "UPDATE photos SET trashed_at = ?2 WHERE id = ?1 AND trashed_at IS NULL",
-            Some(unix_secs(SystemTime::now())),
-        )
+    /// `Foto`, cada foto que se envía sale de su pila (salvo que la selección
+    /// cubra la pila entera, que se mueve intacta).
+    pub fn send_to_trash_in(&mut self, ids: &[i64], alcance: Alcance) -> Result<Movidas> {
+        self.mover(ids, alcance, Movimiento::Papelera)
     }
 
     /// Saca de la Papelera las fotos `ids`. Vuelven con su favorito, su
     /// archivo y su edición, que no se tocaron al enviarlas. Saca las pilas
     /// enteras.
     pub fn restore_from_trash(&mut self, ids: &[i64]) -> Result<Vec<i64>> {
-        self.restore_from_trash_in(ids, Alcance::Pila)
+        Ok(self.restore_from_trash_in(ids, Alcance::Pila)?.changed)
     }
 
     /// Como [`Library::restore_from_trash`], con el [`Alcance`] a elegir. Con
-    /// `Foto` todavía no saca la foto de su pila (tarea 6b): por eso no es
-    /// pública.
-    pub(crate) fn restore_from_trash_in(
-        &mut self,
-        ids: &[i64],
-        alcance: Alcance,
-    ) -> Result<Vec<i64>> {
-        let ids = self.resolver(ids, alcance)?;
-        self.update_each(
-            &ids,
-            "UPDATE photos SET trashed_at = NULL WHERE id = ?1 AND trashed_at IS NOT NULL",
-            None,
-        )
+    /// `Foto`, cada foto que vuelve sale de su pila y vuelve suelta (salvo
+    /// que la selección cubra la pila entera).
+    pub fn restore_from_trash_in(&mut self, ids: &[i64], alcance: Alcance) -> Result<Movidas> {
+        self.mover(ids, alcance, Movimiento::Restaurar)
     }
 
     /// Elimina para siempre las fotos `ids` que estén en la Papelera: borra

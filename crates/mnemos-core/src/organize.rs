@@ -11,10 +11,13 @@
 
 use std::time::SystemTime;
 
+use rusqlite::Transaction;
+use serde::{Deserialize, Serialize};
+
 use crate::error::Result;
 use crate::files::unix_secs;
 use crate::library::Library;
-use crate::stacks::Alcance;
+use crate::stacks::{Alcance, StackUndo, resolver_en, sacar_de_sus_pilas};
 
 impl Library {
     /// Añade a Favoritos (`true`) o quita de Favoritos (`false`) las fotos
@@ -42,33 +45,38 @@ impl Library {
     /// archivada conserva su fecha de archivo. Los ids que no existen se
     /// ignoran. Actúa sobre las pilas enteras.
     pub fn set_archived(&mut self, ids: &[i64], archived: bool) -> Result<Vec<i64>> {
-        self.set_archived_in(ids, archived, Alcance::Pila)
+        Ok(self.set_archived_in(ids, archived, Alcance::Pila)?.changed)
     }
 
     /// Como [`Library::set_archived`], con el [`Alcance`] a elegir. Con
-    /// `Foto` todavía no saca la foto de su pila (tarea 6b): por eso no es
-    /// pública.
-    pub(crate) fn set_archived_in(
+    /// `Foto`, cada foto que cambia sale de su pila (salvo que la selección
+    /// cubra la pila entera, que se mueve intacta).
+    pub fn set_archived_in(
         &mut self,
         ids: &[i64],
         archived: bool,
         alcance: Alcance,
-    ) -> Result<Vec<i64>> {
-        let ids = self.resolver(ids, alcance)?;
-        let ids = ids.as_slice();
-        if archived {
-            self.update_each(
-                ids,
-                "UPDATE photos SET archived_at = ?2 WHERE id = ?1 AND archived_at IS NULL",
-                Some(unix_secs(SystemTime::now())),
-            )
+    ) -> Result<Movidas> {
+        let movimiento = if archived {
+            Movimiento::Archivar
         } else {
-            self.update_each(
-                ids,
-                "UPDATE photos SET archived_at = NULL WHERE id = ?1 AND archived_at IS NOT NULL",
-                None,
-            )
-        }
+            Movimiento::Desarchivar
+        };
+        self.mover(ids, alcance, movimiento)
+    }
+
+    /// Cambia de sitio las fotos `ids` (ver [`Movimiento`]) en una sola
+    /// transacción.
+    pub(crate) fn mover(
+        &mut self,
+        ids: &[i64],
+        alcance: Alcance,
+        movimiento: Movimiento,
+    ) -> Result<Movidas> {
+        let tx = self.conn.transaction()?;
+        let movidas = mover_tx(&tx, ids, alcance, movimiento)?;
+        tx.commit()?;
+        Ok(movidas)
     }
 
     /// Ejecuta `sql` (con `?1` = id y, si hay `value`, `?2`) para cada id dentro de
@@ -81,22 +89,97 @@ impl Library {
         value: Option<i64>,
     ) -> Result<Vec<i64>> {
         let tx = self.conn.transaction()?;
-        let mut changed = Vec::new();
-        {
-            let mut stmt = tx.prepare(sql)?;
-            for &id in ids {
-                let rows = match value {
-                    Some(value) => stmt.execute((id, value))?,
-                    None => stmt.execute([id])?,
-                };
-                if rows > 0 {
-                    changed.push(id);
-                }
-            }
-        }
+        let changed = update_each_tx(&tx, ids, sql, value)?;
         tx.commit()?;
         Ok(changed)
     }
+}
+
+/// Cambio de sitio de una foto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Movimiento {
+    Archivar,
+    Desarchivar,
+    Papelera,
+    Restaurar,
+}
+
+impl Movimiento {
+    fn sql(self) -> (&'static str, Option<i64>) {
+        match self {
+            Self::Archivar => (
+                "UPDATE photos SET archived_at = ?2 WHERE id = ?1 AND archived_at IS NULL",
+                Some(unix_secs(SystemTime::now())),
+            ),
+            Self::Desarchivar => (
+                "UPDATE photos SET archived_at = NULL WHERE id = ?1 AND archived_at IS NOT NULL",
+                None,
+            ),
+            Self::Papelera => (
+                "UPDATE photos SET trashed_at = ?2 WHERE id = ?1 AND trashed_at IS NULL",
+                Some(unix_secs(SystemTime::now())),
+            ),
+            Self::Restaurar => (
+                "UPDATE photos SET trashed_at = NULL WHERE id = ?1 AND trashed_at IS NOT NULL",
+                None,
+            ),
+        }
+    }
+}
+
+/// Lo que cambió una acción de cambio de sitio y lo que hace falta para
+/// deshacerla con [`Library::deshacer_movidas`]: la interfaz lo guarda tal
+/// cual.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Movidas {
+    /// Los ids que han cambiado de verdad, en el orden recibido.
+    pub changed: Vec<i64>,
+    /// Cómo estaban las pilas de las fotos que salieron de ellas.
+    pub pilas: StackUndo,
+    /// La acción que se hizo.
+    pub movimiento: Movimiento,
+}
+
+/// Ejecuta `sql` para cada id dentro de la transacción de quien llama.
+pub(crate) fn update_each_tx(
+    tx: &Transaction,
+    ids: &[i64],
+    sql: &str,
+    value: Option<i64>,
+) -> Result<Vec<i64>> {
+    let mut changed = Vec::new();
+    let mut stmt = tx.prepare(sql)?;
+    for &id in ids {
+        let rows = match value {
+            Some(value) => stmt.execute((id, value))?,
+            None => stmt.execute([id])?,
+        };
+        if rows > 0 {
+            changed.push(id);
+        }
+    }
+    Ok(changed)
+}
+
+fn mover_tx(
+    tx: &Transaction,
+    ids: &[i64],
+    alcance: Alcance,
+    movimiento: Movimiento,
+) -> Result<Movidas> {
+    let ids = resolver_en(tx, ids, alcance)?;
+    let (sql, value) = movimiento.sql();
+    let changed = update_each_tx(tx, &ids, sql, value)?;
+    let pilas = match alcance {
+        Alcance::Pila => StackUndo::default(),
+        Alcance::Foto => sacar_de_sus_pilas(tx, &changed)?,
+    };
+    Ok(Movidas {
+        changed,
+        pilas,
+        movimiento,
+    })
 }
 
 #[cfg(test)]

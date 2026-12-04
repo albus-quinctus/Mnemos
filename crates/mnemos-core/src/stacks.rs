@@ -259,19 +259,54 @@ impl Library {
     /// Las fotos que toca una acción sobre `ids` con ese `alcance`: con
     /// `Pila`, todas las de sus pilas; con `Foto`, las mismas `ids`.
     pub(crate) fn resolver(&self, ids: &[i64], alcance: Alcance) -> Result<Vec<i64>> {
-        match alcance {
-            Alcance::Pila => expand(&self.conn, ids),
-            Alcance::Foto => Ok(ids.to_vec()),
+        resolver_en(&self.conn, ids, alcance)
+    }
+}
+
+/// Las fotos que toca una acción sobre `ids` con ese `alcance`, dentro de la
+/// transacción de quien llama.
+pub(crate) fn resolver_en(conn: &Connection, ids: &[i64], alcance: Alcance) -> Result<Vec<i64>> {
+    match alcance {
+        Alcance::Pila => expand(conn, ids),
+        Alcance::Foto => Ok(ids.to_vec()),
+    }
+}
+
+/// Saca de sus pilas las fotos `moved` (que acaban de cambiar de sitio solas,
+/// spec 023) y devuelve cómo estaban todas las fotos de esas pilas. Si
+/// `moved` cubre una pila entera, la pila se mueve intacta y no se toca. Cada
+/// foto que sale queda fuera de la agrupación automática; la pila se rehace
+/// (siguiente portada por fecha, o desaparece si queda con una foto).
+pub(crate) fn sacar_de_sus_pilas(conn: &Connection, moved: &[i64]) -> Result<StackUndo> {
+    let moving: HashSet<i64> = moved.iter().copied().collect();
+    let mut stacks = Vec::new();
+    for &id in moved {
+        if let Some(stack) = stack_of(conn, id)?.filter(|s| !stacks.contains(s)) {
+            stacks.push(stack);
         }
     }
+    let mut leaving = Vec::new();
+    let mut all = Vec::new();
+    for stack in stacks {
+        let members = members_of(conn, stack)?;
+        if members.iter().all(|m| moving.contains(m)) {
+            continue;
+        }
+        leaving.extend(members.iter().copied().filter(|m| moving.contains(m)));
+        all.extend(members);
+    }
+    let undo = snapshot(conn, &all)?;
+    for &photo in &leaving {
+        remove_from_stack(conn, photo)?;
+        conn.execute("UPDATE photos SET stack_manual = 1 WHERE id = ?1", [photo])?;
+    }
+    Ok(undo)
 }
 
 /// Saca `photo` de su pila (al archivarla o tirarla sola, spec 023) y rehace
 /// la pila: si era la portada, pasa a serlo la siguiente; si solo queda una
 /// foto, la pila desaparece. La foto queda fuera de la agrupación automática.
 /// No hace nada si la foto va suelta.
-// Lo usarán archivar y tirar una sola foto desde la pila (tarea 6).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn remove_from_stack(conn: &Connection, photo: i64) -> Result<()> {
     let Some(stack) = stack_of(conn, photo)? else {
         return Ok(());
