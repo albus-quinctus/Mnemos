@@ -12,6 +12,12 @@
 //! `PRAGMA quick_check` y solo entonces se renombra a su sitio: nunca queda
 //! una copia a medias con nombre de copia buena. Los originales no se tocan.
 //!
+//! Listar y restaurar: [`list_backups`] y [`restore_backup`] trabajan sobre la
+//! carpeta de la biblioteca sin abrirla, así que valen también con la base
+//! dañada. Restaurar guarda antes la base actual
+//! (`mnemos-AAAA-MM-DD-hhmmss-antes-de-restaurar.db`) o, si está dañada, tal
+//! cual (`mnemos-AAAA-MM-DD-hhmmss-danada.db`, que ni se lista ni se limpia).
+//!
 //! Tras guardar una copia nueva y buena se limpian las antiguas: 7 diarias,
 //! 3 de antes de migrar y 3 de antes de restaurar. Cada tipo se cuenta por
 //! separado y solo se borran archivos de `.mnemos/copias/` con nombre de copia.
@@ -245,6 +251,300 @@ impl Library {
             return Ok(None);
         }
         write_backup(&self.conn, &data_dir, &name).map(Some)
+    }
+}
+
+/// Una copia de la base tal como la ve [`list_backups`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupInfo {
+    /// Nombre del archivo en `.mnemos/copias/`.
+    pub name: String,
+    pub kind: BackupKind,
+    /// `AAAA-MM-DD` en las diarias, `AAAA-MM-DD hh:mm:ss` en las demás.
+    pub fecha: String,
+    pub bytes: u64,
+    /// Versión del esquema de la copia, si se pudo leer.
+    pub schema: Option<u32>,
+    /// Fotos que cuenta la copia (también las de la Papelera).
+    pub photos: Option<u64>,
+    /// `false` si la copia no pasa `PRAGMA quick_check`.
+    pub ok: bool,
+}
+
+/// Lo que ha hecho [`restore_backup`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreReport {
+    /// Nombre de la copia restaurada.
+    pub restored: String,
+    /// Dónde ha quedado la base anterior: la copia de antes de restaurar, o la
+    /// base dañada guardada tal cual.
+    pub safety: Option<PathBuf>,
+    /// Versión del esquema de la copia si hubo que migrarla.
+    pub migrated_from: Option<u32>,
+}
+
+fn fecha_de(kind: BackupKind, key: &str) -> String {
+    match kind {
+        BackupKind::Daily => key.to_string(),
+        _ => format!(
+            "{} {}:{}:{}",
+            &key[..10],
+            &key[11..13],
+            &key[13..15],
+            &key[15..17]
+        ),
+    }
+}
+
+/// Lee una copia en solo lectura: (versión, fotos, buena).
+fn inspect(path: &Path) -> (Option<u32>, Option<u64>, bool) {
+    let Ok(conn) = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return (None, None, false);
+    };
+    if !matches!(quick_check(&conn), Ok(true)) {
+        return (None, None, false);
+    }
+    let schema = crate::db::schema_version(&conn).ok();
+    let photos = conn
+        .query_row("SELECT count(*) FROM photos", [], |r| r.get::<_, i64>(0))
+        .ok()
+        .and_then(|n| u64::try_from(n).ok());
+    (schema, photos, true)
+}
+
+/// Las copias de `.mnemos/copias/`, de más reciente a más antigua. No abre la
+/// biblioteca. Solo cuenta archivos normales con nombre de copia.
+pub fn list_backups(root: &Path) -> Result<Vec<BackupInfo>> {
+    let dir = root.join(DATA_DIR).join(BACKUP_DIR);
+    let entries = match fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.is_file() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Some((kind, key)) = parse_backup_name(&name) else {
+            continue;
+        };
+        let (schema, photos, ok) = inspect(&path);
+        let info = BackupInfo {
+            fecha: fecha_de(kind, &key),
+            name,
+            kind,
+            bytes: meta.len(),
+            schema,
+            photos,
+            ok,
+        };
+        found.push((key, info));
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    Ok(found.into_iter().map(|(_, i)| i).collect())
+}
+
+/// `mnemos.db` más el sufijo de uno de sus archivos auxiliares.
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(suffix);
+    PathBuf::from(s)
+}
+
+const SIDE_FILES: [&str; 4] = ["", "-journal", "-wal", "-shm"];
+
+/// Copia a `tmp/` los archivos auxiliares de la base (journal, wal, shm) tal
+/// como están, antes de abrirla: abrir una base con un journal viejo puede
+/// borrarlo. Devuelve (sufijo, ruta de la copia).
+fn snapshot_side_files(
+    tmp_dir: &Path,
+    db_path: &Path,
+    kept: &str,
+) -> Result<Vec<(&'static str, PathBuf)>> {
+    let mut snaps: Vec<(&'static str, PathBuf)> = Vec::new();
+    for suffix in &SIDE_FILES[1..] {
+        let from = with_suffix(db_path, suffix);
+        if fs::symlink_metadata(&from).is_err() {
+            continue;
+        }
+        let aside = tmp_dir.join(format!("{TMP_PREFIX}{kept}{suffix}"));
+        snaps.push((suffix, aside.clone()));
+        if let Err(e) = fs::copy(&from, &aside) {
+            discard(&snaps);
+            return Err(e.into());
+        }
+    }
+    Ok(snaps)
+}
+
+fn discard(snaps: &[(&str, PathBuf)]) {
+    for (_, aside) in snaps {
+        let _ = fs::remove_file(aside);
+    }
+}
+
+/// Guarda tal cual la base dañada y sus archivos auxiliares ya copiados en
+/// `.mnemos/copias/<kept>`. Devuelve la ruta de la base guardada.
+fn keep_damaged(
+    data_dir: &Path,
+    db_path: &Path,
+    kept: &str,
+    snaps: &[(&str, PathBuf)],
+) -> Result<PathBuf> {
+    let dir = data_dir.join(BACKUP_DIR);
+    let aside = data_dir.join(TMP_DIR).join(format!("{TMP_PREFIX}{kept}"));
+    let result = (|| -> Result<()> {
+        fs::copy(db_path, &aside)?;
+        fs::File::open(&aside)?.sync_all()?;
+        fs::rename(&aside, dir.join(kept))?;
+        for (suffix, aside) in snaps {
+            fs::rename(aside, dir.join(format!("{kept}{suffix}")))?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = fs::remove_file(aside);
+        discard(snaps);
+        return Err(e);
+    }
+    Ok(dir.join(kept))
+}
+
+/// Restaura la copia `name` de `.mnemos/copias/` como base de la biblioteca.
+///
+/// Con la base actual sana, la guarda antes como copia «antes de restaurar»
+/// (si no se puede, no restaura) y vuelca encima la copia con la API de SQLite.
+/// Con la base dañada la guarda tal cual y pone la copia en su lugar con un
+/// renombrado. Después aplica las migraciones que falten. No hace copia diaria
+/// ni toca los originales. Cierra antes cualquier `Library` abierta en `root`.
+pub fn restore_backup(root: &Path, name: &str) -> Result<RestoreReport> {
+    let data_dir = root.join(DATA_DIR);
+    let db_path = data_dir.join(crate::library::DB_FILE);
+    if fs::symlink_metadata(&db_path).is_err() {
+        return Err(Error::NotALibrary(root.to_owned()));
+    }
+    let not_found = || Error::BackupNotFound(name.to_owned());
+    if parse_backup_name(name).is_none() || name.contains(['/', '\\']) || name.contains("..") {
+        return Err(not_found());
+    }
+    let source = data_dir.join(BACKUP_DIR).join(name);
+    if !fs::symlink_metadata(&source).is_ok_and(|m| m.is_file()) {
+        return Err(not_found());
+    }
+
+    // La copia elegida se pasa a `tmp/` y se trabaja con esa: limpiar las
+    // copias viejas al guardar la de seguridad no puede quitarla de en medio.
+    let tmp_dir = data_dir.join(TMP_DIR);
+    fs::create_dir_all(&tmp_dir)?;
+    let staged = tmp_dir.join(format!("restaurar-{name}"));
+    let _ = fs::remove_file(&staged);
+    let result = restore_staged(&data_dir, &db_path, &source, &staged, name);
+    let _ = fs::remove_file(&staged);
+    result
+}
+
+fn restore_staged(
+    data_dir: &Path,
+    db_path: &Path,
+    source: &Path,
+    staged: &Path,
+    name: &str,
+) -> Result<RestoreReport> {
+    fs::copy(source, staged)?;
+    let version = {
+        let copy = Connection::open_with_flags(staged, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let good = match quick_check(&copy) {
+            Ok(good) => good,
+            Err(e) if matches!(&e, Error::Db(_)) && crate::db::is_damage(&e) => false,
+            Err(e) => return Err(e),
+        };
+        if !good {
+            return Err(Error::RestoreBackupDamaged(name.to_owned()));
+        }
+        crate::db::schema_version(&copy)?
+    };
+    if version > crate::db::SCHEMA_VERSION {
+        return Err(Error::SchemaTooNew {
+            found: version,
+            supported: crate::db::SCHEMA_VERSION,
+        });
+    }
+    fs::File::open(staged)?.sync_all()?;
+
+    let (day, time) = now_local(&Connection::open_in_memory()?)?;
+    let kept = format!("mnemos-{day}-{time}-danada.db");
+    let snaps = snapshot_side_files(&data_dir.join(TMP_DIR), db_path, &kept)?;
+    let result = replace_db(data_dir, db_path, staged, &day, &time, &kept, &snaps);
+    discard(&snaps);
+    let safety = result?;
+
+    // Aplica las migraciones que falten (con su copia antes de migrar).
+    drop(crate::db::open(db_path)?);
+    Ok(RestoreReport {
+        restored: name.to_owned(),
+        safety: Some(safety),
+        migrated_from: (version > 0 && version < crate::db::SCHEMA_VERSION).then_some(version),
+    })
+}
+
+fn replace_db(
+    data_dir: &Path,
+    db_path: &Path,
+    staged: &Path,
+    day: &str,
+    time: &str,
+    kept: &str,
+    snaps: &[(&str, PathBuf)],
+) -> Result<PathBuf> {
+    match open_current(db_path)? {
+        Some(mut conn) => {
+            let safety = write_backup(
+                &conn,
+                data_dir,
+                &format!("mnemos-{day}-{time}-antes-de-restaurar.db"),
+            )?;
+            conn.restore(MAIN_DB, staged, None::<fn(rusqlite::backup::Progress)>)?;
+            Ok(safety)
+        }
+        None => {
+            let safety = keep_damaged(data_dir, db_path, kept, snaps)?;
+            let in_use = |_| Error::RestoreInUse(db_path.to_owned());
+            // Un journal viejo aplicado a la base nueva la estropearía.
+            for suffix in &SIDE_FILES[1..] {
+                let side = with_suffix(db_path, suffix);
+                if fs::symlink_metadata(&side).is_ok() {
+                    fs::remove_file(&side).map_err(in_use)?;
+                }
+            }
+            fs::rename(staged, db_path).map_err(in_use)?;
+            Ok(safety)
+        }
+    }
+}
+
+/// Abre la base actual. `None` si está dañada; los demás fallos (base
+/// bloqueada, disco) se devuelven como error: no son motivo para sustituirla.
+fn open_current(db_path: &Path) -> Result<Option<Connection>> {
+    let attempt = (|| -> Result<Connection> {
+        let conn = Connection::open(db_path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        if !quick_check(&conn)? {
+            return Err(Error::DatabaseDamaged(db_path.to_owned()));
+        }
+        Ok(conn)
+    })();
+    match attempt {
+        Ok(conn) => Ok(Some(conn)),
+        Err(Error::DatabaseDamaged(_)) => Ok(None),
+        Err(e) if crate::db::is_damage(&e) => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -503,5 +803,292 @@ mod tests {
         crea(&copias, &names);
         assert_eq!(lib.daily_backup().unwrap(), None);
         assert_eq!(nombres(&copias).len(), 9);
+    }
+
+    // --- listar y restaurar ---
+
+    fn carpeta_copias(root: &Path) -> PathBuf {
+        root.join(DATA_DIR).join(BACKUP_DIR)
+    }
+
+    fn albums(conn: &Connection) -> i64 {
+        conn.query_row("SELECT count(*) FROM albums", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// Guarda una copia con el nombre dado de la base de `lib`.
+    fn guarda(lib: &Library, name: &str) -> PathBuf {
+        write_backup(&lib.conn, &lib.data_dir(), name).unwrap()
+    }
+
+    #[test]
+    fn lista_ordena_y_tipifica() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        lib.create_album("A").unwrap();
+        guarda(&lib, "mnemos-2026-11-24.db");
+        guarda(&lib, "mnemos-2026-11-25-100000-antes-v3.db");
+        guarda(&lib, "mnemos-2026-11-26-090102-antes-de-restaurar.db");
+        let copias = carpeta_copias(dir.path());
+        fs::write(copias.join("mnemos-2026-11-27.db"), b"esto no es una base").unwrap();
+        let v = list_backups(dir.path()).unwrap();
+        let nombres: Vec<_> = v.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(
+            nombres,
+            [
+                "mnemos-2026-11-27.db",
+                "mnemos-2026-11-26-090102-antes-de-restaurar.db",
+                "mnemos-2026-11-25-100000-antes-v3.db",
+                "mnemos-2026-11-24.db",
+            ]
+        );
+        assert!(!v[0].ok && v[0].schema.is_none() && v[0].photos.is_none());
+        assert_eq!(v[0].bytes, 19);
+        assert_eq!(v[1].kind, BackupKind::BeforeRestore);
+        assert_eq!(v[1].fecha, "2026-11-26 09:01:02");
+        assert_eq!(v[2].kind, BackupKind::BeforeMigration(3));
+        assert_eq!(v[3].kind, BackupKind::Daily);
+        assert_eq!(v[3].fecha, "2026-11-24");
+        assert!(v[3].ok && v[3].photos == Some(0));
+        assert_eq!(v[3].schema, Some(crate::db::SCHEMA_VERSION));
+    }
+
+    #[test]
+    fn lista_sin_carpeta_y_con_base_danada() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(list_backups(dir.path()).unwrap().is_empty());
+        let lib = Library::create(dir.path()).unwrap();
+        guarda(&lib, "mnemos-2026-11-24.db");
+        drop(lib);
+        fs::write(dir.path().join(DATA_DIR).join("mnemos.db"), b"basura").unwrap();
+        assert_eq!(list_backups(dir.path()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn lista_ignora_ajenos_y_enlaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        let buena = guarda(&lib, "mnemos-2026-11-24.db");
+        let copias = carpeta_copias(dir.path());
+        fs::write(copias.join("notas.txt"), b"x").unwrap();
+        fs::write(copias.join("mnemos-2026-11-24-100000-danada.db"), b"x").unwrap();
+        fs::create_dir(copias.join("mnemos-2019-01-01.db")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&buena, copias.join("mnemos-2018-01-01.db")).unwrap();
+        let v = list_backups(dir.path()).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].name, "mnemos-2026-11-24.db");
+    }
+
+    #[test]
+    fn restaurar_rechaza_nombres_que_no_valen() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        let antes = fs::read(lib.data_dir().join("mnemos.db")).unwrap();
+        guarda(&lib, "mnemos-2026-11-24.db");
+        fs::write(dir.path().join("x.db"), b"x").unwrap();
+        fs::write(lib.data_dir().join("mnemos-2026-11-23.db"), b"x").unwrap();
+        drop(lib);
+        for malo in [
+            "../x.db",
+            "a/b.db",
+            "a\\b.db",
+            "..\\x.db",
+            "mnemos.db",
+            "notas.txt",
+            "../mnemos-2026-11-23.db",
+            "mnemos-2026-11-30.db",
+            "",
+        ] {
+            assert!(
+                matches!(
+                    restore_backup(dir.path(), malo),
+                    Err(Error::BackupNotFound(_))
+                ),
+                "{malo}"
+            );
+        }
+        // Una carpeta con nombre de copia tampoco vale.
+        fs::create_dir(carpeta_copias(dir.path()).join("mnemos-2019-01-01.db")).unwrap();
+        assert!(matches!(
+            restore_backup(dir.path(), "mnemos-2019-01-01.db"),
+            Err(Error::BackupNotFound(_))
+        ));
+        assert_eq!(
+            fs::read(dir.path().join(DATA_DIR).join("mnemos.db")).unwrap(),
+            antes
+        );
+        assert_eq!(nombres(&carpeta_copias(dir.path())).len(), 2);
+    }
+
+    #[test]
+    fn restaurar_sin_biblioteca() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            restore_backup(dir.path(), "mnemos-2026-11-24.db"),
+            Err(Error::NotALibrary(_))
+        ));
+    }
+
+    #[test]
+    fn restaurar_devuelve_los_datos_y_guarda_la_base_anterior() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        lib.create_album("Viaje").unwrap();
+        guarda(&lib, "mnemos-2026-11-24.db");
+        lib.create_album("Despues").unwrap();
+        drop(lib);
+        // Un original de la biblioteca: no debe cambiar.
+        let original = dir.path().join("foto.jpg");
+        fs::write(&original, b"original").unwrap();
+
+        let r = restore_backup(dir.path(), "mnemos-2026-11-24.db").unwrap();
+        assert_eq!(r.restored, "mnemos-2026-11-24.db");
+        assert_eq!(r.migrated_from, None);
+        let safety = r.safety.unwrap();
+        assert!(
+            safety
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .ends_with("-antes-de-restaurar.db"),
+            "{safety:?}"
+        );
+        assert_eq!(safety.parent().unwrap(), carpeta_copias(dir.path()));
+        // La base anterior, con el álbum nuevo, quedó en la copia de seguridad.
+        let s = Connection::open(&safety).unwrap();
+        assert_eq!(albums(&s), 2);
+
+        let lib = Library::open(dir.path()).unwrap();
+        assert_eq!(albums(&lib.conn), 1);
+        assert!(crate::db::schema_version(&lib.conn).unwrap() == crate::db::SCHEMA_VERSION);
+        drop(lib);
+        assert_eq!(fs::read(&original).unwrap(), b"original");
+        assert!(nombres(&dir.path().join(DATA_DIR).join(TMP_DIR)).is_empty());
+        // Restaurar no hace copia diaria: abrir con Library::open tampoco.
+        let tipos: Vec<_> = list_backups(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|b| b.kind)
+            .collect();
+        assert_eq!(tipos.iter().filter(|k| **k == BackupKind::Daily).count(), 1);
+    }
+
+    #[test]
+    fn restaurar_la_copia_de_seguridad_mas_vieja_no_la_pierde() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        for n in 1..=3 {
+            guarda(
+                &lib,
+                &format!("mnemos-2020-01-0{n}-100000-antes-de-restaurar.db"),
+            );
+        }
+        drop(lib);
+        let r = restore_backup(dir.path(), "mnemos-2020-01-01-100000-antes-de-restaurar.db");
+        assert!(r.is_ok(), "{r:?}");
+    }
+
+    #[test]
+    fn restaurar_una_copia_de_esquema_antiguo_la_migra() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        lib.create_album("Nuevo").unwrap();
+        drop(lib);
+        let vieja = carpeta_copias(dir.path()).join("mnemos-2020-01-01.db");
+        fs::create_dir_all(vieja.parent().unwrap()).unwrap();
+        {
+            let mut conn = Connection::open(&vieja).unwrap();
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(crate::db::FIRST_MIGRATION).unwrap();
+            tx.pragma_update(None, "user_version", 1).unwrap();
+            tx.commit().unwrap();
+        }
+        let r = restore_backup(dir.path(), "mnemos-2020-01-01.db").unwrap();
+        assert_eq!(r.migrated_from, Some(1));
+        let lib = Library::open(dir.path()).unwrap();
+        assert_eq!(
+            crate::db::schema_version(&lib.conn).unwrap(),
+            crate::db::SCHEMA_VERSION
+        );
+        assert_eq!(albums(&lib.conn), 0);
+        drop(lib);
+        // La copia de antes de migrar y la de antes de restaurar existen.
+        let tipos: Vec<_> = list_backups(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|b| b.kind)
+            .collect();
+        assert!(tipos.contains(&BackupKind::BeforeMigration(1)));
+        assert!(tipos.contains(&BackupKind::BeforeRestore));
+    }
+
+    #[test]
+    fn restaurar_rechaza_esquema_mas_nuevo_y_copia_danada_sin_cambiar_nada() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        lib.create_album("A").unwrap();
+        let futura = guarda(&lib, "mnemos-2026-11-24.db");
+        Connection::open(&futura)
+            .unwrap()
+            .pragma_update(None, "user_version", crate::db::SCHEMA_VERSION + 1)
+            .unwrap();
+        let copias = carpeta_copias(dir.path());
+        fs::write(copias.join("mnemos-2026-11-25.db"), b"esto no es una base").unwrap();
+        drop(lib);
+        let db = dir.path().join(DATA_DIR).join("mnemos.db");
+        let antes = fs::read(&db).unwrap();
+        let lista = nombres(&copias);
+
+        assert!(matches!(
+            restore_backup(dir.path(), "mnemos-2026-11-24.db"),
+            Err(Error::SchemaTooNew { .. })
+        ));
+        assert!(matches!(
+            restore_backup(dir.path(), "mnemos-2026-11-25.db"),
+            Err(Error::RestoreBackupDamaged(_))
+        ));
+        assert_eq!(fs::read(&db).unwrap(), antes);
+        assert_eq!(nombres(&copias), lista);
+        assert!(nombres(&dir.path().join(DATA_DIR).join(TMP_DIR)).is_empty());
+    }
+
+    #[test]
+    fn restaurar_con_la_base_danada() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        lib.create_album("Viaje").unwrap();
+        guarda(&lib, "mnemos-2026-11-24.db");
+        drop(lib);
+        let data = dir.path().join(DATA_DIR);
+        let original = dir.path().join("foto.jpg");
+        fs::write(&original, b"original").unwrap();
+        fs::write(data.join("mnemos.db"), b"basura de base").unwrap();
+        fs::write(data.join("mnemos.db-journal"), b"journal viejo").unwrap();
+
+        let r = restore_backup(dir.path(), "mnemos-2026-11-24.db").unwrap();
+        let guardada = r.safety.unwrap();
+        let n = guardada.file_name().unwrap().to_str().unwrap().to_owned();
+        assert!(n.starts_with("mnemos-") && n.ends_with("-danada.db"), "{n}");
+        assert_eq!(fs::read(&guardada).unwrap(), b"basura de base");
+        assert_eq!(
+            fs::read(with_suffix(&guardada, "-journal")).unwrap(),
+            b"journal viejo"
+        );
+        assert!(!data.join("mnemos.db-journal").exists());
+
+        let lib = Library::open(dir.path()).unwrap();
+        assert_eq!(albums(&lib.conn), 1);
+        drop(lib);
+        assert_eq!(fs::read(&original).unwrap(), b"original");
+        assert!(nombres(&data.join(TMP_DIR)).is_empty());
+        // La base dañada guardada no se lista.
+        assert!(
+            list_backups(dir.path())
+                .unwrap()
+                .iter()
+                .all(|b| !b.name.contains("danada"))
+        );
     }
 }
