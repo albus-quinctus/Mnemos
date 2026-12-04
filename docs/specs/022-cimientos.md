@@ -356,9 +356,10 @@ Copias
 7. [x] Retención de copias (7 diarias, 3 antes de migrar, 3 antes de
        restaurar). `prune_backups` en `backups.rs`, tras cada copia nueva y
        buena; el orden sale del nombre.
-8. [ ] Núcleo y línea de órdenes: listar copias y restaurar (`mnemos copias`,
+8. [x] Núcleo y línea de órdenes: listar copias y restaurar (`mnemos copias`,
        `mnemos restaurar … --confirmar`).
-       (8a hecha: núcleo list_backups/restore_backup; falta la CLI)
+       Hecha en dos partes: núcleo `list_backups`/`restore_backup` (#161) y
+       CLI `copias`/`restaurar` con la pista en el aviso de base dañada (este PR).
 
 Comprobar
 9. [ ] Núcleo: migración 0017 y `verify` con cancelar, retomar y las tres
