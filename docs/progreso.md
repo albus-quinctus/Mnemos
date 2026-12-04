@@ -12,13 +12,17 @@ Orden acordado el 23 nov. Los números de migración están reservados para que 
 
 | Spec | Contenido | Migración | Estado |
 |---|---|---|---|
-| 022 | Cimientos: copias de la base, restaurar, hora local de captura, comprobar biblioteca | 0016, 0017 | En curso. Hechas 1–5 y 7 (hora local, copia diaria, retención) y el núcleo y la CLI de la 6 (base dañada, #151). Faltan 8–10 (restaurar, 0017 y `verify`, `mnemos verificar`), 14, y la interfaz (pantalla de base dañada, 12–13), que espera las capturas de la 11 |
-| 023 | Pilas (RAW+JPEG, ráfagas, «-editado») | 0018 | En curso. Hechas 2–4 (0018, `stacks.rs`, agrupación automática). Faltan 5–8 (núcleo y Tauri), 12, y la interfaz (9–11), que espera las capturas de la 1 |
-| 024 | Filtros de búsqueda y estrellas (XMP de solo lectura) | 0019 | En curso. Hechas 2–5 y 8 (XMP, 0019, valorar, `filters.rs`). Hecha también la 10 (originales intactos). Falta la parte de Tauri de 6 y 9; la interfaz (6, 7, 9) espera las capturas de la 1 |
+| 022 | Cimientos: copias de la base, restaurar, hora local de captura, comprobar biblioteca | 0016, 0017 | En curso. Hechos el núcleo y la CLI de 1–10 y la 14: hora local, copias y retención, base dañada, restaurar (`mnemos copias` y `mnemos restaurar`), 0017 y `verify`, `mnemos verificar`, originales intactos. Falta la interfaz (pantalla de base dañada de la 6, 12–13), que espera las capturas de la 11, y la prueba de Paulo (15) |
+| 023 | Pilas (RAW+JPEG, ráfagas, «-editado») | 0018 | En curso. Hechas 2–7 y 12 en el núcleo: agrupación, regla de pilas en vistas y búsqueda, vista de la pila y recuentos, alcance de las acciones, salir de la pila, copia apilada, originales intactos. La 8 (Tauri) está en #167 y #173, abiertos para Paulo. Falta la interfaz (9–11), que espera las capturas de la 1, y la prueba de Paulo (13) |
+| 024 | Filtros de búsqueda y estrellas (XMP de solo lectura) | 0019 | En curso. Hechas 2–5, 8 y 10 en el núcleo. La parte de Tauri de 6 y 9 está en #160 y #163, abiertos para Paulo. La interfaz (6, 7, 9) espera las capturas de la 1, y luego la prueba de Paulo (11) |
 | 025 | Live Photos y fotos con movimiento | 0020 | Espera la prueba de vídeos en Sway |
 | 026 | Lugares sin conexión (Explorar fase B) y cola de trabajos | — | F4, después |
 | 027 | Duplicados parecidos | — | F4, después |
 | 028 | Diapositivas, carpetas y archivos grandes | — | F4, después |
+
+Sesión del 4 dic: fusionados en `develop` #155, #157, #158, #159, #161, #162, #164, #165, #166, #168, #169, #170, #171, #172 y #174. Quedan abiertos para Paulo los de Tauri (#160, #163, #167, #173) y este de documentación. Las migraciones se aplican por posición, no por número: hoy el orden en `MIGRATIONS` es 0001…0016, 0019, 0018, 0017.
+
+**Siguiente paso:** revisar y fusionar #160, #163, #167 y #173 (en ese orden: #173 va encima de #167), aprobar las capturas y empezar la interfaz de 022, 023 y 024.
 
 Decisiones de Paulo (23 nov): 7 copias diarias de la base; las acciones sobre una pila afectan a toda la pila; «Guardar como copia» apila la copia con su original; las palabras clave del XMP se importan como etiquetas; estrellas en las miniaturas.
 
@@ -37,6 +41,9 @@ Están en la carpeta del proyecto (`capturas/`), en claro y oscuro:
 - F11 y tema oscuro en Sway (013), exportar varias (017), editor (009), aviso de ediciones compartidas (018), papelera (015), etiquetas y álbumes (016, 014), acceso directo en Linux y Windows (012), metadatos del Takeout (007), versión portátil en Windows y macOS (005), AppImage con doble clic en Sway.
 
 ## Pendientes / ideas aparcadas
+- `mnemos verificar` no atiende `Ctrl+C` por su cuenta (no hay crate de señales sin red): la vuelta se guarda foto a foto y se retoma al relanzar. Añadir el manejo de la señal cuando se pueda.
+- Comando `valorar` con argumento `alcance` (spec 023): espera a que se fusione #160.
+- Vaciar la Papelera a los 30 días actúa por foto (`Alcance::Foto`), no por pila.
 - Crear `tests/fixtures/` con imágenes de ejemplo sin datos personales.
 - Decidir qué hacer con las fotos desaparecidas (hoy solo se cuentan).
 - Revelado de RAW (F3); hoy solo se usa la vista previa incrustada.
