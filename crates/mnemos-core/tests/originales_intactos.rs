@@ -18,15 +18,24 @@
 //!
 //! Spec 024, tarea 10: leer el XMP, valorar y filtrar tampoco tocan los
 //! originales ni crean ningún `.xmp`.
+//!
+//! Spec 023, tarea 12: la agrupación automática, apilar, desapilar, cambiar la
+//! portada, «Guardar como copia», las acciones sobre pilas (con alcance de
+//! pila y de foto), deshacer y exportar no tocan los originales, y ningún
+//! archivo cambia de sitio ni de nombre.
 
 #![cfg(test)]
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
 
-use mnemos_core::{Library, Scope, SearchFilters, SearchQuery, TimelineCursor, View};
+use mnemos_core::export_many::export_many;
+use mnemos_core::{
+    Alcance, ExportSize, Library, Scope, SearchFilters, SearchQuery, TimelineCursor, View,
+};
 use mnemos_imaging::recipe::Geometry;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
@@ -526,4 +535,305 @@ fn estrellas_y_filtros_no_tocan_los_originales() {
     );
     assert_eq!(estado(origen.path()), origen_antes, "el origen ha cambiado");
     assert!(xmp_en(raiz.path()).is_empty(), "se ha creado un `.xmp`");
+}
+
+fn id_de(lib: &Library, nombre: &str) -> i64 {
+    lib.connection()
+        .query_row(
+            "SELECT id FROM photos WHERE rel_path LIKE ?1",
+            [format!("%/{nombre}")],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+fn pila_de(lib: &Library, foto: i64) -> Option<i64> {
+    lib.connection()
+        .query_row("SELECT stack_id FROM photos WHERE id = ?1", [foto], |r| {
+            r.get(0)
+        })
+        .unwrap()
+}
+
+/// Rutas relativas de todas las fotos, ordenadas.
+fn rutas(lib: &Library) -> Vec<String> {
+    let mut stmt = lib
+        .connection()
+        .prepare("SELECT rel_path FROM photos ORDER BY rel_path")
+        .unwrap();
+    stmt.query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// Cuenta las invariantes de las pilas que no se cumplen (tiene que dar 0).
+fn invariantes_rotas(lib: &Library) -> i64 {
+    let consultas = [
+        // `stack_hidden` justo en las apiladas que no son la portada.
+        "SELECT count(*) FROM photos p LEFT JOIN stacks s ON s.id = p.stack_id
+         WHERE p.stack_hidden <> (p.stack_id IS NOT NULL AND p.id <> s.cover_id)",
+        // Al menos 2 fotos y la portada dentro de la pila.
+        "SELECT count(*) FROM stacks s
+         WHERE (SELECT count(*) FROM photos WHERE stack_id = s.id) < 2
+            OR NOT EXISTS (SELECT 1 FROM photos WHERE stack_id = s.id AND id = s.cover_id)",
+        // Todas las fotos de una pila en el mismo sitio.
+        "SELECT count(*) FROM (SELECT stack_id FROM photos WHERE stack_id IS NOT NULL
+         GROUP BY stack_id
+         HAVING count(DISTINCT archived_at IS NOT NULL) > 1
+             OR count(DISTINCT trashed_at IS NOT NULL) > 1)",
+    ];
+    consultas
+        .iter()
+        .map(|sql| {
+            lib.connection()
+                .query_row(sql, [], |r| r.get::<_, i64>(0))
+                .unwrap()
+        })
+        .sum()
+}
+
+#[test]
+fn las_pilas_no_tocan_los_originales() {
+    // Un RAW y un JPEG con el mismo nombre (se agrupan solos) y otras dos
+    // fotos sueltas. Los contenidos difieren para que la importación no las
+    // tome por repetidas.
+    let origen = tempfile::tempdir().unwrap();
+    let base = fs::read(Path::new(FIXTURES).join("fecha-exif.jpg")).unwrap();
+    let otra = fs::read(Path::new(FIXTURES).join("cmyk.jpg")).unwrap();
+    let con_cola = |datos: &[u8], cola: &[u8]| [datos, cola].concat();
+    fs::write(origen.path().join("IMG_0001.jpg"), &base).unwrap();
+    fs::write(origen.path().join("IMG_0001.dng"), con_cola(&base, b"RAW")).unwrap();
+    fs::write(origen.path().join("IMG_0002.jpg"), &otra).unwrap();
+    fs::write(origen.path().join("IMG_0003.jpg"), con_cola(&otra, b"\0\0")).unwrap();
+    let origen_antes = estado(origen.path());
+
+    let raiz = tempfile::tempdir().unwrap();
+    let mut lib = Library::create(raiz.path()).unwrap();
+    let informe = lib.import_from(origen.path()).unwrap();
+    assert_eq!(informe.copied, 4, "{:?}", informe.errors);
+    assert_eq!(estado(origen.path()), origen_antes, "el origen ha cambiado");
+
+    let antes = estado(raiz.path());
+    let rutas_antes = rutas(&lib);
+    assert_eq!(antes.len(), 4);
+
+    let comprobar = |lib: &Library, accion: &str| {
+        assert_eq!(
+            estado(raiz.path()),
+            antes,
+            "«{accion}» ha cambiado un original"
+        );
+        assert_eq!(rutas(lib), rutas_antes, "«{accion}» ha movido un archivo");
+        assert_eq!(invariantes_rotas(lib), 0, "«{accion}» rompe una invariante");
+    };
+
+    // Agrupación automática: el RAW y el JPEG forman una pila con el JPEG de
+    // portada. Repetirla o reindexar no cambia nada.
+    lib.auto_stack_pending().unwrap();
+    lib.index().unwrap();
+    lib.auto_stack_pending().unwrap();
+    let jpg = id_de(&lib, "IMG_0001.jpg");
+    let raw = id_de(&lib, "IMG_0001.dng");
+    let dos = id_de(&lib, "IMG_0002.jpg");
+    let tres = id_de(&lib, "IMG_0003.jpg");
+    let automatica = pila_de(&lib, jpg).expect("RAW y JPEG se agrupan solos");
+    assert_eq!(pila_de(&lib, raw), Some(automatica));
+    assert_eq!(pila_de(&lib, dos), None);
+    assert_eq!(lib.stack_members(automatica).unwrap()[0], jpg);
+    comprobar(&lib, "agrupar automáticamente");
+
+    // Apilar a mano (se funde con la pila automática), cambiar la portada,
+    // desapilar y deshacer.
+    let apilar = lib.stack_photos(&[jpg, dos, tres]).unwrap();
+    let pila = pila_de(&lib, dos).unwrap();
+    assert_eq!(lib.stack_members(pila).unwrap().len(), 4);
+    comprobar(&lib, "apilar");
+    lib.set_stack_cover(raw).unwrap();
+    lib.set_stack_cover(dos).unwrap();
+    comprobar(&lib, "cambiar la portada");
+    let desapilar = lib.unstack(&[pila]).unwrap();
+    assert!(
+        [jpg, raw, dos, tres]
+            .iter()
+            .all(|&f| pila_de(&lib, f).is_none())
+    );
+    comprobar(&lib, "desapilar");
+    lib.restore_stacks(&desapilar).unwrap();
+    assert_eq!(pila_de(&lib, raw), Some(pila));
+    comprobar(&lib, "deshacer desapilar");
+    lib.restore_stacks(&apilar).unwrap();
+    comprobar(&lib, "deshacer apilar");
+    lib.stack_photos(&[jpg, raw, dos, tres]).unwrap();
+    lib.set_stack_cover(jpg).unwrap();
+    comprobar(&lib, "volver a apilar");
+
+    // «Guardar como copia»: apila la copia con su original. Es el único
+    // archivo nuevo; los originales siguen igual.
+    let giro = Geometry {
+        rotate: 90,
+        ..Geometry::default()
+    };
+    let copia = lib.save_edit_as_copy(jpg, &giro).unwrap();
+    assert_eq!(pila_de(&lib, copia), Some(pila_de(&lib, jpg).unwrap()));
+    assert_eq!(
+        lib.stack_members(pila_de(&lib, jpg).unwrap()).unwrap()[0],
+        copia
+    );
+    let rutas_con_copia = rutas(&lib);
+    assert_eq!(rutas_con_copia.len(), rutas_antes.len() + 1);
+    let ruta_copia = rutas_con_copia
+        .iter()
+        .find(|r| !rutas_antes.contains(r))
+        .map(PathBuf::from)
+        .unwrap();
+    let mut con_copia = estado(raiz.path());
+    assert!(
+        con_copia.remove(&ruta_copia).is_some(),
+        "la copia no está en el disco"
+    );
+    assert_eq!(
+        con_copia, antes,
+        "un original ha cambiado al guardar la copia"
+    );
+    let con_copia = estado(raiz.path());
+    assert_eq!(invariantes_rotas(&lib), 0);
+
+    let comprobar = |lib: &Library, accion: &str| {
+        assert_eq!(
+            estado(raiz.path()),
+            con_copia,
+            "«{accion}» ha cambiado un original"
+        );
+        assert_eq!(
+            rutas(lib),
+            rutas_con_copia,
+            "«{accion}» ha movido un archivo"
+        );
+        assert_eq!(invariantes_rotas(lib), 0, "«{accion}» rompe una invariante");
+    };
+    let pila = pila_de(&lib, jpg).unwrap();
+    assert_eq!(lib.stack_members(pila).unwrap().len(), 5);
+
+    // Favorita, con la pila entera y con una sola foto.
+    assert_eq!(
+        lib.set_favorite_in(&[jpg], true, Alcance::Pila)
+            .unwrap()
+            .len(),
+        5
+    );
+    assert_eq!(
+        lib.set_favorite_in(&[jpg], false, Alcance::Pila)
+            .unwrap()
+            .len(),
+        5
+    );
+    assert_eq!(
+        lib.set_favorite_in(&[raw], true, Alcance::Foto).unwrap(),
+        [raw]
+    );
+    lib.set_favorite_in(&[raw], false, Alcance::Foto).unwrap();
+    comprobar(&lib, "favoritas");
+
+    // Álbum.
+    let album = lib.create_album("Pilas / «prueba»").unwrap();
+    assert_eq!(
+        lib.add_to_album_in(album, &[jpg], Alcance::Pila)
+            .unwrap()
+            .len(),
+        5
+    );
+    lib.remove_from_album_in(album, &[jpg], Alcance::Pila)
+        .unwrap();
+    lib.add_to_album_in(album, &[raw], Alcance::Foto).unwrap();
+    lib.remove_from_album_in(album, &[raw], Alcance::Foto)
+        .unwrap();
+    comprobar(&lib, "álbumes");
+
+    // Etiqueta.
+    let etiqueta = lib.create_tag("Ráfaga").unwrap();
+    assert_eq!(
+        lib.add_tag_in(&[jpg], etiqueta.id, Alcance::Pila)
+            .unwrap()
+            .len(),
+        5
+    );
+    lib.tag_usage_in(&[jpg], Alcance::Pila).unwrap();
+    lib.remove_tag_in(&[jpg], etiqueta.id, Alcance::Pila)
+        .unwrap();
+    lib.add_tag_in(&[raw], etiqueta.id, Alcance::Foto).unwrap();
+    lib.tag_usage_in(&[raw], Alcance::Foto).unwrap();
+    lib.remove_tag_in(&[raw], etiqueta.id, Alcance::Foto)
+        .unwrap();
+    comprobar(&lib, "etiquetas");
+
+    // Valorar y deshacer.
+    let previas = lib.set_rating_in(&[jpg], 4, Alcance::Pila).unwrap();
+    lib.restore_ratings(&previas).unwrap();
+    let previas = lib.set_rating_in(&[raw], 2, Alcance::Foto).unwrap();
+    lib.restore_ratings(&previas).unwrap();
+    comprobar(&lib, "valorar");
+
+    // Archivar y desarchivar: una foto sale de la pila y deshacer la devuelve.
+    let archivada = lib.set_archived_in(&[raw], true, Alcance::Foto).unwrap();
+    assert_eq!(pila_de(&lib, raw), None);
+    comprobar(&lib, "archivar una foto de la pila");
+    lib.deshacer_movidas(&archivada).unwrap();
+    assert_eq!(pila_de(&lib, raw), Some(pila));
+    comprobar(&lib, "deshacer archivar");
+    let archivada = lib.set_archived_in(&[jpg], true, Alcance::Pila).unwrap();
+    assert_eq!(archivada.changed.len(), 5);
+    comprobar(&lib, "archivar la pila");
+    lib.set_archived_in(&[jpg], false, Alcance::Pila).unwrap();
+    comprobar(&lib, "desarchivar la pila");
+    let sola = lib.set_archived_in(&[tres], true, Alcance::Foto).unwrap();
+    lib.set_archived_in(&[tres], false, Alcance::Foto).unwrap();
+    lib.deshacer_movidas(&sola).unwrap();
+    lib.set_archived_in(&[tres], false, Alcance::Foto).unwrap();
+    comprobar(&lib, "archivar y desarchivar una foto suelta");
+
+    // Papelera: una foto, deshacer; la pila entera y restaurarla.
+    let tirada = lib.send_to_trash_in(&[dos], Alcance::Foto).unwrap();
+    assert_eq!(pila_de(&lib, dos), None);
+    comprobar(&lib, "tirar una foto de la pila");
+    lib.deshacer_movidas(&tirada).unwrap();
+    assert_eq!(pila_de(&lib, dos), Some(pila));
+    comprobar(&lib, "deshacer tirar");
+    let tirada = lib.send_to_trash_in(&[jpg], Alcance::Pila).unwrap();
+    assert_eq!(tirada.changed.len(), 5);
+    comprobar(&lib, "tirar la pila");
+    lib.restore_from_trash_in(&[jpg], Alcance::Pila).unwrap();
+    assert_eq!(pila_de(&lib, raw), Some(pila));
+    comprobar(&lib, "restaurar la pila");
+    lib.send_to_trash_in(&[tres], Alcance::Foto).unwrap();
+    lib.restore_from_trash_in(&[tres], Alcance::Foto).unwrap();
+    comprobar(&lib, "tirar y restaurar una foto");
+
+    // Exportar la pila y una sola foto a una carpeta fuera de la biblioteca.
+    let destino = tempfile::tempdir().unwrap();
+    let nada = AtomicBool::new(false);
+    for (ids, alcance, esperadas) in [(&[jpg], Alcance::Pila, 4), (&[raw], Alcance::Foto, 1)] {
+        let items = lib.export_items_in(ids, alcance).unwrap();
+        assert_eq!(items.len(), esperadas);
+        let carpeta = destino.path().join(format!("{esperadas}"));
+        fs::create_dir(&carpeta).unwrap();
+        let informe = export_many(
+            raiz.path(),
+            &items,
+            &carpeta,
+            ExportSize::Original,
+            &nada,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(informe.saved, esperadas, "{:?}", informe.skipped);
+        assert_eq!(fs::read_dir(&carpeta).unwrap().count(), esperadas);
+    }
+    comprobar(&lib, "exportar");
+
+    // Al cerrar y volver a abrir, todo sigue igual.
+    drop(lib);
+    let lib = Library::open(raiz.path()).unwrap();
+    comprobar(&lib, "cerrar y abrir");
+    assert_eq!(estado(origen.path()), origen_antes, "el origen ha cambiado");
 }
