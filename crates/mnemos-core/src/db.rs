@@ -35,6 +35,9 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0019_valoracion_y_camara.sql"),
     // Pilas (spec 023). Va después de la 0019, que se fusionó antes.
     include_str!("migrations/0018_pilas.sql"),
+    // Comprobar biblioteca (spec 022). Va después de la 0018, que se fusionó
+    // antes.
+    include_str!("migrations/0017_comprobacion.sql"),
 ];
 
 /// Versión de esquema que entiende esta versión de MNEMOS.
@@ -613,6 +616,57 @@ mod tests {
 
         assert!(es_danada(open(&path)));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn la_migracion_de_comprobacion_conserva_los_datos() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mnemos.db");
+        let antes = MIGRATIONS
+            .iter()
+            .position(|m| m.contains("Comprobar biblioteca (spec 022)"))
+            .unwrap();
+        // Va al final: una base en la versión anterior solo recibe este paso.
+        assert_eq!(antes, MIGRATIONS.len() - 1);
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            for (i, sql) in MIGRATIONS[..antes].iter().enumerate() {
+                let tx = conn.transaction().unwrap();
+                tx.execute_batch(sql).unwrap();
+                tx.pragma_update(None, "user_version", i as u32 + 1)
+                    .unwrap();
+                tx.commit().unwrap();
+            }
+            assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION - 1);
+            conn.execute_batch(
+                "INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at, content_hash)
+                 VALUES (1, 'Originales/a.jpg', 10, 5, 1, 'aa'), (2, 'Originales/b.jpg', 20, 6, 2, 'bb');",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        let fila = |id: i64| -> (String, i64, Option<i64>, Option<String>) {
+            conn.query_row(
+                "SELECT rel_path, size_bytes, verified_at, verify_problem
+                 FROM photos WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(fila(1), ("Originales/a.jpg".to_owned(), 10, None, None));
+        assert_eq!(fila(2), ("Originales/b.jpg".to_owned(), 20, None, None));
+        // Solo valen los dos problemas conocidos.
+        assert!(
+            conn.execute("UPDATE photos SET verify_problem = 'rota' WHERE id = 1", [])
+                .is_err()
+        );
+        conn.execute(
+            "UPDATE photos SET verify_problem = 'falta' WHERE id = 1",
+            [],
+        )
+        .unwrap();
     }
 
     #[test]
