@@ -147,6 +147,17 @@ fn editar_no_toca_ningun_original() {
     // Guardar como copia añade un archivo nuevo y no cambia los que había.
     let copia = lib.save_edit_as_copy(playa, &recorte_y_volteo()).unwrap();
     assert_ne!(copia, playa);
+    // La copia queda apilada con su original, y apilar no toca el original.
+    let pila: Option<i64> = lib
+        .connection()
+        .query_row("SELECT stack_id FROM photos WHERE id = ?1", [playa], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let pila = pila.expect("el original queda apilado con su copia");
+    let mut miembros = lib.stack_members(pila).unwrap();
+    miembros.sort();
+    assert_eq!(miembros, [playa.min(copia), playa.max(copia)]);
     lib.generate_thumbnails().unwrap();
 
     // Volver a indexar no cambia nada de lo anterior.
