@@ -354,8 +354,14 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
        papelera (con eliminar para siempre y vaciado), álbumes, etiquetas y
        exportar; salir de la pila al archivar o tirar una sola foto;
        deshacer; pruebas de cada fila de la tabla.
-7. [ ] `mnemos-core`: «Guardar como copia» apila la copia con su original
+7. [x] `mnemos-core`: «Guardar como copia» apila la copia con su original
        (portada, la copia); pruebas con original suelto y ya apilado.
+       (Hecho en `copies.rs`, dentro de la transacción de la copia. Original
+       suelto: pila «Editada»; ya apilado: la copia entra en su pila y el
+       tipo de la pila se mantiene. No se apila si el original está
+       archivado o en la Papelera. Se apila aunque el original tenga
+       `stack_manual`, que no se toca. La copia queda con `stack_auto_at`
+       puesto y `stack_manual = 0`.)
 8. [ ] Tauri: comandos nuevos, argumento `alcance`, agrupación al abrir una
        biblioteca con fotos pendientes (en segundo plano); pruebas.
 9. [ ] Interfaz: insignia en la cuadrícula, recuento «(7 fotos)» en la barra
