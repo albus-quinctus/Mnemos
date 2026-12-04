@@ -28,6 +28,11 @@ const PERMITIDAS: &[(&str, &str, &str)] = &[
         "copias a medias .mnemos/tmp/copia-*",
     ),
     (
+        "backups.rs",
+        "fs::remove_file(path)",
+        "retención: copias viejas de .mnemos/copias/ con nombre de copia",
+    ),
+    (
         "copies.rs",
         "fs::remove_file(&part)",
         "temporal de la copia editada",
