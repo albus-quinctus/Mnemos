@@ -1,13 +1,16 @@
 //! `mnemos`: herramienta de línea de órdenes para gestionar bibliotecas.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use mnemos_core::duplicates::MAX_GROUPS_PAGE;
 use mnemos_core::{
-    DeleteReport, FileError, ImportReport, IndexReport, Library, LibraryInfo, Result,
-    ThumbnailReport,
+    BackupInfo, BackupKind, DeleteReport, FileError, ImportReport, IndexReport, Library,
+    LibraryInfo, Result, ThumbnailReport, VerifyOptions, VerifyProgress, VerifyReport,
+    list_backups, restore_backup,
 };
 
 const USAGE: &str = "Uso:
@@ -15,12 +18,19 @@ const USAGE: &str = "Uso:
   mnemos info <biblioteca>            Muestra el resumen de la biblioteca
   mnemos index <biblioteca>           Registra las fotos que hay en Originales/
   mnemos import <biblioteca> <origen> Copia las fotos de <origen> a la biblioteca
+  mnemos verificar <biblioteca> [--de-nuevo]
+                                      Lee los originales y busca archivos dañados, que
+                                      faltan o que sobran (no cambia nada). Continúa la
+                                      comprobación a medias salvo con --de-nuevo
   mnemos miniaturas <biblioteca>      Genera las miniaturas que faltan
   mnemos duplicados <biblioteca>      Lista las fotos repetidas (no borra nada)
   mnemos etiquetas <biblioteca>       Lista las etiquetas y cuántas fotos tienen
   mnemos papelera <biblioteca>        Lista la papelera y cuándo se elimina cada foto
   mnemos papelera vaciar <biblioteca> [--confirmar]
-                                      Elimina PARA SIEMPRE las fotos de la papelera";
+                                      Elimina PARA SIEMPRE las fotos de la papelera
+  mnemos copias <biblioteca>          Lista las copias de la base de datos
+  mnemos restaurar <biblioteca> <copia> [--confirmar]
+                                      Restaura la base desde una copia (sin --confirmar solo informa)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,6 +44,8 @@ fn main() -> ExitCode {
         ["import", lib, source] => abrir(lib)
             .and_then(|mut lib| lib.import_from(Path::new(source)))
             .map(|r| print_import(&r)),
+        ["verificar", lib] => verify(lib, false),
+        ["verificar", lib, "--de-nuevo"] => verify(lib, true),
         ["miniaturas", lib] => abrir(lib)
             .and_then(|lib| lib.generate_thumbnails())
             .map(|r| print_thumbnails(&r)),
@@ -41,6 +53,9 @@ fn main() -> ExitCode {
         ["etiquetas", lib] => abrir(lib).and_then(|lib| print_tags(&lib)),
         ["papelera", "vaciar", lib] => empty_trash(Path::new(lib), false),
         ["papelera", "vaciar", lib, "--confirmar"] => empty_trash(Path::new(lib), true),
+        ["copias", lib] => print_backups(Path::new(lib)),
+        ["restaurar", lib, name] => restore(Path::new(lib), name, false),
+        ["restaurar", lib, name, "--confirmar"] => restore(Path::new(lib), name, true),
         ["papelera", lib] => abrir(lib).and_then(|lib| print_trash(&lib)),
         _ => {
             eprintln!("{USAGE}");
@@ -56,6 +71,10 @@ fn main() -> ExitCode {
             eprintln!(
                 "Hay copias de la base en la carpeta .mnemos/copias/ de la biblioteca. \
                  MNEMOS no ha tocado la base dañada."
+            );
+            eprintln!(
+                "Mira las copias con `mnemos copias <biblioteca>` y restaura una con \
+                 `mnemos restaurar <biblioteca> <copia>`."
             );
             ExitCode::from(3)
         }
@@ -172,6 +191,169 @@ fn print_duplicates(lib: &Library) -> Result<bool> {
     }
 }
 
+/// Comprueba los originales (spec 022). Solo lee: no repara nada.
+fn verify(root: &str, restart: bool) -> Result<bool> {
+    let mut lib = abrir(root)?;
+    match lib.verify_status()? {
+        Some(round) if round.finished_at.is_none() => {
+            if restart {
+                eprintln!("Empezando una comprobación nueva.");
+            } else {
+                eprintln!("Continuando la comprobación que quedó a medias.");
+            }
+        }
+        _ => {}
+    }
+    // Sin una señal que lo active (ver nota en la spec), `cancel` queda en
+    // falso; la comprobación guarda lo hecho foto a foto, así que cortarla
+    // por la fuerza tampoco pierde nada.
+    let cancel = AtomicBool::new(false);
+    let mut line = ProgressLine::new();
+    let mut total = None;
+    let report = lib.verify(VerifyOptions { restart }, &cancel, |p| {
+        total = Some(p.total);
+        line.show(p);
+    })?;
+    line.finish();
+    let total = match total {
+        Some(t) => t,
+        None => lib
+            .connection()
+            .query_row("SELECT COUNT(*) FROM photos", [], |r| r.get::<_, u64>(0))
+            .map_err(mnemos_core::Error::from)?,
+    };
+    Ok(print_verify(&report, total))
+}
+
+/// Línea de progreso que se reescribe en stderr, solo si es un terminal.
+struct ProgressLine {
+    enabled: bool,
+    last: Option<Instant>,
+    shown: bool,
+}
+
+impl ProgressLine {
+    /// Como mucho cuatro reescrituras por segundo.
+    const EVERY: Duration = Duration::from_millis(250);
+
+    fn new() -> Self {
+        Self {
+            enabled: io::stderr().is_terminal(),
+            last: None,
+            shown: false,
+        }
+    }
+
+    fn show(&mut self, p: &VerifyProgress) {
+        if !self.enabled {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .last
+            .is_some_and(|t| now.duration_since(t) < Self::EVERY)
+        {
+            return;
+        }
+        self.last = Some(now);
+        self.shown = true;
+        eprint!("\r\x1b[K{}", progress_text(p));
+        let _ = io::stderr().flush();
+    }
+
+    /// Borra la línea para que el resumen salga limpio.
+    fn finish(&mut self) {
+        if self.shown {
+            eprint!("\r\x1b[K");
+            let _ = io::stderr().flush();
+        }
+    }
+}
+
+fn progress_text(p: &VerifyProgress) -> String {
+    let mut text = format!(
+        "Comprobadas {} de {} · {} de {}",
+        group_thousands(p.checked),
+        group_thousands(p.total),
+        human_bytes(p.bytes_read),
+        human_bytes(p.bytes_total)
+    );
+    if let Some(eta) = p.eta {
+        text.push_str(&format!(" · quedan ~{}", human_duration(eta)));
+    }
+    text
+}
+
+fn human_duration(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 60 {
+        format!("{} s", secs.max(1))
+    } else if secs < 3600 {
+        format!("{} min", secs.div_ceil(60))
+    } else {
+        format!("{} h {} min", secs / 3600, (secs % 3600).div_ceil(60) % 60)
+    }
+}
+
+/// «1234567» pasa a «1 234 567».
+fn group_thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Rutas que se enseñan como mucho por lista.
+const MAX_LISTED: usize = 20;
+
+fn print_verify_list(title: &str, paths: &[mnemos_core::RelPath]) {
+    if paths.is_empty() {
+        return;
+    }
+    println!("{title}: {}", paths.len());
+    for p in paths.iter().take(MAX_LISTED) {
+        println!("  {p}");
+    }
+    if paths.len() > MAX_LISTED {
+        println!("  y {} más", paths.len() - MAX_LISTED);
+    }
+}
+
+/// Resumen de la comprobación. Devuelve `true` si todo está en orden.
+fn print_verify(r: &VerifyReport, total: u64) -> bool {
+    if r.cancelled {
+        eprintln!("Comprobación detenida. Vuelve a lanzar la orden para continuar.");
+    }
+    print_verify_list("Dañados", &r.damaged);
+    print_verify_list("Que faltan", &r.missing);
+    print_verify_list("Que sobran", &r.extra);
+    let clean = print_errors(&r.errors)
+        && r.damaged.is_empty()
+        && r.missing.is_empty()
+        && r.extra.is_empty();
+    if r.cancelled {
+        return false;
+    }
+    if clean {
+        let (fotos, comprobadas) = if total == 1 {
+            ("foto", "comprobada")
+        } else {
+            ("fotos", "comprobadas")
+        };
+        println!(
+            "Todo en orden: {} {fotos} {comprobadas}.",
+            group_thousands(total)
+        );
+    }
+    // Que sobren archivos se cuenta, pero no es un fallo de la biblioteca.
+    r.damaged.is_empty() && r.missing.is_empty() && r.errors.is_empty()
+}
+
 /// Lista la Papelera (spec 015). Solo consulta.
 fn print_trash(lib: &Library) -> Result<bool> {
     let entries = lib.trash_entries()?;
@@ -225,6 +407,115 @@ fn print_delete(r: &DeleteReport) -> bool {
         eprintln!("  {}: {}", f.rel_path, f.reason);
     }
     false
+}
+
+/// Lista las copias de la base (spec 022). No abre la biblioteca, así que
+/// sirve también con la base dañada.
+fn print_backups(root: &Path) -> Result<bool> {
+    let backups = list_backups(root)?;
+    if backups.is_empty() {
+        println!("No hay copias de la base.");
+        return Ok(true);
+    }
+    println!("Copias de la base: {}", backups.len());
+    for b in &backups {
+        let mut line = format!(
+            "  {}  {}  {}",
+            b.name,
+            fecha_legible(&b.fecha),
+            tipo_copia(b.kind)
+        );
+        if let Some(v) = b.schema {
+            line.push_str(&format!("  v{v}"));
+        }
+        line.push_str(&format!("  {}", human_bytes(b.bytes)));
+        if let Some(n) = b.photos {
+            line.push_str(&format!("  {n} {}", if n == 1 { "foto" } else { "fotos" }));
+        }
+        if !b.ok {
+            line.push_str(" (dañada)");
+        }
+        println!("{line}");
+    }
+    Ok(true)
+}
+
+fn tipo_copia(kind: BackupKind) -> String {
+    match kind {
+        BackupKind::Daily => "diaria".to_owned(),
+        BackupKind::BeforeMigration(v) => format!("antes de migrar (v{v})"),
+        BackupKind::BeforeRestore => "antes de restaurar".to_owned(),
+    }
+}
+
+/// «2026-11-24 10:32:05» -> «24 nov 2026 10:32»; «2026-11-24» -> «24 nov 2026».
+fn fecha_legible(fecha: &str) -> String {
+    const MESES: [&str; 12] = [
+        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+    ];
+    let (dia, hora) = match fecha.split_once(' ') {
+        Some((d, h)) => (d, Some(h)),
+        None => (fecha, None),
+    };
+    let mut partes = dia.split('-');
+    let (Some(y), Some(m), Some(d)) = (partes.next(), partes.next(), partes.next()) else {
+        return fecha.to_owned();
+    };
+    let Some(mes) = m
+        .parse::<usize>()
+        .ok()
+        .and_then(|m| MESES.get(m.wrapping_sub(1)))
+    else {
+        return fecha.to_owned();
+    };
+    let dia = d.trim_start_matches('0');
+    match hora.and_then(|h| h.get(..5)) {
+        Some(hm) => format!("{dia} {mes} {y} {hm}"),
+        None => format!("{dia} {mes} {y}"),
+    }
+}
+
+/// Restaura la base desde una copia. Sin `--confirmar` solo informa. No usa
+/// `abrir`: no hace copia diaria, para no tocar nada antes de restaurar.
+fn restore(root: &Path, name: &str, confirmed: bool) -> Result<bool> {
+    if !confirmed {
+        let backups = list_backups(root)?;
+        let Some(b) = backups.iter().find(|b| b.name == name) else {
+            return Err(mnemos_core::Error::BackupNotFound(name.to_owned()));
+        };
+        if !b.ok {
+            return Err(mnemos_core::Error::RestoreBackupDamaged(name.to_owned()));
+        }
+        describe_restore(b);
+        return Ok(true);
+    }
+    let report = restore_backup(root, name)?;
+    println!("Restaurada: {}.", report.restored);
+    if let Some(safety) = &report.safety {
+        let shown = safety.file_name().map_or_else(
+            || safety.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        println!("Copia de la base anterior: {shown}.");
+    }
+    if let Some(v) = report.migrated_from {
+        println!("La copia era del esquema v{v} y se ha actualizado.");
+    }
+    println!("Si la app está abierta, recárgala.");
+    Ok(true)
+}
+
+fn describe_restore(b: &BackupInfo) {
+    let fotos = b
+        .photos
+        .map_or(String::new(), |n| format!(" con {n} fotos"));
+    println!(
+        "Se restaurará la copia {} ({}){fotos}.",
+        b.name,
+        fecha_legible(&b.fecha)
+    );
+    println!("La base actual se guardará antes en .mnemos/copias/. Tus fotos no se tocan.");
+    println!("No se ha cambiado nada. Para restaurar de verdad, añade --confirmar.");
 }
 
 fn human_bytes(bytes: u64) -> String {
