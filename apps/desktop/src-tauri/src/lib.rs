@@ -112,6 +112,7 @@ fn adoptar(
     lock(&miniaturas.0).take();
     *lock(&estado.0) = Some(lib);
     start_thumbnails(app, &root, miniaturas)?;
+    valoraciones::leer_metadatos_pendientes(app, &root);
     recordar(app, &root);
     Ok(info)
 }
