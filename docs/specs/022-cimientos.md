@@ -363,6 +363,7 @@ Copias
 Comprobar
 9. [ ] Núcleo: migración 0017 y `verify` con cancelar, retomar y las tres
        listas.
+       (9a hecha: migración 0017 y verify con dañados, que faltan, cancelar y retomar; falta «Que sobran», prueba de originales y medida)
 10. [ ] Línea de órdenes: `mnemos verificar` con progreso y resumen.
 
 Interfaz

@@ -124,6 +124,11 @@ const PERMITIDAS: &[(&str, &str, &str)] = &[
         "temporal a la foto importada",
     ),
     (
+        "verify.rs",
+        "fs::rename(&part, &dest)",
+        "vuelta de comprobación temporal a .mnemos/comprobacion.json",
+    ),
+    (
         "thumbnails.rs",
         "fs::rename(&part, dest)",
         "miniatura temporal (caché), también la de un vídeo",
