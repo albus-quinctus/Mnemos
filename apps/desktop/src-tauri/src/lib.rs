@@ -12,6 +12,7 @@ mod media;
 mod organizacion;
 mod papelera;
 mod portatil;
+mod valoraciones;
 mod videos;
 
 use std::path::{Path, PathBuf};
@@ -764,7 +765,9 @@ pub fn run() {
             etiquetas::quitar_etiqueta,
             etiquetas::etiquetas_de_foto,
             etiquetas::uso_etiquetas,
-            explorar::explorar
+            explorar::explorar,
+            valoraciones::valorar,
+            valoraciones::deshacer_valoracion
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar MNEMOS");
