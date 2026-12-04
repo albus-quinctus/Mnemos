@@ -346,15 +346,29 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
        pruebas con nombres repetidos, mayúsculas y fechas lejanas.
 4. [x] `mnemos-core`: reglas 3 y 4 (ráfagas por nombre y por cámara y
        segundo); pruebas con nombres de Pixel, Samsung, iPhone y cámaras.
-5. [ ] `mnemos-core`: `Filter` con la regla de pilas en todas las vistas y la
+5. [x] `mnemos-core`: `Filter` con la regla de pilas en todas las vistas y la
        búsqueda, `View::Stack`, `GridPhoto.stack`, meses y recuentos por
        tarjetas; medidas con 10 000 fotos en `docs/rendimiento.md`.
-6. [ ] `mnemos-core`: `Alcance` y `expand_stacks` en favoritos, archivo,
+       (Hecha en #159 y en este PR: regla de pilas, `GridPhoto.stack`,
+       `View::Stack` con `Filter.ascending`, recuentos por tarjetas de
+       álbumes, etiquetas, recuerdos, colecciones y panel de filtros, y
+       medidas: todo por debajo de 100 ms sin migración nueva.)
+6. [x] `mnemos-core`: `Alcance` y `expand_stacks` en favoritos, archivo,
        papelera (con eliminar para siempre y vaciado), álbumes, etiquetas y
        exportar; salir de la pila al archivar o tirar una sola foto;
        deshacer; pruebas de cada fila de la tabla.
-7. [ ] `mnemos-core`: «Guardar como copia» apila la copia con su original
+       (Hecha en #171 y en este PR: `Alcance` en cada acción de la tabla y,
+       con `Foto`, archivar, desarchivar, tirar y restaurar sacan la foto de
+       su pila; `Movidas` y `deshacer_movidas` devuelven fotos y pilas como
+       estaban.)
+7. [x] `mnemos-core`: «Guardar como copia» apila la copia con su original
        (portada, la copia); pruebas con original suelto y ya apilado.
+       (Hecho en `copies.rs`, dentro de la transacción de la copia. Original
+       suelto: pila «Editada»; ya apilado: la copia entra en su pila y el
+       tipo de la pila se mantiene. No se apila si el original está
+       archivado o en la Papelera. Se apila aunque el original tenga
+       `stack_manual`, que no se toca. La copia queda con `stack_auto_at`
+       puesto y `stack_manual = 0`.)
 8. [ ] Tauri: comandos nuevos, argumento `alcance`, agrupación al abrir una
        biblioteca con fotos pendientes (en segundo plano); pruebas.
 9. [ ] Interfaz: insignia en la cuadrícula, recuento «(7 fotos)» en la barra

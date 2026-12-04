@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::error::{Error, Result};
 use crate::export::{ExportSize, export, inside};
 use crate::library::{Library, ORIGINALS_DIR, PhotoMedia};
+use crate::stacks::Alcance;
 use crate::timeline::DATE;
 
 /// Una foto del lote: su nombre, para el resumen, y lo que hace falta para
@@ -59,9 +60,15 @@ pub struct BatchReport {
 impl Library {
     /// Lo que hace falta para exportar `ids`, en el orden de la cuadrícula
     /// (de lo más reciente a lo más antiguo). Los ids que ya no existen se
-    /// dejan fuera.
+    /// dejan fuera. Exporta las pilas enteras.
     pub fn export_items(&self, ids: &[i64]) -> Result<Vec<ExportItem>> {
-        let list = serde_json::to_string(ids).expect("una lista de enteros siempre se serializa");
+        self.export_items_in(ids, Alcance::Pila)
+    }
+
+    /// Como [`Library::export_items`], con el [`Alcance`] a elegir.
+    pub fn export_items_in(&self, ids: &[i64], alcance: Alcance) -> Result<Vec<ExportItem>> {
+        let ids = self.resolver(ids, alcance)?;
+        let list = serde_json::to_string(&ids).expect("una lista de enteros siempre se serializa");
         let ordered: Vec<i64> = self
             .conn
             .prepare(&format!(

@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::error::{Error, Result};
 use crate::files::unix_secs;
 use crate::library::Library;
+use crate::stacks::Alcance;
 
 /// Longitud máxima del nombre de un álbum, en caracteres.
 pub const MAX_ALBUM_NAME: usize = 100;
@@ -40,25 +41,28 @@ pub struct Album {
 }
 
 /// Columnas y uniones comunes a `albums` y `album`. La portada es la foto con
-/// la fecha más reciente, con el mismo orden que la cuadrícula.
-const SELECT: &str = "
-    SELECT a.id, a.name, count(p.id),
-           (SELECT p2.id FROM album_photos ap2
+/// la fecha más reciente, con el mismo orden que la cuadrícula o, si está en
+/// una pila, la portada de esa pila (spec 023). `photos` cuenta tarjetas.
+fn select() -> String {
+    // Misma foto para la portada y para su versión editada.
+    let cover = "SELECT coalesce((SELECT cover_id FROM stacks s WHERE s.id = p2.stack_id), p2.id)
+              FROM album_photos ap2
                 JOIN photos p2 ON p2.id = ap2.photo_id
             WHERE ap2.album_id = a.id AND p2.trashed_at IS NULL
             ORDER BY p2.taken_local DESC, p2.id DESC
-            LIMIT 1),
+            LIMIT 1";
+    format!(
+        "SELECT a.id, a.name, count(DISTINCT coalesce(-p.stack_id, p.id)),
+           ({cover}),
            unixepoch(min(p.taken_local), 'unixepoch', 'utc'),
            unixepoch(max(p.taken_local), 'unixepoch', 'utc'),
            a.updated_at,
-           (SELECT p2.edit_version FROM album_photos ap2
-                JOIN photos p2 ON p2.id = ap2.photo_id
-            WHERE ap2.album_id = a.id AND p2.trashed_at IS NULL
-            ORDER BY p2.taken_local DESC, p2.id DESC
-            LIMIT 1)
+           (SELECT edit_version FROM photos WHERE id = ({cover}))
     FROM albums a
          LEFT JOIN album_photos ap ON ap.album_id = a.id
-         LEFT JOIN photos p ON p.id = ap.photo_id AND p.trashed_at IS NULL";
+         LEFT JOIN photos p ON p.id = ap.photo_id AND p.trashed_at IS NULL"
+    )
+}
 
 fn album_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Album> {
     Ok(Album {
@@ -79,7 +83,8 @@ impl Library {
     /// vez.
     pub fn albums(&self) -> Result<Vec<Album>> {
         let mut stmt = self.conn.prepare(&format!(
-            "{SELECT} GROUP BY a.id ORDER BY a.updated_at DESC, a.id DESC"
+            "{} GROUP BY a.id ORDER BY a.updated_at DESC, a.id DESC",
+            select()
         ))?;
         let albums = stmt
             .query_map([], album_from_row)?
@@ -92,7 +97,7 @@ impl Library {
         Ok(self
             .conn
             .query_row(
-                &format!("{SELECT} WHERE a.id = ?1 GROUP BY a.id"),
+                &format!("{} WHERE a.id = ?1 GROUP BY a.id", select()),
                 [id],
                 album_from_row,
             )
@@ -143,14 +148,38 @@ impl Library {
     /// Devuelve las que no estaban, en el orden recibido y sin repetir. Los
     /// ids que no existen se ignoran. Si cambia algo, el álbum sube arriba
     /// en la pantalla Álbumes.
+    /// Con las pilas enteras.
     pub fn add_to_album(&mut self, album: i64, ids: &[i64]) -> Result<Vec<i64>> {
-        self.change_album(album, ids, true)
+        self.add_to_album_in(album, ids, Alcance::Pila)
+    }
+
+    /// Como [`Library::add_to_album`], con el [`Alcance`] a elegir.
+    pub fn add_to_album_in(
+        &mut self,
+        album: i64,
+        ids: &[i64],
+        alcance: Alcance,
+    ) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
+        self.change_album(album, &ids, true)
     }
 
     /// Quita las fotos `ids` del álbum `album` (no de la biblioteca) en una
     /// transacción. Devuelve las que estaban, para «Deshacer».
+    /// Con las pilas enteras.
     pub fn remove_from_album(&mut self, album: i64, ids: &[i64]) -> Result<Vec<i64>> {
-        self.change_album(album, ids, false)
+        self.remove_from_album_in(album, ids, Alcance::Pila)
+    }
+
+    /// Como [`Library::remove_from_album`], con el [`Alcance`] a elegir.
+    pub fn remove_from_album_in(
+        &mut self,
+        album: i64,
+        ids: &[i64],
+        alcance: Alcance,
+    ) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
+        self.change_album(album, &ids, false)
     }
 
     fn change_album(&mut self, album: i64, ids: &[i64], add: bool) -> Result<Vec<i64>> {
@@ -532,5 +561,31 @@ mod tests {
             .unwrap();
         let album = lib.album(a).unwrap().unwrap();
         assert_eq!((album.photos, album.cover), (1, Some(1)));
+    }
+
+    #[test]
+    fn el_recuento_cuenta_tarjetas_y_la_portada_es_la_de_la_pila() {
+        let (_dir, mut lib) = library(5);
+        let id = lib.create_album("Viaje").unwrap();
+        put(&lib, id, &[2, 3, 4]);
+        // La 1, la 2 y la 3 son una pila; en el álbum solo están la 2 y la 3.
+        lib.stack_photos(&[1, 2, 3]).unwrap();
+        let album = lib.album(id).unwrap().unwrap();
+        // Una tarjeta para la pila y otra para la 4.
+        assert_eq!(album.photos, 2);
+        assert_eq!(album.cover, Some(4));
+
+        // La foto más reciente del álbum está en una pila: sale su portada,
+        // aunque la portada no esté en el álbum.
+        lib.set_stack_cover(1).unwrap();
+        lib.conn
+            .execute("UPDATE photos SET taken_at = 900 WHERE id = 3", [])
+            .unwrap();
+        let album = lib.album(id).unwrap().unwrap();
+        assert_eq!((album.photos, album.cover), (2, Some(1)));
+        assert_eq!(lib.albums().unwrap()[0].photos, 2);
+        // Un álbum vacío sigue en 0.
+        let vacio = lib.create_album("Vacío").unwrap();
+        assert_eq!(lib.album(vacio).unwrap().unwrap().photos, 0);
     }
 }

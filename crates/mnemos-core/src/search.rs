@@ -161,7 +161,7 @@ impl Library {
         }
         self.push_filters(&mut filter, &query.filters)?;
         let Some(date) = query.date else {
-            return Ok(Some(filter));
+            return Ok(Some(filter.cards()));
         };
         let (start, span) = match date {
             DateFilter::Year(year) => (format!("{year:04}-01-01"), "+1 year"),
@@ -195,7 +195,7 @@ impl Library {
             .sql
             .push_str(&format!(" AND {DATE} >= ? AND {DATE} < ?"));
         filter.params.extend([Value::from(from), Value::from(to)]);
-        Ok(Some(filter))
+        Ok(Some(filter.cards()))
     }
 
     /// Año más reciente con resultados cuya fecha local, con el formato de

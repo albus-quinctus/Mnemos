@@ -216,13 +216,13 @@ impl Library {
             })?
             .collect::<rusqlite::Result<_>>()?;
         let albums = self.group_options(
-            "SELECT a.id, a.name, count(p.id) FROM albums a
+            "SELECT a.id, a.name, count(DISTINCT coalesce(-p.stack_id, p.id)) FROM albums a
              LEFT JOIN album_photos ap ON ap.album_id = a.id
              LEFT JOIN photos p ON p.id = ap.photo_id AND p.trashed_at IS NULL
              GROUP BY a.id ORDER BY a.name COLLATE NOCASE, a.id",
         )?;
         let tags = self.group_options(
-            "SELECT t.id, t.name, count(p.id) FROM tags t
+            "SELECT t.id, t.name, count(DISTINCT coalesce(-p.stack_id, p.id)) FROM tags t
              LEFT JOIN photo_tags pt ON pt.tag_id = t.id
              LEFT JOIN photos p ON p.id = pt.photo_id AND p.trashed_at IS NULL
              GROUP BY t.id ORDER BY t.name COLLATE NOCASE, t.id",
@@ -661,5 +661,28 @@ mod tests {
         assert!(f.lens.is_none() && f.album.is_none());
         let vacio: SearchFilters = serde_json::from_str("{}").unwrap();
         assert!(vacio.is_empty());
+    }
+
+    #[test]
+    fn el_panel_cuenta_tarjetas_en_albumes_y_etiquetas_y_fotos_en_camaras() {
+        let foto = |rel| Foto {
+            rel,
+            camera: Some("X"),
+            lens: Some("L"),
+            ..BASE
+        };
+        let (_d, mut lib) =
+            biblioteca(&[foto("a.jpg"), foto("b.jpg"), foto("c.jpg"), foto("d.jpg")]);
+        lib.stack_photos(&[1, 2]).unwrap();
+        let album = lib.create_album("Verano").unwrap();
+        lib.add_to_album(album, &[1, 2, 3]).unwrap();
+        let tag = lib.create_tag("Familia").unwrap();
+        lib.add_tag(&[1, 2], tag.id).unwrap();
+        let o = lib.filter_options().unwrap();
+        assert_eq!(o.cameras[0].photos, 4);
+        assert_eq!(o.lenses[0].photos, 4);
+        // Álbum: la pila (dos fotos) y la 3. Etiqueta: solo la pila.
+        assert_eq!(o.albums[0].photos, 2);
+        assert_eq!(o.tags[0].photos, 1);
     }
 }

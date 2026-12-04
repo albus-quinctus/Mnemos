@@ -76,6 +76,7 @@ impl Collection {
                     sql: BASE.to_owned(),
                     params: Vec::new(),
                     order: "imported_at",
+                    ascending: false,
                 };
             }
             Collection::Videos => "media_kind = 'video'".to_owned(),
@@ -108,6 +109,7 @@ impl Collection {
             sql: format!("{BASE} AND {condition}"),
             params: Vec::new(),
             order: DATE,
+            ascending: false,
         }
     }
 }

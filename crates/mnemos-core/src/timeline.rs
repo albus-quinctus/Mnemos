@@ -5,13 +5,14 @@
 //! páginas. La paginación va por cursor (fecha e id de la última foto), así que
 //! cada página cuesta lo mismo aunque la biblioteca tenga 100 000 fotos.
 
-use rusqlite::params_from_iter;
 use rusqlite::types::Value;
+use rusqlite::{OptionalExtension, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use crate::collections::Collection;
 use crate::error::Result;
 use crate::library::Library;
+use crate::stacks::StackKind;
 
 /// Fotos por página como máximo, pida lo que pida la interfaz.
 pub const MAX_PAGE: u32 = 1000;
@@ -42,6 +43,10 @@ pub(crate) struct Filter {
     /// `DATE` en todas las vistas menos la Papelera, que va por la fecha en
     /// que se envió cada foto (`trashed_at`).
     pub order: &'static str,
+    /// Del más antiguo al más reciente, con el cursor al revés: solo la vista
+    /// de una pila ([`View::Stack`]). Las demás van de lo más reciente a lo
+    /// más antiguo.
+    pub ascending: bool,
 }
 
 impl Default for Filter {
@@ -50,7 +55,34 @@ impl Default for Filter {
             sql: String::new(),
             params: Vec::new(),
             order: DATE,
+            ascending: false,
         }
+    }
+}
+
+impl Filter {
+    /// Una tarjeta por pila: solo las portadas y las fotos sueltas (spec 023).
+    /// Para Fotos, Archivo y Papelera, donde cada foto va con su pila.
+    pub(crate) fn covers(mut self) -> Self {
+        self.sql.push_str(" AND stack_hidden = 0");
+        self
+    }
+
+    /// Una tarjeta por pila con alguna foto que cumpla la condición: sale la
+    /// portada de cada pila (o la foto suelta) si cumple cualquier miembro. La
+    /// condición previa se evalúa sobre las fotos (`m`), así que sus columnas
+    /// van sin nombre de tabla y sus parámetros aparecen una sola vez.
+    pub(crate) fn cards(mut self) -> Self {
+        // El `+` delante de `id` evita que SQLite parta de la lista y busque
+        // cada foto por su id: así la consulta sigue el índice de la vista y
+        // conserva el orden sin ordenar aparte.
+        self.sql = format!(
+            " AND stack_hidden = 0 AND +id IN (SELECT coalesce(\
+             (SELECT cover_id FROM stacks s WHERE s.id = m.stack_id), m.id) \
+             FROM photos m WHERE 1 {})",
+            self.sql
+        );
+        self
     }
 }
 
@@ -88,6 +120,11 @@ pub enum View {
     /// (spec 022). Las fotos sin fecha de captura no salen.
     #[serde(rename = "rango")]
     Range { desde: i64, hasta: i64 },
+    /// Las fotos de una pila (spec 023): la portada primero y luego las demás
+    /// por fecha, como [`Library::stack_members`]. Sin la regla de pilas ni
+    /// filtro de archivadas o Papelera: enseña todos los miembros.
+    #[serde(rename = "pila")]
+    Stack(i64),
 }
 
 impl View {
@@ -96,6 +133,16 @@ impl View {
     /// SQLite lo use. La de una etiqueta usa el índice `photo_tags_tag`. Ninguna
     /// enseña las fotos de la papelera.
     pub(crate) fn filter(self) -> Filter {
+        match self {
+            // Los miembros de una pila salen todos, sin la regla de pilas.
+            View::Stack(_) => self.base_filter(),
+            View::Photos | View::Archive | View::Trash => self.base_filter().covers(),
+            _ => self.base_filter().cards(),
+        }
+    }
+
+    /// Condición de la vista sin la regla de pilas.
+    fn base_filter(self) -> Filter {
         let (sql, order) = match self {
             View::Photos => (" AND archived_at IS NULL AND trashed_at IS NULL", DATE),
             View::Favorites => (" AND favorite = 1 AND trashed_at IS NULL", DATE),
@@ -107,6 +154,7 @@ impl View {
                         .to_owned(),
                     params: vec![Value::from(tag)],
                     order: DATE,
+                    ascending: false,
                 };
             }
             View::Album(album) => {
@@ -116,6 +164,15 @@ impl View {
                         .to_owned(),
                     params: vec![Value::from(album)],
                     order: DATE,
+                    ascending: false,
+                };
+            }
+            View::Stack(stack) => {
+                return Filter {
+                    sql: " AND stack_id = ?".to_owned(),
+                    params: vec![Value::from(stack)],
+                    order: DATE,
+                    ascending: true,
                 };
             }
             View::Collection(collection) => return collection.filter(),
@@ -128,6 +185,7 @@ impl View {
                             .to_owned(),
                     params: vec![Value::from(desde), Value::from(hasta)],
                     order: DATE,
+                    ascending: false,
                 };
             }
         };
@@ -135,6 +193,7 @@ impl View {
             sql: sql.to_owned(),
             params: Vec::new(),
             order,
+            ascending: false,
         }
     }
 }
@@ -181,6 +240,17 @@ pub struct GridPhoto {
     pub duration_ms: Option<u64>,
     /// Estrellas de 0 a 5 (spec 024).
     pub rating: u8,
+    /// La tarjeta es la portada de una pila (spec 023).
+    pub stack: Option<StackBadge>,
+}
+
+/// La pila a la que representa una tarjeta: su número, cuántas fotos tiene y
+/// de dónde salió.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct StackBadge {
+    pub id: i64,
+    pub photos: u64,
+    pub kind: StackKind,
 }
 
 /// Dónde sigue la página siguiente: justo después de esta foto.
@@ -222,15 +292,83 @@ impl Library {
         after: Option<TimelineCursor>,
         limit: u32,
     ) -> Result<TimelinePage> {
+        if let View::Stack(stack) = view {
+            return self.stack_page(stack, after, limit);
+        }
         self.page_where(&view.filter(), after, limit)
+    }
+
+    /// Página de la vista de una pila: la portada se antepone en la primera
+    /// página y el resto (`stack_hidden = 1`) va por fecha ascendente. Como la
+    /// portada no está entre las demás, un cursor con su id significa «la
+    /// portada ya se ha enseñado: sigue desde la primera de las demás». Una
+    /// pila que no existe no tiene fotos.
+    fn stack_page(
+        &self,
+        stack: i64,
+        after: Option<TimelineCursor>,
+        limit: u32,
+    ) -> Result<TimelinePage> {
+        let empty = || TimelinePage {
+            photos: Vec::new(),
+            next: None,
+        };
+        let cover: Option<i64> = self
+            .conn
+            .query_row("SELECT cover_id FROM stacks WHERE id = ?1", [stack], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(cover) = cover else {
+            return Ok(empty());
+        };
+        let rest = Filter {
+            sql: " AND stack_id = ? AND stack_hidden = 1".to_owned(),
+            params: vec![Value::from(stack)],
+            order: DATE,
+            ascending: true,
+        };
+        let limit = limit.clamp(1, MAX_PAGE);
+        match after {
+            Some(c) if c.id != cover => self.page_where(&rest, Some(c), limit),
+            Some(_) => self.page_where(&rest, None, limit),
+            None => {
+                let first = Filter {
+                    sql: " AND stack_id = ? AND stack_hidden = 0".to_owned(),
+                    params: vec![Value::from(stack)],
+                    order: DATE,
+                    ascending: true,
+                };
+                let mut page = self.page_where(&first, None, 1)?;
+                if limit == 1 {
+                    // Solo cabe la portada: sigue «después de la portada» si
+                    // la pila tiene más fotos.
+                    let more = self.page_where(&rest, None, 1)?;
+                    page.next = page
+                        .photos
+                        .last()
+                        .filter(|_| !more.photos.is_empty())
+                        .map(|p| TimelineCursor {
+                            date: p.date,
+                            id: p.id,
+                        });
+                    return Ok(page);
+                }
+                let tail = self.page_where(&rest, None, limit - 1)?;
+                page.photos.extend(tail.photos);
+                page.next = tail.next;
+                Ok(page)
+            }
+        }
     }
 
     pub(crate) fn months_where(&self, filter: &Filter) -> Result<Vec<Month>> {
         let order = filter.order;
         let mut stmt = self.conn.prepare(&format!(
             "SELECT strftime('%Y-%m', {wall}, 'unixepoch') AS month, count(*)
-             FROM photos WHERE 1 {} GROUP BY month ORDER BY month DESC",
+             FROM photos WHERE 1 {} GROUP BY month ORDER BY month {dir}",
             filter.sql,
+            dir = if filter.ascending { "ASC" } else { "DESC" },
             wall = wall_sql(order)
         ))?;
         let months = stmt
@@ -251,7 +389,12 @@ impl Library {
         limit: u32,
     ) -> Result<TimelinePage> {
         let limit = limit.clamp(1, MAX_PAGE);
-        let (date, id) = after.map_or((i64::MAX, i64::MAX), |c| (c.date, c.id));
+        let (cmp, dir, start) = if filter.ascending {
+            (">", "ASC", i64::MIN)
+        } else {
+            ("<", "DESC", i64::MAX)
+        };
+        let (date, id) = after.map_or((start, start), |c| (c.date, c.id));
         let order = filter.order;
         // Se pide una de más para saber si hay página siguiente.
         let mut stmt = self.conn.prepare(&format!(
@@ -260,10 +403,12 @@ impl Library {
                     content_hash IN (SELECT content_hash FROM thumbnail_failures),
                     rel_path, favorite, archived_at IS NOT NULL, edit_version, content_hash,
                     media_kind, duration_ms, strftime('%Y-%m-%d', {wall}, 'unixepoch'),
-                    rating
+                    rating, stack_id,
+                    (SELECT count(*) FROM photos p WHERE p.stack_id = photos.stack_id),
+                    (SELECT kind FROM stacks s WHERE s.id = photos.stack_id)
              FROM photos
-             WHERE ({order}, id) < (?, ?) {}
-             ORDER BY {order} DESC, id DESC
+             WHERE ({order}, id) {cmp} (?, ?) {}
+             ORDER BY {order} {dir}, id {dir}
              LIMIT ?",
             filter.sql,
             wall = wall_sql(order)
@@ -284,6 +429,17 @@ impl Library {
                 let rel_path: String = r.get(7)?;
                 let edit_version: Option<u32> = r.get(10)?;
                 let hash: Option<String> = r.get(11)?;
+                let stack = match r.get::<_, Option<i64>>(16)? {
+                    Some(id) => {
+                        let kind: String = r.get(18)?;
+                        Some(StackBadge {
+                            id,
+                            photos: r.get(17)?,
+                            kind: StackKind::from_sql(&kind)?,
+                        })
+                    }
+                    None => None,
+                };
                 let photo = GridPhoto {
                     id: r.get(0)?,
                     name: rel_path.rsplit('/').next().unwrap_or_default().to_owned(),
@@ -299,6 +455,7 @@ impl Library {
                     media_kind: r.get(12)?,
                     duration_ms: r.get(13)?,
                     rating: r.get(15)?,
+                    stack,
                 };
                 Ok((photo, hash.filter(|_| edit_version.is_some())))
             })?
@@ -341,6 +498,8 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::SearchQuery;
+    use crate::selection::Scope;
     use rusqlite::params;
 
     // Mediados de mes, para que la zona horaria del equipo no cambie el mes.
@@ -685,5 +844,469 @@ mod tests {
         let page = lib.view_page(View::Trash, None, 10).unwrap();
         assert_eq!(page.photos[0].day, dia);
         assert_eq!(page.photos[0].date, 1_721_014_200);
+    }
+
+    // --- Regla de pilas (spec 023) ---
+
+    /// Fotos 1 y 2 (pila A, `IMG_0001`), 3 suelta y 4 y 5 (pila B), todas con
+    /// fecha de captura, la A en octubre, la 3 en octubre y la B en
+    /// septiembre. Devuelve las portadas de A y B.
+    fn con_pilas() -> (tempfile::TempDir, Library, i64, i64) {
+        let (dir, mut lib) = library(&[
+            (
+                "Originales/IMG_0001.CR2",
+                OCT_2026 + 60,
+                Some(OCT_2026 + 60),
+                1,
+            ),
+            (
+                "Originales/IMG_0001.JPG",
+                OCT_2026 + 50,
+                Some(OCT_2026 + 50),
+                1,
+            ),
+            ("Originales/IMG_0002.jpg", OCT_2026, Some(OCT_2026), 1),
+            (
+                "Originales/IMG_0003.jpg",
+                SEP_2026 + 60,
+                Some(SEP_2026 + 60),
+                1,
+            ),
+            ("Originales/IMG_0003b.jpg", SEP_2026, Some(SEP_2026), 1),
+        ]);
+        lib.stack_photos(&[1, 2]).unwrap();
+        lib.stack_photos(&[4, 5]).unwrap();
+        assert!(crate::stacks::invariant_violations(&lib.conn).is_empty());
+        for id in 1..=5 {
+            lib.conn
+                .execute(
+                    "INSERT INTO photo_search (rowid, rel_path, tags)
+                     SELECT id, rel_path, '' FROM photos WHERE id = ?1",
+                    [id],
+                )
+                .unwrap();
+        }
+        let cover = |stack_of: i64| -> i64 {
+            lib.conn
+                .query_row(
+                    "SELECT cover_id FROM stacks WHERE id = (SELECT stack_id FROM photos WHERE id = ?1)",
+                    [stack_of],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        let (a, b) = (cover(1), cover(4));
+        (dir, lib, a, b)
+    }
+
+    /// El miembro escondido de la pila de `member`.
+    fn escondida(lib: &Library, member: i64) -> i64 {
+        lib.conn
+            .query_row(
+                "SELECT id FROM photos WHERE stack_hidden = 1
+                 AND stack_id = (SELECT stack_id FROM photos WHERE id = ?1)",
+                [member],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn sql(lib: &Library, sql: &str, id: i64) {
+        lib.conn.execute(sql, [id]).unwrap();
+    }
+
+    fn meses(lib: &Library, view: View) -> Vec<(String, u64)> {
+        lib.view_months(view)
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.month, m.photos))
+            .collect()
+    }
+
+    #[test]
+    fn fotos_ensena_una_tarjeta_por_pila() {
+        let (_dir, lib, a, b) = con_pilas();
+        assert_eq!(page_ids(&lib, View::Photos), [a, 3, b]);
+        assert_eq!(
+            meses(&lib, View::Photos),
+            [("2026-10".to_owned(), 2), ("2026-09".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn archivo_y_papelera_enseñan_una_tarjeta_por_pila() {
+        let (_dir, lib, a, b) = con_pilas();
+        lib.conn
+            .execute("UPDATE photos SET archived_at = 1 WHERE id IN (4, 5)", [])
+            .unwrap();
+        assert_eq!(page_ids(&lib, View::Archive), [b]);
+        assert_eq!(meses(&lib, View::Archive), [("2026-09".to_owned(), 1)]);
+        assert_eq!(page_ids(&lib, View::Photos), [a, 3]);
+        lib.conn
+            .execute("UPDATE photos SET trashed_at = 100 WHERE id IN (1, 2)", [])
+            .unwrap();
+        assert_eq!(page_ids(&lib, View::Trash), [a]);
+        assert_eq!(lib.view_months(View::Trash).unwrap()[0].photos, 1);
+    }
+
+    #[test]
+    fn la_tarjeta_lleva_su_pila_y_las_sueltas_no() {
+        let (_dir, lib, a, _b) = con_pilas();
+        let page = lib.view_page(View::Photos, None, 10).unwrap();
+        let badge = page
+            .photos
+            .iter()
+            .find(|p| p.id == a)
+            .unwrap()
+            .stack
+            .unwrap();
+        assert_eq!((badge.photos, badge.kind), (2, StackKind::Manual));
+        assert!(
+            page.photos
+                .iter()
+                .find(|p| p.id == 3)
+                .unwrap()
+                .stack
+                .is_none()
+        );
+    }
+
+    type VistaFiltrada = (&'static str, View, Box<dyn Fn(&Library, i64)>);
+
+    /// Prepara una vista de las filtradas con las fotos `marcadas` cumpliendo
+    /// su condición.
+    fn vistas_filtradas() -> Vec<VistaFiltrada> {
+        vec![
+            (
+                "favoritos",
+                View::Favorites,
+                Box::new(|l, id| sql(l, "UPDATE photos SET favorite = 1 WHERE id = ?1", id)),
+            ),
+            (
+                "etiqueta",
+                View::Tag(1),
+                Box::new(|l, id| {
+                    l.conn
+                        .execute("INSERT OR IGNORE INTO tags (id, name) VALUES (1, 'x')", [])
+                        .unwrap();
+                    sql(l, "INSERT INTO photo_tags VALUES (?1, 1)", id);
+                }),
+            ),
+            (
+                "album",
+                View::Album(1),
+                Box::new(|l, id| {
+                    l.conn
+                        .execute("INSERT OR IGNORE INTO albums (id, name, created_at) VALUES (1, 'x', 0)", [])
+                        .unwrap();
+                    sql(l, "INSERT INTO album_photos VALUES (1, ?1, 0)", id);
+                }),
+            ),
+            (
+                "coleccion",
+                View::Collection(Collection::Videos),
+                Box::new(|l, id| {
+                    sql(
+                        l,
+                        "UPDATE photos SET media_kind = 'video' WHERE id = ?1",
+                        id,
+                    )
+                }),
+            ),
+            (
+                "rango",
+                View::Range {
+                    desde: MAY_2024 - 86_400,
+                    hasta: MAY_2024 + 86_400,
+                },
+                Box::new(|l, id| {
+                    sql(
+                        l,
+                        "UPDATE photos SET taken_at = 1715774400 WHERE id = ?1",
+                        id,
+                    )
+                }),
+            ),
+        ]
+    }
+
+    #[test]
+    fn las_vistas_filtradas_enseñan_la_portada_una_sola_vez() {
+        for (nombre, view, marca) in vistas_filtradas() {
+            // Solo cumple una foto escondida.
+            let (_d, lib, a, _b) = con_pilas();
+            marca(&lib, escondida(&lib, 1));
+            assert_eq!(page_ids(&lib, view), [a], "{nombre}: una escondida");
+            assert_eq!(
+                meses(&lib, view).iter().map(|m| m.1).sum::<u64>(),
+                1,
+                "{nombre}"
+            );
+            // Cumplen todas las fotos de la pila.
+            let (_d, lib, a, _b) = con_pilas();
+            marca(&lib, 1);
+            marca(&lib, 2);
+            assert_eq!(page_ids(&lib, view), [a], "{nombre}: todas");
+            assert_eq!(
+                meses(&lib, view).iter().map(|m| m.1).sum::<u64>(),
+                1,
+                "{nombre}"
+            );
+            // No cumple ninguna.
+            let (_d, lib, _a, _b) = con_pilas();
+            assert!(page_ids(&lib, view).is_empty(), "{nombre}: ninguna");
+            // Una suelta sigue saliendo.
+            marca(&lib, 3);
+            assert_eq!(page_ids(&lib, view), [3], "{nombre}: suelta");
+        }
+    }
+
+    #[test]
+    fn la_coleccion_raw_enseña_la_portada_si_solo_cumple_una_escondida() {
+        let (_d, lib, a, _b) = con_pilas();
+        lib.conn
+            .execute(
+                "UPDATE photos SET rel_path = 'Originales/IMG_0001.jpg' WHERE id = 1",
+                [],
+            )
+            .unwrap();
+        lib.conn
+            .execute(
+                "UPDATE photos SET rel_path = 'Originales/IMG_0001.CR2' WHERE id = ?1",
+                [escondida(&lib, 1)],
+            )
+            .unwrap();
+        assert_eq!(page_ids(&lib, View::Collection(Collection::Raw)), [a]);
+    }
+
+    fn buscar(lib: &Library, text: &str) -> Vec<i64> {
+        lib.search_page(&SearchQuery::parse(text), None, 100)
+            .unwrap()
+            .photos
+            .iter()
+            .map(|p| p.id)
+            .collect()
+    }
+
+    #[test]
+    fn la_busqueda_por_nombre_da_una_tarjeta_por_pila() {
+        let (_d, lib, a, _b) = con_pilas();
+        assert_eq!(buscar(&lib, "IMG_0001"), [a]);
+        let meses = lib.search_months(&SearchQuery::parse("IMG_0001")).unwrap();
+        assert_eq!(meses.iter().map(|m| m.photos).sum::<u64>(), 1);
+    }
+
+    #[test]
+    fn los_filtros_que_solo_cumple_una_escondida_dan_la_portada() {
+        use crate::filters::{KindFilter, SearchFilters};
+        let casos: Vec<(&str, SearchFilters, &str)> = vec![
+            (
+                "raw",
+                SearchFilters {
+                    kind: Some(KindFilter::Raw),
+                    ..Default::default()
+                },
+                "UPDATE photos SET rel_path = 'Originales/IMG_0001.CR2' WHERE id = ?1",
+            ),
+            (
+                "camara",
+                SearchFilters {
+                    camera: Some("Canon".into()),
+                    ..Default::default()
+                },
+                "UPDATE photos SET camera = 'Canon' WHERE id = ?1",
+            ),
+            (
+                "valoracion",
+                SearchFilters {
+                    min_rating: Some(4),
+                    ..Default::default()
+                },
+                "UPDATE photos SET rating = 5 WHERE id = ?1",
+            ),
+            (
+                "fechas",
+                SearchFilters {
+                    from: Some("2024-05-01".into()),
+                    to: Some("2024-05-31".into()),
+                    ..Default::default()
+                },
+                "UPDATE photos SET taken_at = 1715774400 WHERE id = ?1",
+            ),
+        ];
+        for (nombre, filters, update) in casos {
+            let (_d, lib, a, _b) = con_pilas();
+            // Un RAW cualquiera no debe colarse: la portada y la suelta
+            // empiezan sin cumplir nada.
+            lib.conn
+                .execute(
+                    "UPDATE photos SET rel_path = 'Originales/IMG_0001.jpg' WHERE id = 1",
+                    [],
+                )
+                .unwrap();
+            sql(&lib, update, escondida(&lib, 1));
+            let query = SearchQuery {
+                filters,
+                ..Default::default()
+            };
+            let ids: Vec<i64> = lib
+                .search_page(&query, None, 100)
+                .unwrap()
+                .photos
+                .iter()
+                .map(|p| p.id)
+                .collect();
+            assert_eq!(ids, [a], "{nombre}");
+        }
+    }
+
+    #[test]
+    fn la_seleccion_cuenta_tarjetas() {
+        let (_d, lib, a, b) = con_pilas();
+        let scope = Scope::View(View::Photos);
+        assert_eq!(lib.select_all(scope).unwrap(), [a, 3, b]);
+        let page = lib.view_page(View::Photos, None, 10).unwrap();
+        let dia = page.photos[0].day.clone();
+        assert_eq!(lib.select_day(scope, &dia).unwrap(), [a, 3]);
+        let cursor = |p: &GridPhoto| TimelineCursor {
+            date: p.date,
+            id: p.id,
+        };
+        let (primera, ultima) = (&page.photos[0], &page.photos[2]);
+        assert_eq!(
+            lib.select_range(scope, cursor(primera), cursor(ultima))
+                .unwrap(),
+            [a, 3, b]
+        );
+        let query = SearchQuery::parse("IMG");
+        assert_eq!(lib.select_all(Scope::Search(&query)).unwrap(), [a, 3, b]);
+    }
+
+    #[test]
+    fn album_y_etiqueta_conservan_el_orden_del_indice() {
+        let (_d, lib) = library(&[]);
+        for view in [View::Album(1), View::Tag(1)] {
+            let filter = view.filter();
+            let plan: Vec<String> = lib
+                .conn
+                .prepare(&format!(
+                    "EXPLAIN QUERY PLAN SELECT id FROM photos WHERE ({DATE}, id) < (1, 1) {}
+                     ORDER BY {DATE} DESC, id DESC LIMIT 10",
+                    filter.sql
+                ))
+                .unwrap()
+                .query_map(params_from_iter(&filter.params), |r| r.get(3))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let plan = plan.join(" ");
+            assert!(!plan.contains("TEMP B-TREE"), "{view:?}: {plan}");
+        }
+    }
+
+    // --- Vista de una pila (spec 023) ---
+
+    /// Una pila de cinco fotos (ids 1 a 5, de la más antigua a la más
+    /// reciente) con la 3 de portada, más una foto suelta (6). Devuelve el id
+    /// de la pila.
+    fn pila_de_cinco() -> (tempfile::TempDir, Library, i64) {
+        let rows: Vec<(String, i64)> = (0..6)
+            .map(|i| (format!("Originales/p{i}.jpg"), OCT_2026 + i * 60))
+            .collect();
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|(r, d)| (r.as_str(), *d, Some(*d), 1))
+            .collect();
+        let (dir, mut lib) = library(&rows);
+        lib.stack_photos(&[1, 2, 3, 4, 5]).unwrap();
+        lib.set_stack_cover(3).unwrap();
+        let stack = lib
+            .conn
+            .query_row("SELECT stack_id FROM photos WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        (dir, lib, stack)
+    }
+
+    fn ids(page: &TimelinePage) -> Vec<i64> {
+        page.photos.iter().map(|p| p.id).collect()
+    }
+
+    #[test]
+    fn la_pila_enseña_la_portada_y_luego_las_demas_por_fecha() {
+        let (_d, lib, stack) = pila_de_cinco();
+        let page = lib.view_page(View::Stack(stack), None, 100).unwrap();
+        assert_eq!(ids(&page), [3, 1, 2, 4, 5]);
+        assert_eq!(ids(&page), lib.stack_members(stack).unwrap());
+        assert_eq!(page.next, None);
+        // La portada lleva la insignia; las demás, no.
+        assert_eq!(page.photos[0].stack.map(|s| s.photos), Some(5));
+        assert!(page.photos[1..].iter().all(|p| p.stack.is_some()));
+        // La foto suelta no sale.
+        assert!(!ids(&page).contains(&6));
+    }
+
+    #[test]
+    fn la_pila_pagina_sin_repetir_ni_saltar_con_limites_1_y_2() {
+        let (_d, lib, stack) = pila_de_cinco();
+        for limit in [1, 2, 3] {
+            let mut seen = Vec::new();
+            let mut after = None;
+            let mut pages = 0;
+            loop {
+                let page = lib.view_page(View::Stack(stack), after, limit).unwrap();
+                assert!(!page.photos.is_empty() && page.photos.len() <= limit as usize);
+                seen.extend(ids(&page));
+                pages += 1;
+                match page.next {
+                    Some(next) => after = Some(next),
+                    None => break,
+                }
+            }
+            assert_eq!(seen, [3, 1, 2, 4, 5], "límite {limit}");
+            assert_eq!(pages, 5usize.div_ceil(limit as usize), "límite {limit}");
+        }
+    }
+
+    #[test]
+    fn la_pila_pagina_aunque_la_portada_sea_la_ultima_por_fecha() {
+        let (_d, mut lib, stack) = pila_de_cinco();
+        lib.set_stack_cover(5).unwrap();
+        for limit in [1, 2] {
+            let mut seen = Vec::new();
+            let mut after = None;
+            while {
+                let page = lib.view_page(View::Stack(stack), after, limit).unwrap();
+                seen.extend(ids(&page));
+                after = page.next;
+                after.is_some()
+            } {}
+            assert_eq!(seen, [5, 1, 2, 3, 4], "límite {limit}");
+        }
+    }
+
+    #[test]
+    fn una_pila_que_no_existe_da_una_vista_vacia() {
+        let (_d, lib, _) = pila_de_cinco();
+        let page = lib.view_page(View::Stack(999), None, 10).unwrap();
+        assert!(page.photos.is_empty());
+        assert_eq!(page.next, None);
+        assert!(lib.view_months(View::Stack(999)).unwrap().is_empty());
+        assert!(
+            lib.select_all(Scope::View(View::Stack(999)))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn la_pila_cuenta_sus_fotos_por_meses_y_se_serializa_como_pila() {
+        let (_d, lib, stack) = pila_de_cinco();
+        assert_eq!(meses(&lib, View::Stack(stack)), [("2026-10".to_owned(), 5)]);
+        assert_eq!(
+            serde_json::to_string(&View::Stack(7)).unwrap(),
+            r#"{"pila":7}"#
+        );
+        let v: View = serde_json::from_str(r#"{"pila":7}"#).unwrap();
+        assert_eq!(v, View::Stack(7));
     }
 }
