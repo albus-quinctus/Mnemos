@@ -22,6 +22,18 @@ export interface FotoCuadricula {
   media_kind: "foto" | "video"; // spec 019
   duration_ms: number | null; // duración de un vídeo, si se conoce
   rating: number; // estrellas, de 0 a 5 (spec 024)
+  stack: InsigniaPila | null; // pila a la que representa la tarjeta (spec 023)
+}
+
+// De dónde salió una pila (spec 023).
+export type TipoPila = "raw_jpeg" | "editada" | "rafaga" | "manual";
+
+// La pila que representa una tarjeta: su número, cuántas fotos tiene y de
+// dónde salió. Refleja `mnemos_core::StackBadge`.
+export interface InsigniaPila {
+  id: number;
+  photos: number;
+  kind: TipoPila;
 }
 
 export interface Cursor {
@@ -711,4 +723,38 @@ export function deshacerValoracion(
 // `metadatos`): cuántas fotos se han leído.
 export interface EventoMetadatos {
   leidas: number;
+}
+
+// Pilas (spec 023). Reflejan `mnemos_core::stacks` y los comandos de
+// `src-tauri/src/pilas.rs`.
+
+// Lo que hace falta para deshacer un cambio de pilas. La interfaz lo guarda
+// tal cual y lo devuelve a `deshacerPila`; no necesita entenderlo.
+export type DeshacerPila = unknown;
+
+// Evento `pilas`: la agrupación automática al abrir la biblioteca ha creado o
+// ampliado `agrupadas` pilas (solo se emite si son más de cero).
+export interface EventoPilas {
+  agrupadas: number;
+}
+
+export function apilar(ids: number[]): Promise<DeshacerPila> {
+  return invoke("apilar", { ids });
+}
+
+export function desapilar(pilas: number[]): Promise<DeshacerPila> {
+  return invoke("desapilar", { pilas });
+}
+
+export function usarComoPortada(foto: number): Promise<DeshacerPila> {
+  return invoke("usar_como_portada", { foto });
+}
+
+// Ids de las fotos de una pila: la portada primero y luego por fecha.
+export function fotosDePila(pila: number): Promise<number[]> {
+  return invoke("pila", { pila });
+}
+
+export function deshacerPila(deshacer: DeshacerPila): Promise<void> {
+  return invoke("deshacer_pila", { deshacer });
 }

@@ -12,6 +12,7 @@ mod filtros;
 mod media;
 mod organizacion;
 mod papelera;
+mod pilas;
 mod portatil;
 mod valoraciones;
 mod videos;
@@ -113,6 +114,7 @@ fn adoptar(
     lock(&miniaturas.0).take();
     *lock(&estado.0) = Some(lib);
     start_thumbnails(app, &root, miniaturas)?;
+    pilas::agrupar_al_abrir(app, &root);
     valoraciones::leer_metadatos_pendientes(app, &root);
     recordar(app, &root);
     Ok(info)
@@ -775,6 +777,11 @@ pub fn run() {
             etiquetas::etiquetas_de_foto,
             etiquetas::uso_etiquetas,
             explorar::explorar,
+            pilas::apilar,
+            pilas::desapilar,
+            pilas::usar_como_portada,
+            pilas::pila,
+            pilas::deshacer_pila,
             valoraciones::valorar,
             valoraciones::deshacer_valoracion,
             filtros::opciones_filtros
