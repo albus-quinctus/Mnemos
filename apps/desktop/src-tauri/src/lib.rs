@@ -782,6 +782,8 @@ pub fn run() {
             pilas::usar_como_portada,
             pilas::pila,
             pilas::deshacer_pila,
+            pilas::deshacer_movidas,
+            pilas::recuento_pila,
             valoraciones::valorar,
             valoraciones::deshacer_valoracion,
             filtros::opciones_filtros

@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mnemos_core::{Library, StackUndo};
+use mnemos_core::{Library, Movidas, StackUndo};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -48,6 +48,21 @@ pub fn pila(pila: i64, estado: State<'_, OpenLibrary>) -> Result<Vec<i64>, Strin
 #[tauri::command]
 pub fn deshacer_pila(deshacer: StackUndo, estado: State<'_, OpenLibrary>) -> Result<(), String> {
     with_library_mut(&estado, |lib| lib.restore_stacks(&deshacer))
+}
+
+/// Deshace un archivado, un envío a la Papelera o una restauración con lo que
+/// devolvió el comando: las fotos vuelven a su estado y a sus pilas.
+#[tauri::command]
+pub fn deshacer_movidas(movidas: Movidas, estado: State<'_, OpenLibrary>) -> Result<(), String> {
+    with_library_mut(&estado, |lib| lib.deshacer_movidas(&movidas))
+}
+
+/// Cuántas fotos toca una acción con alcance `pila` sobre `ids`: las fotos
+/// recibidas con todas las de sus pilas. La interfaz lo usa para avisos como
+/// «Se eliminarán N fotos para siempre».
+#[tauri::command]
+pub fn recuento_pila(ids: Vec<i64>, estado: State<'_, OpenLibrary>) -> Result<usize, String> {
+    with_library(&estado, |lib| Ok(lib.expand_stacks(&ids)?.len()))
 }
 
 /// Agrupa en segundo plano las fotos pendientes de examinar. No retiene la
@@ -129,5 +144,56 @@ mod tests {
         assert_eq!(ida, undo);
         lib.restore_stacks(&ida).unwrap();
         assert_eq!(lib.timeline_page(None, 10).unwrap().photos[0].id, id);
+    }
+
+    #[test]
+    fn el_alcance_se_lee_de_json_y_por_defecto_es_la_pila() {
+        use mnemos_core::Alcance;
+        let pila: Option<Alcance> = serde_json::from_str(r#""pila""#).unwrap();
+        let foto: Option<Alcance> = serde_json::from_str(r#""foto""#).unwrap();
+        let ninguno: Option<Alcance> = serde_json::from_str("null").unwrap();
+        assert_eq!(pila, Some(Alcance::Pila));
+        assert_eq!(foto, Some(Alcance::Foto));
+        assert_eq!(ninguno.unwrap_or_default(), Alcance::Pila);
+    }
+
+    #[test]
+    fn las_movidas_viajan_como_json_y_deshacen() {
+        let fuente = tempfile::tempdir().unwrap();
+        let jpeg = include_bytes!("../../../../tests/fixtures/fecha-exif.jpg");
+        std::fs::write(fuente.path().join("a.jpg"), jpeg).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::create(dir.path()).unwrap();
+        lib.import_from(fuente.path()).unwrap();
+        let id = lib.timeline_page(None, 10).unwrap().photos[0].id;
+
+        let movidas = lib
+            .send_to_trash_in(&[id], mnemos_core::Alcance::Pila)
+            .unwrap();
+        let json = serde_json::to_value(&movidas).unwrap();
+        assert_eq!(json["changed"], serde_json::json!([id]));
+        assert_eq!(json["movimiento"], "papelera");
+        let de_vuelta: Movidas = serde_json::from_value(json).unwrap();
+        assert_eq!(de_vuelta, movidas);
+
+        lib.deshacer_movidas(&de_vuelta).unwrap();
+        assert_eq!(lib.timeline_page(None, 10).unwrap().photos[0].id, id);
+    }
+
+    #[test]
+    fn el_recuento_cuenta_las_fotos_de_las_pilas() {
+        let fuente = tempfile::tempdir().unwrap();
+        let jpeg = include_bytes!("../../../../tests/fixtures/fecha-exif.jpg");
+        std::fs::write(fuente.path().join("IMG_0001.jpg"), jpeg).unwrap();
+        let mut raw = jpeg.to_vec();
+        raw.push(0);
+        std::fs::write(fuente.path().join("IMG_0001.nef"), raw).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::create(dir.path()).unwrap();
+        lib.import_from(fuente.path()).unwrap();
+        let tarjeta = lib.timeline_page(None, 10).unwrap().photos[0].id;
+        // Una tarjeta (la portada de la pila) afecta a las dos fotos.
+        assert_eq!(lib.expand_stacks(&[tarjeta]).unwrap().len(), 2);
+        assert_eq!(lib.expand_stacks(&[]).unwrap().len(), 0);
     }
 }

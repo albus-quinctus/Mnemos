@@ -369,10 +369,16 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
        archivado o en la Papelera. Se apila aunque el original tenga
        `stack_manual`, que no se toca. La copia queda con `stack_auto_at`
        puesto y `stack_manual = 0`.)
-8. [ ] Tauri: comandos nuevos, argumento `alcance`, agrupación al abrir una
+8. [x] Tauri: comandos nuevos, argumento `alcance`, agrupación al abrir una
        biblioteca con fotos pendientes (en segundo plano); pruebas.
-       (8a hecha: agrupación al abrir y comandos de pilas; falta el argumento
-       `alcance`, que espera la tarea 6.)
+       (Hecha en dos partes: #167, agrupación al abrir y comandos de pilas, y
+       este PR, `alcance` opcional (`"pila"` por defecto) en favoritos,
+       archivo, papelera, restaurar, eliminar para siempre, álbumes,
+       etiquetas y exportar. Archivar, enviar a la Papelera y restaurar
+       devuelven `Movidas` y hay un comando `deshacer_movidas`;
+       `recuento_pila(ids)` cuenta las fotos de una acción con pila. El
+       alcance de `valorar` queda pendiente del PR #160, que añade ese
+       comando.)
 9. [ ] Interfaz: insignia en la cuadrícula, recuento «(7 fotos)» en la barra
        de selección, «Apilar» y «Desapilar», avisos; pruebas.
 10. [ ] Interfaz: tira del visor, `Mayús` + flechas, `S`, «Abrir pila», línea
