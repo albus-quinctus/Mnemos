@@ -79,8 +79,33 @@ export type Coleccion =
   | "raw"
   | "recientes";
 
-// Dónde se selecciona: una vista o los resultados de una búsqueda.
-export type Ambito = { vista: Vista } | { busqueda: string };
+// Filtros del panel de la búsqueda (`mnemos_core::SearchFilters`); todos son
+// opcionales y vacío es «sin filtros».
+export interface Filtros {
+  tipo?: "fotos" | "videos" | "raw" | null;
+  camara?: string | null;
+  objetivo?: string | null;
+  desde?: string | null; // "2024-10-12", incluido
+  hasta?: string | null; // "2024-10-12", incluido
+  valoracion_minima?: number | null; // de 1 a 5
+  favoritas?: boolean;
+  album?: number | null;
+  etiqueta?: number | null;
+}
+
+// Lo que llena el panel de filtros (`mnemos_core::FilterOptions`).
+export interface OpcionesFiltros {
+  camaras: { nombre: string; fotos: number }[];
+  objetivos: { camara: string | null; nombre: string; fotos: number }[];
+  albumes: { id: number; nombre: string; fotos: number }[];
+  etiquetas: { id: number; nombre: string; fotos: number }[];
+}
+
+// Dónde se selecciona: una vista o los resultados de una búsqueda, solo con el
+// texto o con el texto y los filtros.
+export type Ambito =
+  | { vista: Vista }
+  | { busqueda: string | { texto: string; filtros: Filtros } };
 
 export interface TituloDia {
   day: string; // "2024-10-12", en hora local
@@ -166,16 +191,27 @@ export function ponerTituloDia(
 // Búsqueda (spec 003): los mismos tipos que la cuadrícula, solo con los
 // resultados de `texto`. El núcleo interpreta el texto; un texto vacío da la
 // biblioteca entera.
-export function buscarMeses(texto: string): Promise<Mes[]> {
-  return invoke("buscar_meses", { texto });
+export function buscarMeses(texto: string, filtros?: Filtros): Promise<Mes[]> {
+  return invoke("buscar_meses", { texto, filtros: filtros ?? null });
 }
 
 export function buscarFotos(
   texto: string,
   despues: Cursor | null,
   limite: number,
+  filtros?: Filtros,
 ): Promise<PaginaFotos> {
-  return invoke("buscar_fotos", { texto, despues, limite });
+  return invoke("buscar_fotos", {
+    texto,
+    filtros: filtros ?? null,
+    despues,
+    limite,
+  });
+}
+
+// Cámaras, objetivos, álbumes y etiquetas para el panel de filtros.
+export function opcionesFiltros(): Promise<OpcionesFiltros> {
+  return invoke("opciones_filtros");
 }
 
 // Lo que emite la cola de miniaturas (`mnemos_core::ThumbnailEvent`).

@@ -352,7 +352,8 @@ Copias
 5. [x] Núcleo: copia diaria al abrir y copia antes de migrar (escritura en
        `tmp/`, `quick_check` de la copia, nombres).
 6. [ ] Núcleo: `quick_check` al abrir y error claro de base dañada; pantalla de
-       base dañada en la app.
+       base dañada en la app. (Núcleo y CLI hechos en #151; falta la pantalla,
+       que espera las capturas de la tarea 11.)
 7. [x] Retención de copias (7 diarias, 3 antes de migrar, 3 antes de
        restaurar). `prune_backups` en `backups.rs`, tras cada copia nueva y
        buena; el orden sale del nombre.
@@ -376,7 +377,8 @@ Comprobar
        foto y se retoma al relanzar)
 
 Interfaz
-11. [ ] Diseño: capturas en claro y oscuro para aprobar.
+11. [ ] Diseño: capturas en claro y oscuro para aprobar. (Hechas, `capturas/022-*.png`;
+        esperan la aprobación de Paulo.)
 12. [ ] Ajustes, sección «Biblioteca»: copias, lista y restaurar.
 13. [ ] Ajustes: comprobar biblioteca con progreso y resultado; vista «Con
         problemas».
