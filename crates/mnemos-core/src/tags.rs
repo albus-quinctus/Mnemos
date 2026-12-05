@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 use crate::library::Library;
+use crate::stacks::Alcance;
 use crate::timeline::DATE;
 
 /// Longitud máxima del nombre de una etiqueta, en caracteres.
@@ -69,9 +70,11 @@ impl Library {
     fn tags_where<P: rusqlite::Params>(&self, condition: &str, params: P) -> Result<Vec<Tag>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT t.id, t.name,
-                    (SELECT count(*) FROM photo_tags pt JOIN photos p ON p.id = pt.photo_id
+                    (SELECT count(DISTINCT coalesce(-p.stack_id, p.id))
+                       FROM photo_tags pt JOIN photos p ON p.id = pt.photo_id
                       WHERE pt.tag_id = t.id AND p.trashed_at IS NULL),
-                    (SELECT p.id FROM photo_tags pt JOIN photos p ON p.id = pt.photo_id
+                    (SELECT coalesce((SELECT cover_id FROM stacks s WHERE s.id = p.stack_id), p.id)
+                       FROM photo_tags pt JOIN photos p ON p.id = pt.photo_id
                       WHERE pt.tag_id = t.id AND p.trashed_at IS NULL
                       ORDER BY {DATE} DESC, p.id DESC LIMIT 1) AS cover
                FROM tags t {condition}
@@ -192,9 +195,16 @@ impl Library {
     /// Pone la etiqueta `tag` a las fotos `ids` en una transacción. Devuelve
     /// las que no la tenían, en el orden recibido y sin repetir, para
     /// «Deshacer». Los ids que no existen se ignoran.
+    /// Con las pilas enteras.
     pub fn add_tag(&mut self, ids: &[i64], tag: i64) -> Result<Vec<i64>> {
+        self.add_tag_in(ids, tag, Alcance::Pila)
+    }
+
+    /// Como [`Library::add_tag`], con el [`Alcance`] a elegir.
+    pub fn add_tag_in(&mut self, ids: &[i64], tag: i64, alcance: Alcance) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
         self.change_tag(
-            ids,
+            &ids,
             tag,
             "INSERT OR IGNORE INTO photo_tags (photo_id, tag_id)
              SELECT id, ?2 FROM photos WHERE id = ?1",
@@ -203,9 +213,16 @@ impl Library {
 
     /// Quita la etiqueta `tag` a las fotos `ids` en una transacción. Devuelve
     /// las que la tenían, para «Deshacer».
+    /// Con las pilas enteras.
     pub fn remove_tag(&mut self, ids: &[i64], tag: i64) -> Result<Vec<i64>> {
+        self.remove_tag_in(ids, tag, Alcance::Pila)
+    }
+
+    /// Como [`Library::remove_tag`], con el [`Alcance`] a elegir.
+    pub fn remove_tag_in(&mut self, ids: &[i64], tag: i64, alcance: Alcance) -> Result<Vec<i64>> {
+        let ids = self.resolver(ids, alcance)?;
         self.change_tag(
-            ids,
+            &ids,
             tag,
             "DELETE FROM photo_tags WHERE photo_id = ?1 AND tag_id = ?2",
         )
@@ -240,7 +257,14 @@ impl Library {
 
     /// Cuántas de las fotos `ids` tiene cada etiqueta. Solo salen las
     /// etiquetas que tiene alguna; las demás no las tiene ninguna.
+    /// Con las pilas enteras.
     pub fn tag_usage(&self, ids: &[i64]) -> Result<Vec<TagUsage>> {
+        self.tag_usage_in(ids, Alcance::Pila)
+    }
+
+    /// Como [`Library::tag_usage`], con el [`Alcance`] a elegir.
+    pub fn tag_usage_in(&self, ids: &[i64], alcance: Alcance) -> Result<Vec<TagUsage>> {
+        let ids = self.resolver(ids, alcance)?;
         // La selección va a una tabla temporal, que vive en memoria y no
         // toca el archivo de la biblioteca.
         self.conn.execute_batch(
@@ -251,7 +275,7 @@ impl Library {
             let mut insert = self
                 .conn
                 .prepare("INSERT OR IGNORE INTO temp.tag_usage_ids (id) VALUES (?1)")?;
-            for &id in ids {
+            for &id in &ids {
                 insert.execute([id])?;
             }
         }
@@ -703,5 +727,28 @@ pub(crate) mod tests {
             serde_json::to_string(&View::Tag(7)).unwrap(),
             r#"{"etiqueta":7}"#
         );
+    }
+
+    #[test]
+    fn el_recuento_cuenta_tarjetas_y_la_portada_es_la_de_la_pila() {
+        let (_dir, mut lib) = library(5);
+        let playa = lib.create_tag("Playa").unwrap();
+        tag_photos(&mut lib, playa.id, &[2, 3, 4]);
+        lib.stack_photos(&[1, 2, 3]).unwrap();
+        let tag = lib.tag(playa.id).unwrap();
+        // Una tarjeta para la pila (con dos fotos de la etiqueta) y la 4.
+        assert_eq!((tag.photos, tag.cover), (2, Some(4)));
+
+        // La más reciente de la etiqueta (la 4) pasa a una pila con otra
+        // portada.
+        lib.stack_photos(&[4, 5]).unwrap();
+        lib.set_stack_cover(5).unwrap();
+        let tag = lib.tag(playa.id).unwrap();
+        assert_eq!((tag.photos, tag.cover), (2, Some(5)));
+        assert_eq!(tag.cover_edit_version, None);
+        lib.conn
+            .execute("UPDATE photos SET edit_version = 6 WHERE id = 5", [])
+            .unwrap();
+        assert_eq!(lib.tag(playa.id).unwrap().cover_edit_version, Some(6));
     }
 }

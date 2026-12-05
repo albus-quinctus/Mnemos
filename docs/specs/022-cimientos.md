@@ -356,13 +356,24 @@ Copias
 7. [x] Retención de copias (7 diarias, 3 antes de migrar, 3 antes de
        restaurar). `prune_backups` en `backups.rs`, tras cada copia nueva y
        buena; el orden sale del nombre.
-8. [ ] Núcleo y línea de órdenes: listar copias y restaurar (`mnemos copias`,
+8. [x] Núcleo y línea de órdenes: listar copias y restaurar (`mnemos copias`,
        `mnemos restaurar … --confirmar`).
+       Hecha en dos partes: núcleo `list_backups`/`restore_backup` (#161) y
+       CLI `copias`/`restaurar` con la pista en el aviso de base dañada (este PR).
 
 Comprobar
-9. [ ] Núcleo: migración 0017 y `verify` con cancelar, retomar y las tres
+9. [x] Núcleo: migración 0017 y `verify` con cancelar, retomar y las tres
        listas.
-10. [ ] Línea de órdenes: `mnemos verificar` con progreso y resumen.
+       (Migración 0017, dañados, que faltan, cancelar y retomar en #165;
+       «Que sobran» (recorrido final, sin ocultos ni archivos del sistema, solo
+       en una vuelta completa y sin guardarse), prueba de originales intactos
+       y medida con 10 000 archivos en este PR.)
+10. [x] Línea de órdenes: `mnemos verificar` con progreso y resumen.
+       (hecha: `verificar <biblioteca> [--de-nuevo]`, progreso en una línea en
+       terminal, resumen con las tres listas (20 rutas como mucho), código 1
+       con dañados, que faltan o errores. Sin `Ctrl+C` propio: no hay manejo
+       de señales ni crate disponible sin red; la vuelta se guarda foto a
+       foto y se retoma al relanzar)
 
 Interfaz
 11. [ ] Diseño: capturas en claro y oscuro para aprobar.
@@ -371,7 +382,9 @@ Interfaz
         problemas».
 
 Cierre
-14. [ ] Prueba de originales intactos ampliada (copias, restauración,
+14. [x] Prueba de originales intactos ampliada (copias, restauración,
         comprobación) y sección en `docs/arquitectura.md`.
+        (La comprobación ya la cubrió la 9b; aquí el test de copias,
+        retención, restaurar sana y dañada y reabrir, y la sección.)
 15. [ ] Prueba de Paulo con el disco real: hora local tras reindexar, copia
         diaria, restaurar y comprobar la biblioteca `MNEMOS/`.
