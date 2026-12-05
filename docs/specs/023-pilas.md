@@ -338,6 +338,7 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
        de la pila, «Apilar»/«Desapilar»/«Usar como portada», avisos, Papelera
        con una pila), en claro y oscuro (`capturas/023-*.png`), para que Paulo
        las apruebe.
+       (Hechas; esperan la aprobación de Paulo.)
 2. [x] `mnemos-core`: migración 0018, `stacks.rs` con `stack`, `unstack`,
        `set_cover`, `stack_members`, deshacer y las invariantes; pruebas.
 3. [x] `mnemos-core`: reglas 1 y 2 (RAW + JPEG y editada) en
