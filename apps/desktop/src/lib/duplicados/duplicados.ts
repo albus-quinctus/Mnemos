@@ -40,6 +40,7 @@ export function fotosDelGrupo(g: GrupoDuplicado): FotoCuadricula[] {
       media_kind: c.media_kind,
       duration_ms: c.duration_ms,
       stack: null,
+      rating: 0, // las copias no llevan valoración
     };
   });
 }

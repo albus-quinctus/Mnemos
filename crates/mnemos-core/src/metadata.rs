@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::library::Library;
 use crate::paths::RelPath;
+use crate::stacks::Alcance;
 use crate::tags::{find_by_name, normalize_tag_name, refresh_search};
 
 /// Lo que se guarda de un archivo. Cada campo falta si el archivo no lo trae.
@@ -154,10 +155,22 @@ impl Library {
     /// se pisan al reindexar. Las de la Papelera y los ids que no existen se
     /// ignoran. Devuelve cómo estaban las que cambiaron, para deshacer con
     /// [`Library::restore_ratings`].
+    /// Actúa sobre las pilas enteras.
     pub fn set_rating(&mut self, ids: &[i64], rating: u8) -> Result<Vec<PreviousRating>> {
+        self.set_rating_in(ids, rating, Alcance::Pila)
+    }
+
+    /// Como [`Library::set_rating`], con el [`Alcance`] a elegir.
+    pub fn set_rating_in(
+        &mut self,
+        ids: &[i64],
+        rating: u8,
+        alcance: Alcance,
+    ) -> Result<Vec<PreviousRating>> {
         if rating > 5 {
             return Err(Error::InvalidRating(rating));
         }
+        let ids = self.resolver(ids, alcance)?;
         let tx = self.conn.transaction()?;
         let mut previous = Vec::new();
         {
@@ -166,7 +179,7 @@ impl Library {
             )?;
             let mut write = tx
                 .prepare("UPDATE photos SET rating = ?2, rating_source = 'manual' WHERE id = ?1")?;
-            for &id in ids {
+            for &id in &ids {
                 let Some((old, source)) = read
                     .query_row([id], |r| {
                         Ok((r.get::<_, u8>(0)?, r.get::<_, Option<String>>(1)?))

@@ -33,6 +33,36 @@ const PERMITIDAS: &[(&str, &str, &str)] = &[
         "retención: copias viejas de .mnemos/copias/ con nombre de copia",
     ),
     (
+        "backups.rs",
+        "fs::remove_file(aside)",
+        "restaurar: copia a medias de la base dañada en .mnemos/tmp/",
+    ),
+    (
+        "backups.rs",
+        "fs::rename(&aside, dir.join(kept))",
+        "restaurar: la base dañada, tal cual, de .mnemos/tmp/ a .mnemos/copias/",
+    ),
+    (
+        "backups.rs",
+        "fs::rename(aside, dir.join(",
+        "restaurar: journal/wal/shm de la base dañada, de .mnemos/tmp/ a .mnemos/copias/",
+    ),
+    (
+        "backups.rs",
+        "fs::remove_file(&staged)",
+        "restaurar: la copia elegida, ya usada, en .mnemos/tmp/",
+    ),
+    (
+        "backups.rs",
+        "fs::remove_file(&side)",
+        "restaurar: journal/wal/shm viejos de la base dañada en .mnemos/",
+    ),
+    (
+        "backups.rs",
+        "fs::rename(staged, db_path)",
+        "restaurar: la copia elegida de .mnemos/tmp/ a .mnemos/mnemos.db",
+    ),
+    (
         "copies.rs",
         "fs::remove_file(&part)",
         "temporal de la copia editada",
@@ -92,6 +122,11 @@ const PERMITIDAS: &[(&str, &str, &str)] = &[
         "import.rs",
         "fs::rename(&part, &dest)",
         "temporal a la foto importada",
+    ),
+    (
+        "verify.rs",
+        "fs::rename(&part, &dest)",
+        "vuelta de comprobación temporal a .mnemos/comprobacion.json",
     ),
     (
         "thumbnails.rs",

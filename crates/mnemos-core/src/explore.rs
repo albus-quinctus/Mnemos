@@ -112,7 +112,8 @@ impl Library {
         let in_range = "taken_local >= unixepoch(?1, 'unixepoch', 'localtime')
                     AND taken_local < unixepoch(?2, 'unixepoch', 'localtime')";
         let mut count = self.conn.prepare(&format!(
-            "SELECT count(*) FROM photos WHERE {MEMORY_BASE} AND {in_range}"
+            "SELECT count(DISTINCT coalesce(-stack_id, id)) FROM photos
+              WHERE {MEMORY_BASE} AND {in_range}"
         ))?;
         let mut cover = self.conn.prepare(&format!(
             "SELECT id, edit_version FROM photos
@@ -145,7 +146,7 @@ impl Library {
     fn collection_cards(&self) -> Result<Vec<CollectionCard>> {
         let mut cards = Vec::new();
         for collection in Collection::ALL {
-            let filter = collection.filter();
+            let filter = collection.filter().cards();
             let photos: u64 = self.conn.query_row(
                 &format!("SELECT count(*) FROM photos WHERE 1 {}", filter.sql),
                 params_from_iter(&filter.params),
@@ -482,5 +483,61 @@ mod tests {
         let page = lib.view_page(vista, None, 10).unwrap();
         assert_eq!(page.photos.len(), 1);
         assert_eq!(page.photos[0].day, "2023-07-14");
+    }
+
+    #[test]
+    fn recuerdos_y_colecciones_cuentan_tarjetas() {
+        let (_d, mut lib) = biblioteca();
+        let hoy = local(&lib, "2026-11-16 12:00");
+        let a = foto(&lib, "Originales/a.jpg", "2025-11-13 09:00");
+        let b = foto(&lib, "Originales/b.jpg", "2025-11-14 09:00");
+        let c = foto(&lib, "Originales/c.jpg", "2025-11-15 09:00");
+        let d = insertar(
+            &lib,
+            Foto {
+                rel: "Originales/d.mp4",
+                taken: Some(local(&lib, "2025-11-16 09:00")),
+                imported: 5,
+                kind: Some("video"),
+                ..Foto::default()
+            },
+        );
+        let e2 = insertar(
+            &lib,
+            Foto {
+                rel: "Originales/e.mp4",
+                taken: Some(local(&lib, "2025-11-17 09:00")),
+                imported: 6,
+                kind: Some("video"),
+                ..Foto::default()
+            },
+        );
+        lib.stack_photos(&[a, b, c]).unwrap();
+        lib.stack_photos(&[d, e2]).unwrap();
+
+        let e = lib.explore(hoy).unwrap();
+        // Cinco fotos, dos pilas: dos tarjetas.
+        assert_eq!(e.memories.len(), 1);
+        assert_eq!(e.memories[0].photos, 2);
+
+        let tarjeta = |col: Collection| e.collections.iter().find(|c| c.collection == col);
+        let videos = tarjeta(Collection::Videos).unwrap();
+        assert_eq!(videos.photos, 1);
+        // La portada es una tarjeta, no una foto escondida.
+        let cover_hidden: bool = lib
+            .conn
+            .query_row(
+                "SELECT stack_hidden FROM photos WHERE id = ?1",
+                [videos.cover],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!cover_hidden);
+        assert_eq!(tarjeta(Collection::Recent).unwrap().photos, 2);
+        // El recuento coincide con las tarjetas que enseña la vista.
+        let vista = lib
+            .view_page(View::Collection(Collection::Recent), None, 100)
+            .unwrap();
+        assert_eq!(vista.photos.len(), 2);
     }
 }

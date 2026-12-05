@@ -73,6 +73,7 @@ describe("duplicados", () => {
         media_kind: "video",
         duration_ms: 42000,
         stack: null,
+        rating: 0,
       },
     ]);
   });
