@@ -384,7 +384,10 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
         en Detalles; pruebas.
 11. [ ] Interfaz: vista de la pila con alcance «foto», «Usar como portada»,
         Duplicados con la marca «En una pila»; pruebas.
-12. [ ] `tests/originales_intactos.rs` (apilar, desapilar, portada, agrupación
+12. [x] `tests/originales_intactos.rs` (apilar, desapilar, portada, agrupación
         automática y acciones sobre pilas sin tocar originales) y sección
         «Pilas» en `docs/arquitectura.md`.
+        (Hecha en este PR, encima de #172: prueba con un RAW y un JPEG
+        agrupados solos, copia apilada, ambos alcances, deshacer y exportar;
+        no incluye eliminar para siempre, que ya cubre su propia prueba.)
 13. [ ] Probarlo en la app real con la biblioteca del disco (Paulo).

@@ -290,6 +290,8 @@ fusionarla.
        biblioteca; comandos `valorar` y `deshacer_valoracion`, estrellas en
        la barra del visor y en Detalles, teclas `0` a `5`, aviso con
        «Deshacer»; pruebas de la interfaz.
+       (Backend Tauri hecho: valorar, deshacer_valoracion y lectura en segundo
+       plano al abrir; falta la interfaz, que espera las capturas.)
 7. [ ] Barra de selección y cuadrícula: «Valorar», teclas con selección,
        «★ N» en las miniaturas valoradas; pruebas.
 8. [x] `mnemos-core` (espera a la hora local de la 022): `SearchFilters` en

@@ -21,6 +21,7 @@ export interface FotoCuadricula {
   edit_version: number | null; // versión editada que se ve (spec 009); con ella, width y height son los de la editada
   media_kind: "foto" | "video"; // spec 019
   duration_ms: number | null; // duración de un vídeo, si se conoce
+  rating: number; // estrellas, de 0 a 5 (spec 024)
   stack: InsigniaPila | null; // pila a la que representa la tarjeta (spec 023)
 }
 
@@ -205,6 +206,7 @@ export interface Detalles {
   format: string; // "JPEG", "PNG", "DNG"…
   media_kind: "foto" | "video"; // spec 019
   duration_ms: number | null;
+  rating: number; // estrellas, de 0 a 5 (spec 024)
 }
 
 export function detalles(id: number): Promise<Detalles | null> {
@@ -712,6 +714,34 @@ export interface Explorar {
 
 export function explorar(): Promise<Explorar> {
   return invoke("explorar");
+}
+
+// Estrellas que tenía una foto antes de `valorar` (`mnemos_core::PreviousRating`).
+export interface ValoracionAnterior {
+  id: number;
+  rating: number;
+  source: "archivo" | "manual" | null;
+}
+
+// Ponen de 0 a 5 estrellas. `valorar` devuelve cómo estaban las fotos que han
+// cambiado; pasarlo a `deshacerValoracion` es «Deshacer».
+export function valorar(
+  ids: number[],
+  estrellas: number,
+): Promise<ValoracionAnterior[]> {
+  return invoke("valorar", { ids, estrellas });
+}
+
+export function deshacerValoracion(
+  anteriores: ValoracionAnterior[],
+): Promise<void> {
+  return invoke("deshacer_valoracion", { anteriores });
+}
+
+// Lo que emite la lectura en segundo plano de los metadatos al abrir (evento
+// `metadatos`): cuántas fotos se han leído.
+export interface EventoMetadatos {
+  leidas: number;
 }
 
 // Pilas (spec 023). Reflejan `mnemos_core::stacks` y los comandos de

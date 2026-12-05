@@ -28,6 +28,7 @@ tauri-plugin-dialog = "2"
 
 [dev-dependencies]
 image.workspace = true
+rusqlite.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 
