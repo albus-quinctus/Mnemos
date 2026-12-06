@@ -242,6 +242,9 @@ pub struct GridPhoto {
     pub rating: u8,
     /// La tarjeta es la portada de una pila (spec 023).
     pub stack: Option<StackBadge>,
+    /// Lo que encontró la última comprobación de la biblioteca (spec 022):
+    /// `"danada"`, `"falta"` o `None`.
+    pub verify_problem: Option<String>,
 }
 
 /// La pila a la que representa una tarjeta: su número, cuántas fotos tiene y
@@ -405,7 +408,8 @@ impl Library {
                     media_kind, duration_ms, strftime('%Y-%m-%d', {wall}, 'unixepoch'),
                     rating, stack_id,
                     (SELECT count(*) FROM photos p WHERE p.stack_id = photos.stack_id),
-                    (SELECT kind FROM stacks s WHERE s.id = photos.stack_id)
+                    (SELECT kind FROM stacks s WHERE s.id = photos.stack_id),
+                    verify_problem
              FROM photos
              WHERE ({order}, id) {cmp} (?, ?) {}
              ORDER BY {order} {dir}, id {dir}
@@ -456,6 +460,7 @@ impl Library {
                     duration_ms: r.get(13)?,
                     rating: r.get(15)?,
                     stack,
+                    verify_problem: r.get(19)?,
                 };
                 Ok((photo, hash.filter(|_| edit_version.is_some())))
             })?

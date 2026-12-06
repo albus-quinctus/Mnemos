@@ -3,22 +3,12 @@
 
 import { alternarPantallaCompleta } from "../biblioteca";
 
-type Tecla = Pick<
-  KeyboardEvent,
-  "key" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey"
->;
+type Tecla = Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey">;
 
 /** ¿Es el atajo de pantalla completa? */
 export function esTeclaPantallaCompleta(e: Tecla): boolean {
-  if (e.key === "F11")
-    return !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
-  return (
-    e.ctrlKey &&
-    e.metaKey &&
-    !e.altKey &&
-    !e.shiftKey &&
-    e.key.toLowerCase() === "f"
-  );
+  if (e.key === "F11") return !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+  return e.ctrlKey && e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f";
 }
 
 /** Alterna la pantalla completa y devuelve el estado pedido, o `null` si no

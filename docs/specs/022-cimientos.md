@@ -382,8 +382,12 @@ Interfaz
 12. [x] Ajustes, sección «Biblioteca»: copias, lista y restaurar.
         Comandos Tauri `copias` y `restaurar_copia` (cierra y reabre la
         biblioteca); las diarias solo llevan día, sin hora.
-13. [ ] Ajustes: comprobar biblioteca con progreso y resultado; vista «Con
+13. [x] Ajustes: comprobar biblioteca con progreso y resultado; vista «Con
         problemas».
+        Comandos Tauri `comprobar`, `cancelar_comprobacion` y
+        `comprobacion_estado` (eventos `comprobacion`); en el núcleo,
+        `Library::verify_overview` y la colección `con_problemas` (no sale en
+        Explorar) con `GridPhoto::verify_problem` para la insignia.
 
 Cierre
 14. [x] Prueba de originales intactos ampliada (copias, restauración,

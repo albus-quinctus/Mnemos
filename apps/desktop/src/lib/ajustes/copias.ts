@@ -31,10 +31,7 @@ export function copias(ruta?: string): Promise<Copia[]> {
 }
 
 /** Restaura la copia y devuelve la biblioteca ya reabierta. */
-export function restaurarCopia(
-  nombre: string,
-  ruta?: string,
-): Promise<InfoBiblioteca> {
+export function restaurarCopia(nombre: string, ruta?: string): Promise<InfoBiblioteca> {
   return invoke("restaurar_copia", { nombre, ruta: ruta ?? null });
 }
 
@@ -131,7 +128,6 @@ export function datosCopia(c: Copia): string {
     c.esquema === null ? "versión desconocida" : `versión ${c.esquema}`,
     megas(c.bytes),
   ];
-  if (c.fotos !== null)
-    partes.push(`${numero(c.fotos)} ${c.fotos === 1 ? "foto" : "fotos"}`);
+  if (c.fotos !== null) partes.push(`${numero(c.fotos)} ${c.fotos === 1 ? "foto" : "fotos"}`);
   return partes.join(" · ");
 }

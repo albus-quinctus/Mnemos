@@ -21,6 +21,34 @@
     resumenCopias,
   } from "./copias";
   import { version } from "../../../package.json";
+  import {
+    cancelar,
+    cargarComprobacion,
+    comprobacion,
+    empezarComprobacion,
+    enMarcha,
+    importarSobrantes,
+    verProblemas,
+  } from "./comprobacion.svelte";
+  import {
+    hayProblemas,
+    momento,
+    porcentaje,
+    textoAvance,
+    textoLeido,
+    textoRestante,
+  } from "./comprobar";
+  import { numero } from "./copias";
+
+  // Al abrir se pregunta cómo va la comprobación (puede seguir de antes).
+  $effect(() => {
+    if (ajustes.abierta) void cargarComprobacion();
+  });
+
+  const ev = $derived(comprobacion.evento);
+  const ultima = $derived(comprobacion.ultima);
+  const aMedias = $derived(!ev && ultima !== null && ultima.fin === null);
+  const terminada = $derived(!ev && ultima !== null && ultima.fin !== null);
 
   const temas: { valor: Tema; nombre: string }[] = [
     { valor: "sistema", nombre: "Sistema" },
@@ -161,6 +189,132 @@
         </div>
         {#if ajustes.errorCopias}
           <p class="error" role="alert">{ajustes.errorCopias}</p>
+        {/if}
+
+        <div class="fila comprobar">
+          <div class="texto">
+            <span>Comprobar biblioteca</span>
+            <span class="pista">
+              Lee todas las fotos y vídeos para encontrar archivos dañados. Puede tardar varios
+              minutos.
+            </span>
+          </div>
+          {#if !ev && !aMedias}
+            <button type="button" class="boton" onclick={() => empezarComprobacion(false)}>
+              Comprobar
+            </button>
+          {/if}
+        </div>
+
+        {#if ev}
+          <div class="avance" role="status">
+            <div class="avance-linea">
+              <span>{textoAvance(ev)}</span>
+              <span class="pista">{textoRestante(ev.segundos_restantes) ?? ""}</span>
+            </div>
+            <div
+              class="barra"
+              role="progressbar"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow={porcentaje(ev)}
+            >
+              <i style:width="{porcentaje(ev)}%"></i>
+            </div>
+            <div class="avance-linea">
+              <span class="pista">{textoLeido(ev)}</span>
+              <button type="button" class="boton" onclick={cancelar}>Cancelar</button>
+            </div>
+          </div>
+        {:else if aMedias && ultima}
+          <div class="aviso amarillo">
+            <Icono nombre="reciente" />
+            <div>
+              <strong>La última comprobación quedó a medias</strong>
+              <p>
+                {numero(ultima.comprobadas)} de {numero(ultima.total)} comprobadas el
+                {momento(ultima.inicio).split(" a las ")[0]}. Al continuar, sigue donde se quedó.
+              </p>
+            </div>
+          </div>
+          <div class="acciones-fila">
+            <button type="button" class="boton" onclick={() => empezarComprobacion(true)}>
+              Empezar de nuevo
+            </button>
+            <button type="button" class="boton primario" onclick={() => empezarComprobacion(false)}>
+              Continuar
+            </button>
+          </div>
+        {:else if terminada && ultima}
+          {#if hayProblemas(ultima)}
+            <div class="aviso">
+              <Icono nombre="aviso" />
+              <div>
+                <strong>Hay archivos con problemas</strong>
+                <p>
+                  Comprobación completa del {momento(ultima.fin ?? 0)}. Nada se ha borrado ni
+                  cambiado.
+                </p>
+                <div class="chips">
+                  {#if ultima.danadas > 0}
+                    <span class="chip mal">
+                      {numero(ultima.danadas)} {ultima.danadas === 1 ? "dañada" : "dañadas"}
+                    </span>
+                  {/if}
+                  {#if ultima.faltan > 0}
+                    <span class="chip mal">
+                      {ultima.faltan === 1 ? "1 falta" : `${numero(ultima.faltan)} faltan`}
+                    </span>
+                  {/if}
+                  {#if ultima.sobran.length > 0}
+                    <span class="chip">
+                      {ultima.sobran.length === 1
+                        ? "1 sobra"
+                        : `${numero(ultima.sobran.length)} sobran`}
+                    </span>
+                  {/if}
+                </div>
+              </div>
+            </div>
+            <div class="acciones-fila">
+              <button type="button" class="boton primario" onclick={verProblemas}>
+                Ver en la cuadrícula
+              </button>
+            </div>
+          {:else}
+            <p class="estado bien">
+              <Icono nombre="marca" tamano={18} />
+              Todo bien · {numero(ultima.total)} fotos y vídeos · {momento(ultima.fin ?? 0)}
+            </p>
+          {/if}
+          {#if ultima.sobran.length > 0}
+            <details class="sobran">
+              <summary>
+                {numero(ultima.sobran.length)}
+                {ultima.sobran.length === 1
+                  ? "archivo que no está en la biblioteca"
+                  : "archivos que no están en la biblioteca"}
+                <Icono nombre="desplegar" tamano={18} />
+              </summary>
+              <ul>
+                {#each ultima.sobran as ruta (ruta)}
+                  <li class="ruta">{ruta}</li>
+                {/each}
+              </ul>
+              <div class="fila">
+                <span class="pista">
+                  Están en Originales/ pero no en la base, por ejemplo tras restaurar una copia.
+                </span>
+                <button type="button" class="boton" onclick={importarSobrantes}>
+                  <Icono nombre="importar" tamano={18} />
+                  Importar
+                </button>
+              </div>
+            </details>
+          {/if}
+        {/if}
+        {#if comprobacion.error}
+          <p class="error" role="alert">{comprobacion.error}</p>
         {/if}
       </section>
 
@@ -452,6 +606,144 @@
 
   .nota code {
     font-family: var(--fuente-mono);
+  }
+
+  .comprobar {
+    margin-top: 0.5rem;
+    align-items: flex-start;
+  }
+
+  .avance {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .avance-linea {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .barra {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--superficie-alta);
+  }
+
+  .barra i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--acento);
+  }
+
+  .aviso {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    margin: 0.25rem 0 0.5rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: 10px;
+    background: var(--error-suave);
+  }
+
+  .aviso :global(svg) {
+    flex: none;
+    margin-top: 1px;
+    color: var(--error);
+  }
+
+  .aviso.amarillo {
+    background: var(--aviso-suave);
+  }
+
+  .aviso.amarillo :global(svg) {
+    color: var(--aviso);
+  }
+
+  .aviso p {
+    margin: 0;
+    color: var(--texto);
+    font-size: 0.9rem;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 0.35rem;
+  }
+
+  .chip {
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: var(--superficie-alta);
+    color: var(--texto-suave);
+    font-size: 0.8rem;
+  }
+
+  .chip.mal {
+    background: transparent;
+    color: var(--error);
+  }
+
+  .acciones-fila {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+
+  .boton.primario {
+    border-color: transparent;
+    background: var(--acento);
+    color: var(--acento-texto);
+  }
+
+  .boton.primario:hover:not(:disabled) {
+    background: var(--acento);
+    filter: brightness(1.08);
+  }
+
+  .estado.bien {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0.25rem 0 0;
+    color: var(--bien);
+    font-size: 0.85rem;
+  }
+
+  .sobran {
+    margin-top: 0.75rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--borde);
+  }
+
+  .sobran summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 40px;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .sobran ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .ruta {
+    padding: 4px 0;
+    color: var(--texto-suave);
+    font-family: var(--fuente-mono);
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
   }
 
   .error {

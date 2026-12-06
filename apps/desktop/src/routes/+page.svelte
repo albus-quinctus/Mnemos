@@ -179,7 +179,7 @@
                 <Cuadricula
                   vista={navegacion.explorar.vista}
                   activa={!busqueda.consulta}
-                  onSalir={() => irA("explorar")}
+                  onSalir={() => irA(navegacion.explorar?.origen === "ajustes" ? "fotos" : "explorar")}
                 />
               </div>
             </div>
