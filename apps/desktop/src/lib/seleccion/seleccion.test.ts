@@ -123,6 +123,23 @@ describe("selección múltiple", () => {
     });
   });
 
+  it("Ctrl + A con filtros selecciona los resultados con sus filtros", async () => {
+    const ambito = { busqueda: { texto: "", filtros: { tipo: "videos" as const } } };
+    cambiarAmbito(ambito);
+    await seleccionarVista();
+    expect(biblioteca.seleccionarTodo).toHaveBeenCalledWith(ambito);
+  });
+
+  it("cambiar solo los filtros es otro ámbito y pierde la selección", () => {
+    cambiarAmbito({ busqueda: { texto: "", filtros: { tipo: "videos" } } });
+    clicEnFoto(foto(0), { ctrl: true });
+    expect(seleccion.ids.size).toBe(1);
+    cambiarAmbito({ busqueda: { texto: "", filtros: { tipo: "videos" } } });
+    expect(seleccion.ids.size).toBe(1);
+    cambiarAmbito({ busqueda: { texto: "", filtros: { tipo: "raw" } } });
+    expect(seleccion.ids.size).toBe(0);
+  });
+
   it("A sin Ctrl no hace nada", () => {
     expect(teclaSeleccion("a")).toBe(false);
     expect(biblioteca.seleccionarTodo).not.toHaveBeenCalled();
