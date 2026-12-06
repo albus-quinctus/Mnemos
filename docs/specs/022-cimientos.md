@@ -351,8 +351,11 @@ Hora local
 Copias
 5. [x] Núcleo: copia diaria al abrir y copia antes de migrar (escritura en
        `tmp/`, `quick_check` de la copia, nombres).
-6. [ ] Núcleo: `quick_check` al abrir y error claro de base dañada; pantalla de
-       base dañada en la app. (Núcleo y CLI hechos en #151; falta la pantalla,
+6. [x] Núcleo: `quick_check` al abrir y error claro de base dañada; pantalla de
+       base dañada en la app.
+       Parte de interfaz hecha: `abrir_biblioteca` devuelve la marca
+       `base_danada` y la app enseña la pantalla con la lista de copias, que
+       restaura la más reciente buena o la elegida. (Núcleo y CLI hechos en #151; falta la pantalla,
        que espera las capturas de la tarea 11.)
 7. [x] Retención de copias (7 diarias, 3 antes de migrar, 3 antes de
        restaurar). `prune_backups` en `backups.rs`, tras cada copia nueva y
