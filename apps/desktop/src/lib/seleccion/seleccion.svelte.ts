@@ -64,7 +64,7 @@ export function cambiarAmbito(ambito: Ambito) {
 function mismoAmbito(a: Ambito, b: Ambito): boolean {
   // Un álbum o una etiqueta es un objeto: se comparan por su contenido.
   if ("vista" in a) return "vista" in b && JSON.stringify(a.vista) === JSON.stringify(b.vista);
-  return "busqueda" in b && a.busqueda === b.busqueda;
+  return "busqueda" in b && JSON.stringify(a.busqueda) === JSON.stringify(b.busqueda);
 }
 
 /** Marca o desmarca una foto y la deja como ancla del rango. */

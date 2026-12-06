@@ -8,10 +8,7 @@ import { mostrarAviso } from "../seleccion/acciones.svelte";
 export const AVISO_NO_GUARDADO = "No se pudo guardar el ajuste";
 
 /** Pone `data-tema` en `<html>`; con «sistema» lo quita. */
-export function aplicarTema(
-  tema: Tema,
-  raiz: HTMLElement = document.documentElement,
-) {
+export function aplicarTema(tema: Tema, raiz: HTMLElement = document.documentElement) {
   if (tema === "sistema") delete raiz.dataset.tema;
   else raiz.dataset.tema = tema;
 }
@@ -24,10 +21,7 @@ export function temaActual(raiz: HTMLElement = document.documentElement): Tema {
 
 /** Cambia el tema al momento y lo guarda; si no se puede guardar, sigue
  *  aplicado en esta sesión y se avisa. */
-export async function elegirTema(
-  tema: Tema,
-  raiz: HTMLElement = document.documentElement,
-) {
+export async function elegirTema(tema: Tema, raiz: HTMLElement = document.documentElement) {
   aplicarTema(tema, raiz);
   try {
     await ponerTema(tema);

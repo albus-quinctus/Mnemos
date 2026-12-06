@@ -68,6 +68,21 @@ pub struct VerifyRound {
     pub finished_at: Option<i64>,
 }
 
+/// Lo que dejó la última vuelta de comprobación, para enseñarlo sin volver a
+/// leer los originales (spec 022, Ajustes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyOverview {
+    pub round: VerifyRound,
+    /// Fotos y vídeos de la biblioteca.
+    pub total: u64,
+    /// Comprobados en esa vuelta.
+    pub checked: u64,
+    pub damaged: u64,
+    pub missing: u64,
+    /// Solo con la vuelta terminada: se calcula mirando `Originales/`.
+    pub extra: Vec<RelPath>,
+}
+
 /// Resultado de una comprobación.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyReport {
@@ -103,6 +118,46 @@ impl Library {
     /// `None` quedó a medias y se puede continuar.
     pub fn verify_status(&self) -> Result<Option<VerifyRound>> {
         Ok(read_round(&self.root))
+    }
+
+    /// Resumen de la última vuelta guardada, o `None` si nunca se comprobó.
+    /// Solo lee la base y, con la vuelta terminada, lista `Originales/`.
+    pub fn verify_overview(&self) -> Result<Option<VerifyOverview>> {
+        let Some(round) = read_round(&self.root) else {
+            return Ok(None);
+        };
+        let (total, checked, damaged, missing) = self.conn.query_row(
+            "SELECT count(*),
+                    count(*) FILTER (WHERE verified_at >= ?1),
+                    count(*) FILTER (WHERE verify_problem = 'danada'),
+                    count(*) FILTER (WHERE verify_problem = 'falta')
+             FROM photos",
+            [round.started_at],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)? as u64,
+                    r.get::<_, i64>(1)? as u64,
+                    r.get::<_, i64>(2)? as u64,
+                    r.get::<_, i64>(3)? as u64,
+                ))
+            },
+        )?;
+        let finished = round.finished_at.is_some();
+        let extra = if finished {
+            find_extra(&self.conn, &self.root, &mut Vec::new())?
+        } else {
+            Vec::new()
+        };
+        Ok(Some(VerifyOverview {
+            round,
+            total,
+            // Las que no cuadran no llevan `verified_at`; en una vuelta
+            // terminada se han mirado todas.
+            checked: if finished { total } else { checked },
+            damaged,
+            missing,
+            extra,
+        }))
     }
 
     /// Comprueba todas las fotos y vídeos de la base, también los de la
@@ -788,6 +843,44 @@ mod tests {
             rels(&r.extra),
             ["Originales/2024/nueva.jpg", "Originales/suelto.txt"]
         );
+    }
+
+    #[test]
+    fn el_resumen_cuenta_la_ultima_vuelta() {
+        let (dir, mut lib) = biblioteca(&[
+            ("Originales/a.jpg", b"aaaa"),
+            ("Originales/b.jpg", b"bbbb"),
+            ("Originales/c.jpg", b"cccc"),
+        ]);
+        assert!(lib.verify_overview().unwrap().is_none());
+        fs::write(dir.path().join("Originales/b.jpg"), b"bbbX").unwrap();
+        fs::remove_file(dir.path().join("Originales/c.jpg")).unwrap();
+        fs::write(dir.path().join("Originales/d.jpg"), b"dddd").unwrap();
+        lib.verify(VerifyOptions::default(), &nunca(), |_| {})
+            .unwrap();
+
+        let o = lib.verify_overview().unwrap().unwrap();
+        assert_eq!((o.total, o.checked, o.damaged, o.missing), (3, 3, 1, 1));
+        assert!(o.round.finished_at.is_some());
+        assert_eq!(rels(&o.extra), ["Originales/d.jpg"]);
+    }
+
+    #[test]
+    fn el_resumen_de_una_vuelta_a_medias_no_lista_los_que_sobran() {
+        let (dir, mut lib) =
+            biblioteca(&[("Originales/a.jpg", b"aaaa"), ("Originales/b.jpg", b"bbbb")]);
+        fs::write(dir.path().join("Originales/d.jpg"), b"dddd").unwrap();
+        let parar = AtomicBool::new(false);
+        lib.verify(VerifyOptions::default(), &parar, |p| {
+            if p.checked >= 1 {
+                parar.store(true, Ordering::Relaxed);
+            }
+        })
+        .unwrap();
+        let o = lib.verify_overview().unwrap().unwrap();
+        assert!(o.round.finished_at.is_none());
+        assert_eq!((o.total, o.checked), (2, 1));
+        assert!(o.extra.is_empty());
     }
 
     #[test]

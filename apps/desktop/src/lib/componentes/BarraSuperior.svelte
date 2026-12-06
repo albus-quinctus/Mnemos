@@ -1,12 +1,27 @@
 <script lang="ts">
-  import { busqueda, escribir, limpiarBusqueda } from "$lib/busqueda/busqueda.svelte";
+  import {
+    alternarPanel,
+    busqueda,
+    cargarOpciones,
+    escribir,
+    limpiarBusqueda,
+  } from "$lib/busqueda/busqueda.svelte";
+  import { contarFiltros } from "$lib/busqueda/filtros";
   import { importacion, importarCarpeta } from "$lib/importacion/importacion.svelte";
   import Icono from "./Icono.svelte";
 
   let campo = $state<HTMLInputElement>();
 
+  const activos = $derived(contarFiltros(busqueda.filtros));
+
+  function abrirFiltros() {
+    if (!busqueda.panelAbierto) cargarOpciones();
+    alternarPanel();
+  }
+
   function alPulsar(e: KeyboardEvent) {
-    if (e.key === "Escape") {
+    // Con el panel abierto, Esc solo lo cierra (lo hace el panel).
+    if (e.key === "Escape" && !busqueda.panelAbierto) {
       limpiarBusqueda();
       campo?.blur();
     }
@@ -42,8 +57,20 @@
   </label>
   <button
     type="button"
+    class="filtros boton-filtros"
+    class:activo={busqueda.panelAbierto || activos > 0}
+    aria-expanded={busqueda.panelAbierto}
+    onclick={abrirFiltros}
+    disabled={!busqueda.disponible}
+  >
+    <Icono nombre="filtros" />
+    <span>Filtros</span>
+    {#if activos > 0}<span class="cuenta" aria-label={`${activos} activos`}>{activos}</span>{/if}
+  </button>
+  <button
+    type="button"
     class="importar"
-    onclick={importarCarpeta}
+    onclick={() => importarCarpeta()}
     disabled={importacion.actual?.estado === "en_curso"}
   >
     <Icono nombre="importar" />
@@ -119,6 +146,46 @@
   .limpiar:hover {
     background: var(--superficie);
     color: var(--texto);
+  }
+
+  .filtros {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: var(--objetivo);
+    padding: 0 1rem;
+    border: 0;
+    border-radius: var(--radio);
+    background: transparent;
+    color: var(--texto);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .filtros:hover {
+    background: var(--superficie-alta);
+  }
+
+  .filtros.activo {
+    background: var(--acento-suave);
+    color: var(--acento);
+  }
+
+  .filtros:disabled {
+    color: var(--texto-suave);
+    cursor: default;
+  }
+
+  .cuenta {
+    min-width: 1.3rem;
+    padding: 0 0.35rem;
+    border-radius: 0.65rem;
+    background: var(--acento);
+    color: var(--acento-texto);
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1.3rem;
+    text-align: center;
   }
 
   .importar {

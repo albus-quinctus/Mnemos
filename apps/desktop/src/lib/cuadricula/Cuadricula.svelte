@@ -5,6 +5,7 @@
   import {
     buscarFotos,
     buscarMeses,
+    type Filtros,
     vistaFotos,
     vistaMeses,
     priorizarMiniaturas,
@@ -16,6 +17,8 @@
     type Vista,
   } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
+  import { borrarFiltros, busqueda } from "$lib/busqueda/busqueda.svelte";
+  import { sinFiltros } from "$lib/busqueda/filtros";
   import { miniaturaUrl } from "$lib/media";
   import {
     alternarDia,
@@ -48,31 +51,42 @@
   import { borrado, pedirEliminar, pedirVaciar } from "$lib/papelera/papelera.svelte";
   import { coleccionDe, esVistaExplorar, importadasEl } from "$lib/explorar/explorar";
 
-  // Con `texto`, la cuadrícula muestra solo los resultados de esa búsqueda.
+  // Con `texto` o `filtros` (spec 024), la cuadrícula muestra solo los
+  // resultados de esa búsqueda.
   // `onSalir` se llama con Esc cuando el visor no está abierto.
   // Sin `texto`, muestra una vista: Fotos, Favoritos o Archivo (spec 006), o
   // la Papelera (spec 015), agrupada por el día en que se envió cada foto.
   // `activa` es falso mientras otra capa la tapa: entonces no atiende teclas.
   let {
     texto = "",
+    filtros = {},
     vista = "fotos",
     activa = true,
     onSalir,
-  }: { texto?: string; vista?: Vista; activa?: boolean; onSalir?: () => void } = $props();
+  }: {
+    texto?: string;
+    filtros?: Filtros;
+    vista?: Vista;
+    activa?: boolean;
+    onSalir?: () => void;
+  } = $props();
 
-  const pedirMeses = () => (texto ? buscarMeses(texto) : vistaMeses(vista));
+  // Resultados de una búsqueda: con texto, con filtros o con las dos cosas.
+  const resultados = $derived(texto !== "" || !sinFiltros(filtros));
+
+  const pedirMeses = () => (resultados ? buscarMeses(texto, filtros) : vistaMeses(vista));
   const pedirFotos = (despues: Cursor | null, limite: number) =>
-    texto ? buscarFotos(texto, despues, limite) : vistaFotos(vista, despues, limite);
+    resultados ? buscarFotos(texto, despues, limite, filtros) : vistaFotos(vista, despues, limite);
   // En la búsqueda, en Favoritos, en un álbum y en una etiqueta salen
   // archivadas: llevan la caja. Las vistas de Explorar no las incluyen.
   const marcaArchivadas = $derived(
-    texto !== "" ||
+    resultados ||
       vista === "favoritos" ||
       (typeof vista === "object" && !esVistaExplorar(vista)),
   );
-  const papelera = $derived(!texto && vista === "papelera");
+  const papelera = $derived(!resultados && vista === "papelera");
   // Añadidas recientemente agrupa por el día de importación (spec 021).
-  const recientes = $derived(!texto && coleccionDe(vista) === "recientes");
+  const recientes = $derived(!resultados && coleccionDe(vista) === "recientes");
 
   const PAGINA = 500;
   // Margen por encima y por debajo de la pantalla que también se pinta, para
@@ -89,6 +103,13 @@
   // Ya han llegado los meses: hasta entonces no se dice que no hay fotos.
   let listo = $state(false);
   const total = $derived(meses.reduce((suma, m) => suma + m.photos, 0));
+
+  // El panel de filtros enseña cuántos resultados hay.
+  $effect(() => {
+    if (!resultados || !listo) return;
+    busqueda.resultados = total;
+    return () => (busqueda.resultados = null);
+  });
 
   // Versión de la miniatura de cada foto: sube cuando la cola la termina, para
   // volver a pedir la que antes dio 404. Las cargadas no se tocan.
@@ -186,7 +207,7 @@
   // la siguiente (o a la anterior si era la última); igual al desarchivar en
   // Archivo. En la búsqueda y en Favoritos se queda.
   function alArchivarEnVisor(indice: number, archivada: boolean) {
-    if (texto) return;
+    if (resultados) return;
     if (!(vista === "fotos" && archivada) && !(vista === "archivo" && !archivada)) return;
     fotos = fotos.toSpliced(indice, 1);
     if (fotos.length === 0) abierta = null;
@@ -411,7 +432,14 @@
   {#if error}
     <p class="aviso" role="alert">{error}</p>
   {:else if listo && meses.length === 0}
-    {#if texto}
+    {#if !sinFiltros(filtros)}
+      <div class="sin-filtros">
+        <Icono nombre="filtros" tamano={56} grosor={1.2} />
+        <p class="titulo">Ninguna foto cumple estos filtros</p>
+        <p>Prueba a quitar alguno o a cambiar el texto.</p>
+        <button type="button" onclick={borrarFiltros}>Borrar filtros</button>
+      </div>
+    {:else if texto}
       <div class="sin-resultados">
         <p class="titulo">No hay fotos para «{texto}»</p>
         <p>
@@ -437,6 +465,11 @@
       <div class="sin-resultados">
         <p class="titulo">Ninguna foto tiene esta etiqueta</p>
         <p>Ve a Fotos, selecciona algunas y pulsa «Etiquetar».</p>
+      </div>
+    {:else if coleccionDe(vista) === "con_problemas"}
+      <div class="sin-resultados">
+        <p class="titulo">No hay archivos con problemas</p>
+        <p>La última comprobación no encontró nada dañado ni que falte.</p>
       </div>
     {:else if esVistaExplorar(vista)}
       <div class="sin-resultados">
@@ -508,7 +541,11 @@
               style:width="{celda.ancho}px"
               style:height="{bloque.alto - bloque.altoTitulo}px"
             >
-              {#if foto.thumbnail_failed || fallidas.has(foto.id)}
+              {#if foto.verify_problem === "falta"}
+                <div class="sin-vista">
+                  <span>Sin vista previa</span>
+                </div>
+              {:else if foto.thumbnail_failed || fallidas.has(foto.id)}
                 <div class="sin-vista">
                   <span>{foto.media_kind === "video" ? "Vídeo sin vista previa" : "Sin vista previa"}</span>
                   <span class="nombre">{foto.name}</span>
@@ -533,8 +570,19 @@
                   {#if foto.duration_ms}{duracion(foto.duration_ms)}{/if}
                 </span>
               {/if}
+              {#if foto.verify_problem}
+                <span
+                  class="insignia problema"
+                  title={foto.verify_problem === "falta"
+                    ? "El original ya no está en su sitio"
+                    : "El original no coincide con el que se importó"}
+                >
+                  <Icono nombre="aviso" tamano={16} />
+                  {foto.verify_problem === "falta" ? "Falta" : "Dañada"}
+                </span>
+              {/if}
               {#if foto.favorite}
-                <span class="insignia favorita" title="En Favoritos">
+                <span class="insignia favorita" class:con-problema={foto.verify_problem} title="En Favoritos">
                   <Icono nombre="estrella" tamano={18} relleno />
                 </span>
               {/if}
@@ -597,7 +645,7 @@
     onCambiar={(i) => (abierta = i)}
     onCerrar={cerrarVisor}
     onPedirMas={cargarPagina}
-    enArchivo={!texto && vista === "archivo"}
+    enArchivo={!resultados && vista === "archivo"}
     onArchivada={alArchivarEnVisor}
     onEnviadaPapelera={papelera ? undefined : quitarDelVisor}
     onRestaurada={papelera ? quitarDelVisor : undefined}
@@ -663,6 +711,39 @@
     padding: 1rem 64px 0.25rem 24px;
     color: var(--texto-suave);
     font-size: 0.9rem;
+  }
+
+  .sin-filtros {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin: 8rem auto 0;
+    max-width: 32rem;
+    color: var(--texto-suave);
+    text-align: center;
+  }
+
+  .sin-filtros p {
+    margin: 0.25rem 0;
+  }
+
+  .sin-filtros .titulo {
+    margin-top: 1rem;
+    color: var(--texto);
+    font-size: 1.25rem;
+    font-weight: 600;
+  }
+
+  .sin-filtros button {
+    min-height: var(--objetivo);
+    margin-top: 1rem;
+    padding: 0 1.1rem;
+    border: 1px solid var(--borde);
+    border-radius: var(--radio);
+    background: var(--superficie);
+    color: var(--texto);
+    font: inherit;
+    cursor: pointer;
   }
 
   .sin-resultados {
@@ -806,6 +887,23 @@
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     line-height: 18px;
+  }
+
+  /* Lo que encontró «Comprobar biblioteca» (spec 022). */
+  .problema {
+    left: 8px;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px 2px 6px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.6);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  .favorita.con-problema {
+    left: 96px;
   }
 
   .favorita {
