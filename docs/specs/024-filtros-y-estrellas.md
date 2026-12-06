@@ -300,11 +300,16 @@ fusionarla.
        cada filtro y de combinaciones; medida con 10 000 fotos en
        `docs/rendimiento.md`. Hecho: módulo `filters.rs`; sin índices nuevos
        (lo más lento, el tipo RAW, 14 ms).
-9. [ ] Tauri e interfaz: argumento `filtros` en la búsqueda, comando
+9. [x] Tauri e interfaz: argumento `filtros` en la búsqueda, comando
        `opciones_filtros`, botón y panel de filtros, pastillas, `Esc`, sin
        resultados; pruebas de la interfaz.
        (Backend Tauri hecho: filtros en la búsqueda, opciones_filtros y ámbito
-       con filtros; falta la interfaz, que espera las capturas.)
+       con filtros.) Interfaz hecha, sin «Valoración mínima» ni estrellas
+       (Paulo decidió el 2026-12-06 no tener estrellas): `lib/busqueda/`
+       (`PanelFiltros`, `Lista`, `Pastillas`, `filtros.ts`), botón «Filtros»
+       con su cuenta en la barra superior, resultados con filtros y sin texto
+       en la cuadrícula y en «Seleccionar todo», y el aviso «Ninguna foto
+       cumple estos filtros».
 10. [x] `tests/originales_intactos.rs` (importar con `.xmp`, reindexar, valorar
         y filtrar sin tocar originales ni crear `.xmp`) y sección «Filtros y
         estrellas» en `docs/arquitectura.md`. Hecho: prueba

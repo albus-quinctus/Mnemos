@@ -2,6 +2,9 @@
   import "$lib/estilos/tokens.css";
   import BarraSuperior from "$lib/componentes/BarraSuperior.svelte";
   import MenuLateral from "$lib/componentes/MenuLateral.svelte";
+  import { busqueda } from "$lib/busqueda/busqueda.svelte";
+  import PanelFiltros from "$lib/busqueda/PanelFiltros.svelte";
+  import Pastillas from "$lib/busqueda/Pastillas.svelte";
   import { escucharExportacion } from "$lib/exportacion/exportacion.svelte";
   import ProgresoExportacion from "$lib/exportacion/ProgresoExportacion.svelte";
   import { escucharImportacion } from "$lib/importacion/importacion.svelte";
@@ -46,6 +49,11 @@
       <BarraSeleccion />
     {:else}
       <BarraSuperior />
+      <Pastillas />
+      <!-- El panel flota bajo la barra y las pastillas, sobre la cuadrícula. -->
+      {#if busqueda.panelAbierto}
+        <div class="ancla"><PanelFiltros /></div>
+      {/if}
     {/if}
     <main>
       {@render children()}
@@ -70,6 +78,12 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+  }
+
+  .ancla {
+    position: relative;
+    z-index: 6;
+    height: 0;
   }
 
   main {

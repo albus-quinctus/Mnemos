@@ -2,8 +2,9 @@
   import { invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
   import { onMount, untrack } from "svelte";
-  import { busqueda, limpiarBusqueda } from "$lib/busqueda/busqueda.svelte";
+  import { buscando, busqueda, limpiarBusqueda } from "$lib/busqueda/busqueda.svelte";
   import Cuadricula from "$lib/cuadricula/Cuadricula.svelte";
+  import { sinFiltros } from "$lib/busqueda/filtros";
   import { olvidarTitulos } from "$lib/cuadricula/titulos.svelte";
   import Albumes from "$lib/albumes/Albumes.svelte";
   import CabeceraAlbum from "$lib/albumes/CabeceraAlbum.svelte";
@@ -66,7 +67,7 @@
   }
 
   // Fotos queda debajo, sin desmontarse, mientras se ve otra cosa encima.
-  const tapada = $derived(busqueda.consulta !== "" || navegacion.seccion !== "fotos");
+  const tapada = $derived(buscando() || navegacion.seccion !== "fotos");
 
   // La selección es de la vista o de la búsqueda que se ve: al cambiar de
   // sección, buscar o salir de la búsqueda, se pierde (spec 006).
@@ -76,8 +77,10 @@
     const etiqueta = navegacion.etiqueta;
     const abiertoEnExplorar = navegacion.explorar;
     const consulta = busqueda.consulta;
+    const filtros = busqueda.aplicados;
     untrack(() => {
-      if (consulta) cambiarAmbito({ busqueda: consulta });
+      if (!sinFiltros(filtros)) cambiarAmbito({ busqueda: { texto: consulta, filtros } });
+      else if (consulta) cambiarAmbito({ busqueda: consulta });
       else if (seccion === "albumes")
         cambiarAmbito({ vista: album === null ? "fotos" : { album } });
       else if (seccion === "etiquetas")
@@ -119,13 +122,13 @@
     <!-- Favoritos, Archivo y Papelera empiezan de cero cada vez que se abren. -->
     {#if navegacion.seccion === "favoritos" || navegacion.seccion === "archivo" || navegacion.seccion === "papelera"}
       {#key `${info.root}#${importacion.version}#${navegacion.seccion}`}
-        <div class="capa encima" class:oculta={busqueda.consulta !== ""}>
-          <Cuadricula vista={navegacion.seccion} activa={!busqueda.consulta} />
+        <div class="capa encima" class:oculta={buscando()}>
+          <Cuadricula vista={navegacion.seccion} activa={!buscando()} />
         </div>
       {/key}
     {/if}
     <!-- Álbumes (spec 014): la lista, o un álbum con la misma cuadrícula. -->
-    {#if navegacion.seccion === "albumes" && !busqueda.consulta}
+    {#if navegacion.seccion === "albumes" && !buscando()}
       {#key `${info.root}#${importacion.version}#${navegacion.album}`}
         <div class="capa encima">
           {#if navegacion.album === null}
@@ -136,7 +139,7 @@
               <div class="album-fotos">
                 <Cuadricula
                   vista={{ album: navegacion.album }}
-                  activa={!busqueda.consulta}
+                  activa={!buscando()}
                   onSalir={() => irA("albumes")}
                 />
               </div>
@@ -146,7 +149,7 @@
       {/key}
     {/if}
     <!-- Etiquetas (spec 016): la lista, o las fotos de una con la misma cuadrícula. -->
-    {#if navegacion.seccion === "etiquetas" && !busqueda.consulta}
+    {#if navegacion.seccion === "etiquetas" && !buscando()}
       {#key `${info.root}#${importacion.version}#${navegacion.etiqueta}`}
         <div class="capa encima">
           {#if navegacion.etiqueta === null}
@@ -157,7 +160,7 @@
               <div class="album-fotos">
                 <Cuadricula
                   vista={{ etiqueta: navegacion.etiqueta }}
-                  activa={!busqueda.consulta}
+                  activa={!buscando()}
                   onSalir={() => irA("etiquetas")}
                 />
               </div>
@@ -167,7 +170,7 @@
       {/key}
     {/if}
     <!-- Explorar (spec 021): las filas, o una colección o un recuerdo con la misma cuadrícula. -->
-    {#if navegacion.seccion === "explorar" && !busqueda.consulta}
+    {#if navegacion.seccion === "explorar" && !buscando()}
       {#key `${info.root}#${importacion.version}#${JSON.stringify(navegacion.explorar?.vista ?? null)}`}
         <div class="capa encima">
           {#if navegacion.explorar === null}
@@ -178,7 +181,7 @@
               <div class="album-fotos">
                 <Cuadricula
                   vista={navegacion.explorar.vista}
-                  activa={!busqueda.consulta}
+                  activa={!buscando()}
                   onSalir={() => irA("explorar")}
                 />
               </div>
@@ -187,17 +190,21 @@
         </div>
       {/key}
     {/if}
-    {#if navegacion.seccion === "duplicados" && !busqueda.consulta}
+    {#if navegacion.seccion === "duplicados" && !buscando()}
       {#key `${info.root}#${importacion.version}`}
         <div class="capa encima">
           <Duplicados />
         </div>
       {/key}
     {/if}
-    {#if busqueda.consulta}
-      {#key `${busqueda.consulta}#${importacion.version}`}
+    {#if buscando()}
+      {#key `${busqueda.consulta}#${JSON.stringify(busqueda.aplicados)}#${importacion.version}`}
         <div class="capa resultados">
-          <Cuadricula texto={busqueda.consulta} onSalir={limpiarBusqueda} />
+          <Cuadricula
+            texto={busqueda.consulta}
+            filtros={busqueda.aplicados}
+            onSalir={limpiarBusqueda}
+          />
         </div>
       {/key}
     {/if}
