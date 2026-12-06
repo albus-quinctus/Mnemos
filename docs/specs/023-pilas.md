@@ -385,8 +385,10 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
        Favoritos usa «7 fotos añadidas a Favoritos», como la captura; archivar
        y Papelera con solo pilas dicen «Pila de 3 fotos archivada» o
        «2 pilas (7 fotos) enviadas a la Papelera».)
-10. [ ] Interfaz: tira del visor, `Mayús` + flechas, `S`, «Abrir pila», línea
+10. [x] Interfaz: tira del visor, `Mayús` + flechas, `S`, «Abrir pila», línea
         en Detalles; pruebas.
+        (La tira pide las fotos por `vista_fotos` con `{ pila }`. «Abrir pila»
+        llama a `abrirPila`; la vista de la pila es la tarea 11.)
 11. [ ] Interfaz: vista de la pila con alcance «foto», «Usar como portada»,
         Duplicados con la marca «En una pila»; pruebas.
 12. [x] `tests/originales_intactos.rs` (apilar, desapilar, portada, agrupación
