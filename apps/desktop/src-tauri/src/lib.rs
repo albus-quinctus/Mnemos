@@ -2,6 +2,7 @@ mod acceso_directo;
 mod albumes;
 mod configuracion;
 mod copiar;
+mod copias;
 mod duplicados;
 #[cfg(target_os = "linux")]
 mod entorno_linux;
@@ -707,6 +708,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             abrir_biblioteca,
+            copias::copias,
+            copias::restaurar_copia,
             crear_biblioteca,
             ultima_biblioteca,
             meses,
