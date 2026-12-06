@@ -1,5 +1,5 @@
 //! Filtros de la búsqueda (spec 024): tipo, cámara, objetivo, fechas,
-//! valoración mínima, favoritas, álbum y etiqueta.
+//! favoritas, álbum y etiqueta.
 //!
 //! Cada filtro es una condición más del [`Filter`] de la búsqueda, con sus
 //! valores como parámetros: ningún texto de la interfaz se pega en el SQL.
@@ -46,9 +46,6 @@ pub struct SearchFilters {
     /// Último día, `AAAA-MM-DD`, incluido.
     #[serde(rename = "hasta")]
     pub to: Option<String>,
-    /// De 1 a 5; 0 o nada es «Cualquiera».
-    #[serde(rename = "valoracion_minima")]
-    pub min_rating: Option<u8>,
     #[serde(rename = "favoritas")]
     pub favorites: bool,
     pub album: Option<i64>,
@@ -63,7 +60,6 @@ impl SearchFilters {
             && self.lens.is_none()
             && self.from.is_none()
             && self.to.is_none()
-            && self.min_rating.unwrap_or(0) == 0
             && !self.favorites
             && self.album.is_none()
             && self.tag.is_none()
@@ -146,11 +142,6 @@ impl Library {
         if let Some(to) = &filters.to {
             let end = self.day_start(to, true)?;
             and(&format!("{DATE} < ?"), vec![Value::from(end)]);
-        }
-        match filters.min_rating {
-            None | Some(0) => {}
-            Some(n @ 1..=5) => and("rating >= ?", vec![Value::from(n)]),
-            Some(n) => return Err(Error::InvalidRating(n)),
         }
         if filters.favorites {
             and("favorite = 1", vec![]);
@@ -268,7 +259,6 @@ mod tests {
         local: i64,
         camera: Option<&'a str>,
         lens: Option<&'a str>,
-        rating: u8,
         favorite: bool,
         trashed: bool,
     }
@@ -279,7 +269,6 @@ mod tests {
         local: JULIO_14,
         camera: None,
         lens: None,
-        rating: 0,
         favorite: false,
         trashed: false,
     };
@@ -292,9 +281,9 @@ mod tests {
             lib.conn
                 .execute(
                     "INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at,
-                                         taken_local, media_kind, camera, lens, rating,
+                                         taken_local, media_kind, camera, lens,
                                          favorite, trashed_at)
-                     VALUES (?1, ?2, 1, 0, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                     VALUES (?1, ?2, 1, 0, 0, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         id,
                         f.rel,
@@ -302,7 +291,6 @@ mod tests {
                         f.kind,
                         f.camera,
                         f.lens,
-                        f.rating,
                         f.favorite,
                         f.trashed.then_some(1),
                     ],
@@ -342,7 +330,6 @@ mod tests {
                 rel: "a/playa.jpg",
                 camera: Some("Canon EOS 80D"),
                 lens: Some("EF-S 18-55mm"),
-                rating: 5,
                 favorite: true,
                 ..BASE
             },
@@ -351,7 +338,6 @@ mod tests {
                 local: JULIO_14 - DIA,
                 camera: Some("Canon EOS 80D"),
                 lens: Some("EF 50mm"),
-                rating: 3,
                 ..BASE
             },
             Foto {
@@ -366,13 +352,11 @@ mod tests {
                 local: JULIO_14 - 40 * DIA,
                 camera: Some("Pixel 7"),
                 lens: Some("Pixel 7 back camera"),
-                rating: 1,
                 ..BASE
             },
             Foto {
                 rel: "a/borrada.jpg",
                 camera: Some("Canon EOS 80D"),
-                rating: 5,
                 favorite: true,
                 trashed: true,
                 ..BASE
@@ -496,32 +480,8 @@ mod tests {
     }
 
     #[test]
-    fn valoracion_minima_y_favoritas() {
+    fn solo_favoritas() {
         let (_d, lib) = variada();
-        let minimo = |n| {
-            buscar(
-                &lib,
-                "",
-                SearchFilters {
-                    min_rating: Some(n),
-                    ..SearchFilters::default()
-                },
-            )
-        };
-        assert_eq!(minimo(0).len(), 4);
-        assert_eq!(minimo(3), ["playa.jpg", "playa.cr2"]);
-        assert_eq!(minimo(5), ["playa.jpg"]);
-        let query = SearchQuery {
-            filters: SearchFilters {
-                min_rating: Some(6),
-                ..SearchFilters::default()
-            },
-            ..SearchQuery::default()
-        };
-        assert!(matches!(
-            lib.search_months(&query),
-            Err(Error::InvalidRating(6))
-        ));
         let favoritas = SearchFilters {
             favorites: true,
             ..SearchFilters::default()
@@ -583,7 +543,6 @@ mod tests {
             lens: Some("EF-S 18-55mm".into()),
             from: Some("2024-07-14".into()),
             to: Some("2024-07-14".into()),
-            min_rating: Some(4),
             favorites: true,
             album: None,
             tag: None,
@@ -652,11 +611,10 @@ mod tests {
     #[test]
     fn se_serializa_en_espanol() {
         let f: SearchFilters = serde_json::from_str(
-            r#"{"tipo":"raw","camara":"X","desde":"2024-01-01","valoracion_minima":3,"favoritas":true,"etiqueta":2}"#,
+            r#"{"tipo":"raw","camara":"X","desde":"2024-01-01","favoritas":true,"etiqueta":2}"#,
         )
         .unwrap();
         assert_eq!(f.kind, Some(KindFilter::Raw));
-        assert_eq!(f.min_rating, Some(3));
         assert_eq!(f.tag, Some(2));
         assert!(f.lens.is_none() && f.album.is_none());
         let vacio: SearchFilters = serde_json::from_str("{}").unwrap();

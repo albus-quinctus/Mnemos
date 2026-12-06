@@ -52,7 +52,6 @@ pub use filters::{
 pub use import::{ImportReport, Progreso};
 pub use index::{FileError, IndexReport};
 pub use library::{Library, LibraryInfo, MediaEdit, PhotoDetails, PhotoMedia};
-pub use metadata::PreviousRating;
 pub use organize::{Movidas, Movimiento};
 pub use paths::RelPath;
 pub use search::{DateFilter, SearchQuery};

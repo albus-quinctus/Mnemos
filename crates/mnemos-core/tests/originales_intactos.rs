@@ -404,14 +404,14 @@ fn explorar_no_toca_los_originales() {
     );
 }
 
-/// XMP con valoración, descripción y palabras clave.
-fn paquete(rating: u8, descripcion: &str, claves: &[&str]) -> String {
+/// XMP con descripción y palabras clave.
+fn paquete(descripcion: &str, claves: &[&str]) -> String {
     let items: String = claves
         .iter()
         .map(|k| format!("<rdf:li>{k}</rdf:li>"))
         .collect();
     format!(
-        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Description xmp:Rating="{rating}"><dc:description><rdf:Alt><rdf:li xml:lang="x-default">{descripcion}</rdf:li></rdf:Alt></dc:description><dc:subject><rdf:Bag>{items}</rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>"#
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Description><dc:description><rdf:Alt><rdf:li xml:lang="x-default">{descripcion}</rdf:li></rdf:Alt></dc:description><dc:subject><rdf:Bag>{items}</rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>"#
     )
 }
 
@@ -451,20 +451,20 @@ fn xmp_en(raiz: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn estrellas_y_filtros_no_tocan_los_originales() {
+fn metadatos_y_filtros_no_tocan_los_originales() {
     let origen = tempfile::tempdir().unwrap();
     let base = fs::read(Path::new(FIXTURES).join("fecha-exif.jpg")).unwrap();
     let otra = fs::read(Path::new(FIXTURES).join("cmyk.jpg")).unwrap();
     // a.jpg: XMP incrustado y otro, lateral, que gana.
     fs::write(
         origen.path().join("a.jpg"),
-        jpeg_con_xmp(&base, &paquete(2, "", &["Dentro"])),
+        jpeg_con_xmp(&base, &paquete("", &["Dentro"])),
     )
     .unwrap();
-    fs::write(origen.path().join("a.jpg.xmp"), paquete(5, "", &["Fuera"])).unwrap();
+    fs::write(origen.path().join("a.jpg.xmp"), paquete("", &["Fuera"])).unwrap();
     // b.jpg: otra imagen, con su `.xmp` de Lightroom.
     fs::write(origen.path().join("b.jpg"), &otra).unwrap();
-    fs::write(origen.path().join("b.xmp"), paquete(3, "", &[])).unwrap();
+    fs::write(origen.path().join("b.xmp"), paquete("", &[])).unwrap();
     // c.jpg: sin XMP.
     fs::write(origen.path().join("c.jpg"), &base).unwrap();
     let origen_antes = estado(origen.path());
@@ -475,10 +475,7 @@ fn estrellas_y_filtros_no_tocan_los_originales() {
     assert!(informe.errors.is_empty(), "{:?}", informe.errors);
 
     let fotos = lib.view_page(View::Photos, None, 100).unwrap().photos;
-    let mut estrellas: Vec<u8> = fotos.iter().map(|f| f.rating).filter(|&r| r > 0).collect();
-    estrellas.sort_unstable();
-    assert_eq!(estrellas, [3, 5], "gana el `.xmp` junto al origen");
-    let ids: Vec<i64> = fotos.iter().map(|f| f.id).collect();
+    assert_eq!(fotos.len(), 3);
     let opciones = lib.filter_options().unwrap();
     let fuera = opciones
         .tags
@@ -496,18 +493,9 @@ fn estrellas_y_filtros_no_tocan_los_originales() {
     lib.index().unwrap();
     lib.read_pending_metadata().unwrap();
 
-    // Valorar, deshacer y quitar las estrellas.
-    let previas = lib.set_rating(&ids, 4).unwrap();
-    lib.restore_ratings(&previas).unwrap();
-    lib.set_rating(&ids[..1], 0).unwrap();
-
     // Filtrar, con la cámara solo si hay alguna.
     let opciones = lib.filter_options().unwrap();
     let mut filtros = vec![
-        SearchFilters {
-            min_rating: Some(3),
-            ..SearchFilters::default()
-        },
         SearchFilters {
             tag: Some(fuera),
             ..SearchFilters::default()
@@ -540,7 +528,7 @@ fn estrellas_y_filtros_no_tocan_los_originales() {
     assert_eq!(
         estado(raiz.path()),
         antes,
-        "estrellas o filtros han cambiado un original"
+        "los metadatos o los filtros han cambiado un original"
     );
     assert_eq!(estado(origen.path()), origen_antes, "el origen ha cambiado");
     assert!(xmp_en(raiz.path()).is_empty(), "se ha creado un `.xmp`");
@@ -775,13 +763,6 @@ fn las_pilas_no_tocan_los_originales() {
     lib.remove_tag_in(&[raw], etiqueta.id, Alcance::Foto)
         .unwrap();
     comprobar(&lib, "etiquetas");
-
-    // Valorar y deshacer.
-    let previas = lib.set_rating_in(&[jpg], 4, Alcance::Pila).unwrap();
-    lib.restore_ratings(&previas).unwrap();
-    let previas = lib.set_rating_in(&[raw], 2, Alcance::Foto).unwrap();
-    lib.restore_ratings(&previas).unwrap();
-    comprobar(&lib, "valorar");
 
     // Archivar y desarchivar: una foto sale de la pila y deshacer la devuelve.
     let archivada = lib.set_archived_in(&[raw], true, Alcance::Foto).unwrap();

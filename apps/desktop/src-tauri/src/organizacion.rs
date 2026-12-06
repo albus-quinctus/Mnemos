@@ -170,7 +170,7 @@ mod tests {
 
     #[test]
     fn el_ambito_de_busqueda_lee_texto_y_filtros() {
-        let json = r#"{"busqueda": {"texto": "playa", "filtros": {"favoritas": true, "valoracion_minima": 3}}}"#;
+        let json = r#"{"busqueda": {"texto": "playa", "filtros": {"favoritas": true}}}"#;
         let ambito: Ambito = serde_json::from_str(json).unwrap();
         let Ambito::Busqueda(consulta) = &ambito else {
             panic!("debería ser una búsqueda");
@@ -178,7 +178,6 @@ mod tests {
         let c = consulta.consulta();
         assert_eq!(c.words, vec!["playa".to_string()]);
         assert!(c.filters.favorites);
-        assert_eq!(c.filters.min_rating, Some(3));
 
         // Sin `filtros`, la consulta no tiene ninguno.
         let sin: Ambito = serde_json::from_str(r#"{"busqueda": {"texto": "playa"}}"#).unwrap();

@@ -90,7 +90,7 @@ impl Library {
         // guarda qué versión se ve, y se recalcula aquí (spec 009).
         Library::sync_edit_versions(&tx, &self.root)?;
         tx.commit()?;
-        // Valoración, palabras clave y cámara de las fotos que aún no se han
+        // Descripción, palabras clave y cámara de las fotos que aún no se han
         // leído, también las importadas antes de la spec 024.
         self.read_pending_metadata()?;
         // Pilas automáticas (spec 023), después de leer los metadatos.

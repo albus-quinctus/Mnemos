@@ -12,11 +12,11 @@ mod explorar;
 mod exportacion;
 mod filtros;
 mod media;
+mod metadatos;
 mod organizacion;
 mod papelera;
 mod pilas;
 mod portatil;
-mod valoraciones;
 mod videos;
 
 use std::path::{Path, PathBuf};
@@ -128,7 +128,7 @@ fn adoptar(
     *lock(&estado.0) = Some(lib);
     start_thumbnails(app, &root, miniaturas)?;
     pilas::agrupar_al_abrir(app, &root);
-    valoraciones::leer_metadatos_pendientes(app, &root);
+    metadatos::leer_metadatos_pendientes(app, &root);
     recordar(app, &root);
     Ok(info)
 }
@@ -803,8 +803,6 @@ pub fn run() {
             pilas::deshacer_pila,
             pilas::deshacer_movidas,
             pilas::recuento_pila,
-            valoraciones::valorar,
-            valoraciones::deshacer_valoracion,
             filtros::opciones_filtros
         ])
         .run(tauri::generate_context!())
