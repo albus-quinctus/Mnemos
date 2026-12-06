@@ -29,6 +29,8 @@ export interface AbiertoEnExplorar {
   titulo: string;
   /** Texto tras el número de elementos, como el rango de un recuerdo. */
   detalle?: string;
+  /** Desde dónde se abrió, para el botón de volver de la cabecera. */
+  origen?: "ajustes";
 }
 
 /** Cambia de sección. Una búsqueda en marcha y la selección se pierden. */

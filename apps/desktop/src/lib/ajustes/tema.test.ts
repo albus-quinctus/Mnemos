@@ -15,12 +15,7 @@ vi.mock("../biblioteca", async (original) => ({
 }));
 
 import { avisos, cerrarAviso } from "../seleccion/acciones.svelte";
-import {
-  AVISO_NO_GUARDADO,
-  aplicarTema,
-  elegirTema,
-  temaActual,
-} from "./tema.svelte";
+import { AVISO_NO_GUARDADO, aplicarTema, elegirTema, temaActual } from "./tema.svelte";
 
 // Sin DOM en las pruebas: basta con un `dataset`.
 const html = () => ({ dataset: {} as DOMStringMap }) as HTMLElement;
@@ -70,19 +65,12 @@ describe("tema", () => {
 
 describe("tokens.css", () => {
   // Vitest no sirve el CSS (`?raw` llega vacío): se lee del disco.
-  const css: string = readFileSync(
-    new URL("../estilos/tokens.css", import.meta.url),
-    "utf8",
-  );
+  const css: string = readFileSync(new URL("../estilos/tokens.css", import.meta.url), "utf8");
   const variables = (bloque: string) =>
-    [...bloque.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(
-      ([, n, v]) => `${n}: ${v}`,
-    );
+    [...bloque.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, n, v]) => `${n}: ${v}`);
 
   it("el oscuro del sistema y el oscuro elegido tienen los mismos colores", () => {
-    const sistema = css.match(
-      /:root:not\(\[data-tema="claro"\]\)\s*\{([^}]*)\}/,
-    )?.[1];
+    const sistema = css.match(/:root:not\(\[data-tema="claro"\]\)\s*\{([^}]*)\}/)?.[1];
     const elegido = css.match(/:root\[data-tema="oscuro"\]\s*\{([^}]*)\}/)?.[1];
     expect(sistema).toBeDefined();
     expect(elegido).toBeDefined();

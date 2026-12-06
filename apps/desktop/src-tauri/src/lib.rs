@@ -1,7 +1,9 @@
 mod acceso_directo;
 mod albumes;
+mod comprobar;
 mod configuracion;
 mod copiar;
+mod copias;
 mod duplicados;
 #[cfg(target_os = "linux")]
 mod entorno_linux;
@@ -697,6 +699,7 @@ pub fn run() {
         .manage(Importacion::default())
         .manage(papelera::Borrado::default())
         .manage(exportacion::Exportacion::default())
+        .manage(comprobar::Comprobacion::default())
         .plugin(tauri_plugin_dialog::init())
         // Solo desde Rust (spec 020): ningún permiso suyo en `capabilities/`.
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -707,6 +710,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             abrir_biblioteca,
+            comprobar::comprobacion_estado,
+            comprobar::comprobar,
+            comprobar::cancelar_comprobacion,
+            copias::copias,
+            copias::restaurar_copia,
             crear_biblioteca,
             ultima_biblioteca,
             meses,
