@@ -6,6 +6,7 @@
   import { tick } from "svelte";
   import { crearEtiqueta, ponerEtiqueta, quitarEtiqueta, usoEtiquetas } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
+  import { alcanceDeLaSeleccion } from "$lib/pilas/alcance";
   import { avisos, mostrarAviso } from "$lib/seleccion/acciones.svelte";
   import { seleccion } from "$lib/seleccion/seleccion.svelte";
   import { terminarEtiquetado } from "./acciones.svelte";
@@ -38,7 +39,7 @@
     texto = "";
     cambios = [];
     const ids = [...seleccion.ids];
-    const [, usos] = await Promise.all([cargarEtiquetas(), usoEtiquetas(ids).catch(() => [])]);
+    const [, usos] = await Promise.all([cargarEtiquetas(), usoEtiquetas(ids, alcanceDeLaSeleccion()).catch(() => [])]);
     uso = new Map(usos.map((u) => [u.tag, u.photos]));
     await tick();
     campo?.focus();
@@ -57,7 +58,10 @@
     const ids = [...seleccion.ids];
     const poner = casilla(uso.get(id) ?? 0, total) !== "si";
     try {
-      const fotos = poner ? await ponerEtiqueta(ids, id) : await quitarEtiqueta(ids, id);
+      const alcance = alcanceDeLaSeleccion();
+      const fotos = poner
+        ? await ponerEtiqueta(ids, id, alcance)
+        : await quitarEtiqueta(ids, id, alcance);
       cambios.push({ id, nombre, puesta: poner, fotos });
       uso = new Map(uso).set(id, poner ? total : 0);
     } catch (e) {
@@ -72,7 +76,7 @@
     ocupado = true;
     try {
       const etiqueta = await crearEtiqueta(nuevo);
-      const fotos = await ponerEtiqueta([...seleccion.ids], etiqueta.id);
+      const fotos = await ponerEtiqueta([...seleccion.ids], etiqueta.id, alcanceDeLaSeleccion());
       cambios.push({ id: etiqueta.id, nombre: etiqueta.name, puesta: true, fotos });
       uso = new Map(uso).set(etiqueta.id, total);
       texto = "";
