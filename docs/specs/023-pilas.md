@@ -379,8 +379,12 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
        `recuento_pila(ids)` cuenta las fotos de una acción con pila. El
        alcance de `valorar` queda pendiente del PR #160, que añade ese
        comando.)
-9. [ ] Interfaz: insignia en la cuadrícula, recuento «(7 fotos)» en la barra
+9. [x] Interfaz: insignia en la cuadrícula, recuento «(7 fotos)» en la barra
        de selección, «Apilar» y «Desapilar», avisos; pruebas.
+       (Insignia sin acción: abrir la pila con ella es de la tarea 11.
+        Favoritos usa «7 fotos añadidas a Favoritos», como la captura; archivar
+        y Papelera con solo pilas dicen «Pila de 3 fotos archivada» o
+        «2 pilas (7 fotos) enviadas a la Papelera».)
 10. [x] Interfaz: tira del visor, `Mayús` + flechas, `S`, «Abrir pila», línea
         en Detalles; pruebas.
         (La tira pide las fotos por `vista_fotos` con `{ pila }`. «Abrir pila»

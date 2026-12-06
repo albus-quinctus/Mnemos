@@ -17,6 +17,8 @@
   import { cambiarAmbito } from "$lib/seleccion/seleccion.svelte";
   import { importacion } from "$lib/importacion/importacion.svelte";
   import { cambios } from "$lib/cambios.svelte";
+  import PantallaDanada from "$lib/danada/PantallaDanada.svelte";
+  import { esBaseDanada } from "$lib/danada/danada";
   import { vaciarCaducadas } from "$lib/papelera/papelera.svelte";
   import { miniaturasVideoAlAbrir } from "$lib/miniaturas-video/generador";
 
@@ -31,6 +33,8 @@
   let info = $state<LibraryInfo | null>(null);
   let error = $state("");
   let ocupado = $state(false);
+  // Carpeta cuya base está dañada (spec 022): se enseña la pantalla de restaurar.
+  let danada = $state<string | null>(null);
   // Mientras se intenta abrir la última biblioteca no se ofrece nada más.
   let arrancando = $state(true);
 
@@ -39,17 +43,24 @@
     return typeof ruta === "string" ? ruta : null;
   }
 
+  function alAbrir(abierta: LibraryInfo) {
+    info = abierta;
+    danada = null;
+    // Lo que lleva 30 días en la Papelera se elimina al abrir y cada hora.
+    vaciarCaducadas();
+    // Las miniaturas de vídeo las saca la interfaz (spec 019).
+    miniaturasVideoAlAbrir();
+  }
+
   async function usar(comando: "abrir_biblioteca" | "crear_biblioteca", ruta: string) {
     ocupado = true;
     error = "";
+    danada = null;
     try {
-      info = await invoke<LibraryInfo>(comando, { ruta });
-      // Lo que lleva 30 días en la Papelera se elimina al abrir y cada hora.
-      vaciarCaducadas();
-      // Las miniaturas de vídeo las saca la interfaz (spec 019).
-      miniaturasVideoAlAbrir();
+      alAbrir(await invoke<LibraryInfo>(comando, { ruta }));
     } catch (e) {
-      error = String(e);
+      if (esBaseDanada(e)) danada = ruta;
+      else error = String(e);
     } finally {
       ocupado = false;
     }
@@ -179,7 +190,7 @@
                 <Cuadricula
                   vista={navegacion.explorar.vista}
                   activa={!busqueda.consulta}
-                  onSalir={() => irA("explorar")}
+                  onSalir={() => irA(navegacion.explorar?.origen === "ajustes" ? "fotos" : "explorar")}
                 />
               </div>
             </div>
@@ -203,6 +214,10 @@
     {/if}
   </div>
   <ConfirmarEtiqueta />
+{:else if danada !== null}
+  {#key danada}
+    <PantallaDanada ruta={danada} onRestaurada={alAbrir} onOtra={() => (danada = null)} />
+  {/key}
 {:else}
   <section class="abrir">
     <h1>Fotos</h1>

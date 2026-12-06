@@ -4,6 +4,7 @@
   // borrar.
   import { vistaMeses } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
+  import { abrirAjustes } from "$lib/ajustes/estado.svelte";
   import { irA, type AbiertoEnExplorar } from "$lib/navegacion.svelte";
   import { textoElementos } from "./explorar";
 
@@ -20,6 +21,16 @@
       .catch(() => (total = null));
   });
 
+  // Desde Ajustes («Con problemas») se vuelve a Fotos y se reabre Ajustes.
+  function volver() {
+    if (abierto.origen === "ajustes") {
+      irA("fotos");
+      void abrirAjustes();
+    } else {
+      irA("explorar");
+    }
+  }
+
   const subtitulo = $derived(
     [total === null ? null : textoElementos(total), abierto.detalle ?? null]
       .filter((t) => t !== null)
@@ -28,9 +39,9 @@
 </script>
 
 <header class="cabecera">
-  <button type="button" class="volver" onclick={() => irA("explorar")}>
+  <button type="button" class="volver" onclick={volver}>
     <Icono nombre="anterior" tamano={18} />
-    <span>Explorar</span>
+    <span>{abierto.origen === "ajustes" ? "Ajustes" : "Explorar"}</span>
   </button>
   <h1>{abierto.titulo}</h1>
   <p class="subtitulo">{subtitulo}&nbsp;</p>

@@ -35,11 +35,13 @@ export function escucharImportacion(): void {
   }).catch(() => (escuchando = false));
 }
 
-// Elige una carpeta y la importa a la biblioteca abierta.
-export async function importarCarpeta(): Promise<void> {
+// Elige una carpeta y la importa a la biblioteca abierta. `inicio` es la
+// carpeta con la que se abre el selector, si se quiere una concreta.
+export async function importarCarpeta(inicio?: string): Promise<void> {
   const origen = await open({
     directory: true,
     multiple: false,
+    defaultPath: inicio,
     title: "Elige la carpeta con las fotos a importar",
   });
   if (typeof origen !== "string") return;

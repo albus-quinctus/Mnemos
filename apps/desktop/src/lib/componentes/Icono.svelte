@@ -45,6 +45,8 @@
     // Pilas (spec 023).
     pila: "M4 10h16v10H4zM6 6.5h12M8.5 3h7",
     desapilar: "M3 3h8v8H3zM13 13h8v8h-8zM15 6h3v3M9 18H6v-3",
+    base: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+    aviso: "M12 4 2.5 20h19L12 4Zm0 6v4.5m0 2.5h.01",
   } as const;
 
   export type NombreIcono = keyof typeof trazos;

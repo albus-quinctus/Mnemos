@@ -4,9 +4,12 @@
 
 import {
   anadirAAlbum,
+  apilar,
   archivar,
   crearAlbum,
+  desapilar,
   deshacerMovidas,
+  deshacerPila,
   enviarAPapelera,
   marcarFavoritos,
   quitarDeAlbum,
@@ -15,6 +18,7 @@ import {
 } from "../biblioteca";
 import { avisarCambio } from "../cambios.svelte";
 import { abrirAlbum } from "../navegacion.svelte";
+import { textoDePilas, textoFotos, textoPilas } from "../pilas/pilas";
 import { alFallar, limpiarSeleccion, seleccion } from "./seleccion.svelte";
 
 export const DURACION_AVISO = 8000;
@@ -71,6 +75,49 @@ export function todasFavoritas(): boolean {
   if (seleccion.ids.size === 0) return false;
   for (const id of seleccion.ids) if (!conocida(id)?.favorite) return false;
   return true;
+}
+
+/**
+ * Fotos de verdad que hay tras las tarjetas seleccionadas: cada pila cuenta
+ * todas las suyas (spec 023). Las tarjetas sin cargar cuentan como una foto.
+ */
+export function fotosSeleccionadas(): number {
+  let n = 0;
+  for (const id of seleccion.ids) n += conocida(id)?.stack?.photos ?? 1;
+  return n;
+}
+
+/** Ids de las pilas que hay en la selección (spec 023). */
+export function pilasSeleccionadas(): number[] {
+  const pilas: number[] = [];
+  for (const id of seleccion.ids) {
+    const pila = conocida(id)?.stack;
+    if (pila) pilas.push(pila.id);
+  }
+  return pilas;
+}
+
+/** Si todas las tarjetas seleccionadas son pilas (spec 023). */
+function sonTodasPilas(): boolean {
+  return seleccion.ids.size > 0 && pilasSeleccionadas().length === seleccion.ids.size;
+}
+
+/**
+ * «Apilar» pide dos o más tarjetas y no mezcla archivadas con las que no lo
+ * están (la búsqueda enseña las dos). Devuelve la pista cuando no se puede.
+ */
+export function pistaApilar(): string | null {
+  if (seleccion.ids.size < 2) return "Elige dos o más fotos para apilarlas";
+  let archivadas = 0;
+  let sueltas = 0;
+  for (const id of seleccion.ids) {
+    const foto = conocida(id);
+    if (!foto) continue;
+    if (foto.archived) archivadas++;
+    else sueltas++;
+  }
+  if (archivadas > 0 && sueltas > 0) return "No se pueden apilar fotos archivadas con otras que no lo están";
+  return null;
 }
 
 /** En Archivo la acción es desarchivar; en el resto, archivar. */
@@ -135,9 +182,13 @@ export function alternarFavoritos() {
 export function alternarArchivo() {
   return ejecutar(async () => {
     const archivada = !enArchivo();
+    const pilas = sonTodasPilas() ? seleccion.ids.size : 0;
     const movidas = await archivar([...seleccion.ids], archivada);
+    const participio = archivada ? "archivada" : "desarchivada";
     terminar(
-      fotosTexto(movidas.changed.length, archivada ? "archivada" : "desarchivada"),
+      pilas > 0
+        ? textoDePilas(pilas, movidas.changed.length, participio)
+        : fotosTexto(movidas.changed.length, participio),
       () => deshacerMovidas(movidas),
     );
   });
@@ -149,11 +200,49 @@ export function alternarArchivo() {
  */
 export function enviarSeleccionAPapelera() {
   return ejecutar(async () => {
+    const pilas = sonTodasPilas() ? seleccion.ids.size : 0;
     const movidas = await enviarAPapelera([...seleccion.ids]);
-    terminar(`${fotosTexto(movidas.changed.length, "movida")} a la papelera`, () =>
-      deshacerMovidas(movidas),
+    terminar(
+      pilas > 0
+        ? textoDePilas(pilas, movidas.changed.length, "enviada", " a la Papelera")
+        : `${fotosTexto(movidas.changed.length, "movida")} a la papelera`,
+      () => deshacerMovidas(movidas),
     );
   });
+}
+
+/** «Apilar» de la barra (spec 023): las tarjetas elegidas pasan a ser una pila. */
+export function apilarSeleccion() {
+  if (pistaApilar() !== null) return;
+  return ejecutar(async () => {
+    const fotos = fotosSeleccionadas();
+    const antes = await apilar([...seleccion.ids]);
+    terminar(`${textoFotos(fotos)} apiladas`, () => deshacerPila(antes));
+  });
+}
+
+/** «Desapilar» de la barra: las fotos de las pilas elegidas vuelven a ir sueltas. */
+export function desapilarSeleccion() {
+  const pilas = [...new Set(pilasSeleccionadas())];
+  if (pilas.length === 0) return;
+  return ejecutar(async () => {
+    const fotos = pilas.reduce((n, id) => n + (pilaPorId(id)?.photos ?? 0), 0);
+    const antes = await desapilar(pilas);
+    terminar(
+      pilas.length === 1
+        ? `Pila deshecha: ${textoFotos(fotos)} sueltas`
+        : `${textoPilas(pilas.length)} deshechas: ${textoFotos(fotos)} sueltas`,
+      () => deshacerPila(antes),
+    );
+  });
+}
+
+function pilaPorId(id: number) {
+  for (const sel of seleccion.ids) {
+    const pila = conocida(sel)?.stack;
+    if (pila?.id === id) return pila;
+  }
+  return undefined;
 }
 
 /**

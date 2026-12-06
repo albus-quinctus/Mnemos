@@ -16,6 +16,7 @@
     type Vista,
   } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
+  import { nombreTipo, textoFotos } from "$lib/pilas/pilas";
   import { miniaturaUrl } from "$lib/media";
   import {
     alternarDia,
@@ -438,6 +439,11 @@
         <p class="titulo">Ninguna foto tiene esta etiqueta</p>
         <p>Ve a Fotos, selecciona algunas y pulsa «Etiquetar».</p>
       </div>
+    {:else if coleccionDe(vista) === "con_problemas"}
+      <div class="sin-resultados">
+        <p class="titulo">No hay archivos con problemas</p>
+        <p>La última comprobación no encontró nada dañado ni que falte.</p>
+      </div>
     {:else if esVistaExplorar(vista)}
       <div class="sin-resultados">
         <p class="titulo">Aquí ya no queda nada</p>
@@ -508,7 +514,11 @@
               style:width="{celda.ancho}px"
               style:height="{bloque.alto - bloque.altoTitulo}px"
             >
-              {#if foto.thumbnail_failed || fallidas.has(foto.id)}
+              {#if foto.verify_problem === "falta"}
+                <div class="sin-vista">
+                  <span>Sin vista previa</span>
+                </div>
+              {:else if foto.thumbnail_failed || fallidas.has(foto.id)}
                 <div class="sin-vista">
                   <span>{foto.media_kind === "video" ? "Vídeo sin vista previa" : "Sin vista previa"}</span>
                   <span class="nombre">{foto.name}</span>
@@ -533,8 +543,29 @@
                   {#if foto.duration_ms}{duracion(foto.duration_ms)}{/if}
                 </span>
               {/if}
+              {#if foto.verify_problem}
+                <span
+                  class="insignia problema"
+                  title={foto.verify_problem === "falta"
+                    ? "El original ya no está en su sitio"
+                    : "El original no coincide con el que se importó"}
+                >
+                  <Icono nombre="aviso" tamano={16} />
+                  {foto.verify_problem === "falta" ? "Falta" : "Dañada"}
+                </span>
+              {/if}
+              {#if foto.stack}
+                <!-- Pila (spec 023): una casilla para todas sus fotos. -->
+                <span
+                  class="insignia pila"
+                  title="Pila de {textoFotos(foto.stack.photos)} ({nombreTipo(foto.stack.kind)})"
+                >
+                  <Icono nombre="pila" tamano={14} grosor={2.2} />
+                  {foto.stack.photos}
+                </span>
+              {/if}
               {#if foto.favorite}
-                <span class="insignia favorita" title="En Favoritos">
+                <span class="insignia favorita" class:con-problema={foto.verify_problem} title="En Favoritos">
                   <Icono nombre="estrella" tamano={18} relleno />
                 </span>
               {/if}
@@ -806,6 +837,35 @@
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     line-height: 18px;
+  }
+
+  /* Pila (spec 023): arriba a la derecha, lejos de la casilla de selección. */
+  .pila {
+    top: 8px;
+    right: 8px;
+    bottom: auto;
+  }
+
+  /* Lo que encontró «Comprobar biblioteca» (spec 022). */
+  .problema {
+    left: 8px;
+  }
+
+  .pila,
+  .problema {
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px 2px 6px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.6);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 18px;
+  }
+
+  .favorita.con-problema {
+    left: 96px;
   }
 
   .favorita {
