@@ -99,7 +99,8 @@
     ocupado = true;
     const id = foto;
     try {
-      await ponerEtiqueta([id], etiqueta.id);
+      // Detalles es de una sola foto, esté o no en una pila (spec 023).
+      await ponerEtiqueta([id], etiqueta.id, "foto");
       texto = "";
       await cargar(id);
       avisarCambio();
@@ -125,7 +126,7 @@
     ocupado = true;
     const id = foto;
     try {
-      await quitarEtiqueta([id], etiqueta.id);
+      await quitarEtiqueta([id], etiqueta.id, "foto");
       await cargar(id);
       avisarCambio();
       cargarEtiquetas();

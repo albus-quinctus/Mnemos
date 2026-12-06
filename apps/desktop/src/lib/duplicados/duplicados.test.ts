@@ -34,6 +34,7 @@ describe("duplicados", () => {
       exists: true,
       media_kind: "foto" as const,
       duration_ms: null,
+      in_stack: false,
     };
     expect(fechaCopia(copia, new Date(2026, 10, 5))).toBe("Sáb, 17 ago 2024");
   });
@@ -54,6 +55,7 @@ describe("duplicados", () => {
           exists: false,
           media_kind: "video",
           duration_ms: 42000,
+          in_stack: true,
         },
       ],
     };
