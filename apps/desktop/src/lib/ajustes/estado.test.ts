@@ -5,6 +5,18 @@ let completa = false;
 let sinTauri = false;
 let temaGuardado: string | null = null;
 
+let restauradas: string[] = [];
+let fallaRestaurar = false;
+vi.mock("./copias", async (original) => ({
+  ...(await original<typeof import("./copias")>()),
+  copias: vi.fn(async () => []),
+  restaurarCopia: vi.fn(async (nombre: string) => {
+    if (fallaRestaurar) throw "la copia no pasa la comprobación";
+    restauradas.push(nombre);
+    return {};
+  }),
+}));
+
 vi.mock("../biblioteca", async (original) => ({
   ...(await original<typeof import("../biblioteca")>()),
   estaEnPantallaCompleta: vi.fn(async () => {
@@ -31,12 +43,20 @@ import {
   cambiarPantallaCompleta,
   cambiarTema,
   cerrarAjustes,
+  cancelarRestaurar,
+  confirmarRestaurar,
+  pedirRestaurar,
+  verCopias,
+  volverDeCopias,
 } from "./estado.svelte";
+import { cambios } from "../cambios.svelte";
 
 beforeEach(() => {
   completa = false;
   sinTauri = false;
   temaGuardado = null;
+  restauradas = [];
+  fallaRestaurar = false;
   html.dataset = {};
   cerrarAjustes();
   ajustes.pantallaCompleta = false;
@@ -84,5 +104,59 @@ describe("ventana de Ajustes", () => {
     expect(ajustes.abierta).toBe(true);
     await cambiarPantallaCompleta();
     expect(ajustes.pantallaCompleta).toBe(false);
+  });
+});
+
+describe("copias de la base en Ajustes", () => {
+  const copia = {
+    nombre: "mnemos-2026-11-22.db",
+    tipo: "diaria" as const,
+    fecha: "2026-11-22",
+    bytes: 1,
+    esquema: 16,
+    fotos: 3,
+    buena: true,
+  };
+
+  it("Ver copias abre la lista y la flecha vuelve", async () => {
+    await abrirAjustes();
+    expect(ajustes.vista).toBe("principal");
+    verCopias();
+    expect(ajustes.vista).toBe("copias");
+    pedirRestaurar(copia);
+    volverDeCopias();
+    expect(ajustes.vista).toBe("principal");
+    expect(ajustes.pendiente).toBeNull();
+  });
+
+  it("restaurar pide confirmación y no hace nada hasta confirmar", async () => {
+    await abrirAjustes();
+    pedirRestaurar(copia);
+    expect(ajustes.pendiente).toEqual(copia);
+    cancelarRestaurar();
+    expect(ajustes.pendiente).toBeNull();
+    expect(restauradas).toEqual([]);
+  });
+
+  it("confirmar restaura y recarga las vistas", async () => {
+    await abrirAjustes();
+    const antes = cambios.version;
+    pedirRestaurar(copia);
+    await confirmarRestaurar();
+    expect(restauradas).toEqual(["mnemos-2026-11-22.db"]);
+    expect(ajustes.pendiente).toBeNull();
+    expect(ajustes.restaurando).toBe(false);
+    expect(cambios.version).toBe(antes + 1);
+  });
+
+  it("si restaurar falla, enseña el error y no recarga", async () => {
+    await abrirAjustes();
+    const antes = cambios.version;
+    fallaRestaurar = true;
+    pedirRestaurar(copia);
+    await confirmarRestaurar();
+    expect(ajustes.errorCopias).toContain("no pasa la comprobación");
+    expect(ajustes.pendiente).toBeNull();
+    expect(cambios.version).toBe(antes);
   });
 });

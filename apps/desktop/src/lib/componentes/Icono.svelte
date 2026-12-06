@@ -45,6 +45,8 @@
     // Panel de filtros (spec 024).
     filtros: "M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4",
     calendario: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+    base: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+    aviso: "M12 4 2.5 20h19L12 4Zm0 6v4.5m0 2.5h.01",
   } as const;
 
   export type NombreIcono = keyof typeof trazos;

@@ -70,7 +70,7 @@
   <button
     type="button"
     class="importar"
-    onclick={importarCarpeta}
+    onclick={() => importarCarpeta()}
     disabled={importacion.actual?.estado === "en_curso"}
   >
     <Icono nombre="importar" />
