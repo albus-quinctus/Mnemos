@@ -351,8 +351,11 @@ Hora local
 Copias
 5. [x] Núcleo: copia diaria al abrir y copia antes de migrar (escritura en
        `tmp/`, `quick_check` de la copia, nombres).
-6. [ ] Núcleo: `quick_check` al abrir y error claro de base dañada; pantalla de
-       base dañada en la app. (Núcleo y CLI hechos en #151; falta la pantalla,
+6. [x] Núcleo: `quick_check` al abrir y error claro de base dañada; pantalla de
+       base dañada en la app.
+       Parte de interfaz hecha: `abrir_biblioteca` devuelve la marca
+       `base_danada` y la app enseña la pantalla con la lista de copias, que
+       restaura la más reciente buena o la elegida. (Núcleo y CLI hechos en #151; falta la pantalla,
        que espera las capturas de la tarea 11.)
 7. [x] Retención de copias (7 diarias, 3 antes de migrar, 3 antes de
        restaurar). `prune_backups` en `backups.rs`, tras cada copia nueva y
@@ -379,9 +382,15 @@ Comprobar
 Interfaz
 11. [ ] Diseño: capturas en claro y oscuro para aprobar. (Hechas, `capturas/022-*.png`;
         esperan la aprobación de Paulo.)
-12. [ ] Ajustes, sección «Biblioteca»: copias, lista y restaurar.
-13. [ ] Ajustes: comprobar biblioteca con progreso y resultado; vista «Con
+12. [x] Ajustes, sección «Biblioteca»: copias, lista y restaurar.
+        Comandos Tauri `copias` y `restaurar_copia` (cierra y reabre la
+        biblioteca); las diarias solo llevan día, sin hora.
+13. [x] Ajustes: comprobar biblioteca con progreso y resultado; vista «Con
         problemas».
+        Comandos Tauri `comprobar`, `cancelar_comprobacion` y
+        `comprobacion_estado` (eventos `comprobacion`); en el núcleo,
+        `Library::verify_overview` y la colección `con_problemas` (no sale en
+        Explorar) con `GridPhoto::verify_problem` para la insignia.
 
 Cierre
 14. [x] Prueba de originales intactos ampliada (copias, restauración,

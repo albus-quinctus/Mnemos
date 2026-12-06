@@ -1,7 +1,9 @@
 mod acceso_directo;
 mod albumes;
+mod comprobar;
 mod configuracion;
 mod copiar;
+mod copias;
 mod duplicados;
 #[cfg(target_os = "linux")]
 mod entorno_linux;
@@ -66,12 +68,23 @@ fn abrir_biblioteca(
             ruta.display()
         ));
     }
-    let lib = Library::open(&ruta).map_err(|e| e.to_string())?;
+    let lib = Library::open(&ruta).map_err(error_de_apertura)?;
     // Copia diaria de la base (spec 022). Si falla, la biblioteca se abre igual.
     if let Err(err) = lib.daily_backup() {
         eprintln!("No se pudo guardar la copia diaria de la base: {err}");
     }
     adoptar(lib, &app, &estado, &miniaturas)
+}
+
+/// Lo que recibe la interfaz cuando la base está dañada: la pantalla de base
+/// dañada (spec 022) se enseña en vez del mensaje.
+const BASE_DANADA: &str = "base_danada";
+
+fn error_de_apertura(e: mnemos_core::Error) -> String {
+    match e {
+        mnemos_core::Error::DatabaseDamaged(_) => BASE_DANADA.to_owned(),
+        e => e.to_string(),
+    }
 }
 
 /// Crea una biblioteca en la carpeta elegida y la abre.
@@ -697,6 +710,7 @@ pub fn run() {
         .manage(Importacion::default())
         .manage(papelera::Borrado::default())
         .manage(exportacion::Exportacion::default())
+        .manage(comprobar::Comprobacion::default())
         .plugin(tauri_plugin_dialog::init())
         // Solo desde Rust (spec 020): ningún permiso suyo en `capabilities/`.
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -707,6 +721,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             abrir_biblioteca,
+            comprobar::comprobacion_estado,
+            comprobar::comprobar,
+            comprobar::cancelar_comprobacion,
+            copias::copias,
+            copias::restaurar_copia,
             crear_biblioteca,
             ultima_biblioteca,
             meses,
@@ -790,4 +809,20 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar MNEMOS");
+}
+
+#[cfg(test)]
+mod pruebas_apertura {
+    use super::*;
+
+    #[test]
+    fn la_base_danada_llega_a_la_interfaz_como_marca() {
+        let danada = mnemos_core::Error::DatabaseDamaged(PathBuf::from("mnemos.db"));
+        assert_eq!(error_de_apertura(danada), BASE_DANADA);
+        let otro = mnemos_core::Error::NotALibrary(PathBuf::from("/x"));
+        assert_eq!(
+            error_de_apertura(otro),
+            "no hay ninguna biblioteca de MNEMOS en /x"
+        );
+    }
 }

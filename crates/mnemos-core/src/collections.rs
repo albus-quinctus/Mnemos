@@ -30,6 +30,11 @@ pub enum Collection {
     /// `GridPhoto::date` es esa fecha, como en la Papelera.
     #[serde(rename = "recientes")]
     Recent,
+    /// Fotos que la última comprobación encontró dañadas o que faltan
+    /// (spec 022). No está en [`Collection::ALL`]: no es una tarjeta de
+    /// Explorar, se abre desde Ajustes.
+    #[serde(rename = "con_problemas")]
+    Problems,
 }
 
 impl Collection {
@@ -76,6 +81,15 @@ impl Collection {
                     sql: BASE.to_owned(),
                     params: Vec::new(),
                     order: "imported_at",
+                    ascending: false,
+                };
+            }
+            // Salen también las archivadas: un original dañado importa igual.
+            Collection::Problems => {
+                return Filter {
+                    sql: " AND trashed_at IS NULL AND verify_problem IS NOT NULL".to_owned(),
+                    params: Vec::new(),
+                    order: DATE,
                     ascending: false,
                 };
             }
@@ -189,6 +203,48 @@ mod tests {
             .into_iter()
             .map(|p| p.name)
             .collect()
+    }
+
+    #[test]
+    fn con_problemas_saca_danadas_y_que_faltan_sin_la_papelera() {
+        let (_d, lib) = library(&[
+            fila("Originales/2026/10/buena.jpg"),
+            fila("Originales/2026/10/rota.jpg"),
+            fila("Originales/2026/10/falta.jpg"),
+            fila("Originales/2026/10/archivada.jpg"),
+            Fila {
+                trashed: true,
+                ..fila("Originales/2026/10/papelera.jpg")
+            },
+        ]);
+        lib.conn
+            .execute(
+                "UPDATE photos SET verify_problem = 'danada'
+                 WHERE rel_path LIKE '%rota%' OR rel_path LIKE '%papelera%'",
+                [],
+            )
+            .unwrap();
+        lib.conn
+            .execute(
+                "UPDATE photos SET verify_problem = 'falta'
+                 WHERE rel_path LIKE '%falta%' OR rel_path LIKE '%archivada%'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            nombres(&lib, Collection::Problems),
+            ["rota.jpg", "falta.jpg", "archivada.jpg"]
+        );
+        let page = lib
+            .view_page(View::Collection(Collection::Problems), None, 100)
+            .unwrap();
+        let marcas: Vec<_> = page
+            .photos
+            .iter()
+            .map(|p| p.verify_problem.as_deref())
+            .collect();
+        assert_eq!(marcas, [Some("danada"), Some("falta"), Some("falta")]);
+        assert!(!Collection::ALL.contains(&Collection::Problems));
     }
 
     #[test]

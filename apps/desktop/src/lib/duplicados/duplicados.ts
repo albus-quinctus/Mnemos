@@ -38,6 +38,7 @@ export function fotosDelGrupo(g: GrupoDuplicado): FotoCuadricula[] {
       archived: c.archived,
       edit_version: null,
       media_kind: c.media_kind,
+      verify_problem: null,
       duration_ms: c.duration_ms,
       stack: null,
       rating: 0, // las copias no llevan valoración
