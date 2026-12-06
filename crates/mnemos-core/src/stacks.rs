@@ -933,25 +933,6 @@ mod tests {
     }
 
     #[test]
-    fn valorar_con_alcance_pila_cambia_las_tres_y_con_foto_una() {
-        let (_dir, mut lib, pila) = pila_de_tres();
-        let previas = lib.set_rating(&[3], 4).unwrap();
-        assert_eq!(
-            sorted(previas.iter().map(|p| p.id).collect()),
-            vec![1, 2, 3]
-        );
-        assert_eq!(ids_where(&lib, "rating = 4"), vec![1, 2, 3]);
-        lib.set_rating_in(&[2], 1, Alcance::Foto).unwrap();
-        assert_eq!(ids_where(&lib, "rating = 1"), vec![2]);
-        assert_eq!(ids_where(&lib, "rating = 4"), vec![1, 3]);
-        // Deshacer devuelve lo anterior.
-        lib.restore_ratings(&previas).unwrap();
-        assert!(ids_where(&lib, "rating <> 0").is_empty());
-        assert_eq!(pila_de(&lib, 2), Some(pila));
-        sin_problemas(&lib);
-    }
-
-    #[test]
     fn una_foto_suelta_se_comporta_igual_con_los_dos_alcances() {
         let (_dir, mut lib, _) = pila_de_tres();
         assert_eq!(lib.set_favorite(&[4], true).unwrap(), vec![4]);

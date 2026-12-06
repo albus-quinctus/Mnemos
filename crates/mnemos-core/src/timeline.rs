@@ -238,8 +238,6 @@ pub struct GridPhoto {
     pub media_kind: String,
     /// Duración de un vídeo en milisegundos, si se conoce.
     pub duration_ms: Option<u64>,
-    /// Estrellas de 0 a 5 (spec 024).
-    pub rating: u8,
     /// La tarjeta es la portada de una pila (spec 023).
     pub stack: Option<StackBadge>,
 }
@@ -403,7 +401,7 @@ impl Library {
                     content_hash IN (SELECT content_hash FROM thumbnail_failures),
                     rel_path, favorite, archived_at IS NOT NULL, edit_version, content_hash,
                     media_kind, duration_ms, strftime('%Y-%m-%d', {wall}, 'unixepoch'),
-                    rating, stack_id,
+                    stack_id,
                     (SELECT count(*) FROM photos p WHERE p.stack_id = photos.stack_id),
                     (SELECT kind FROM stacks s WHERE s.id = photos.stack_id)
              FROM photos
@@ -429,12 +427,12 @@ impl Library {
                 let rel_path: String = r.get(7)?;
                 let edit_version: Option<u32> = r.get(10)?;
                 let hash: Option<String> = r.get(11)?;
-                let stack = match r.get::<_, Option<i64>>(16)? {
+                let stack = match r.get::<_, Option<i64>>(15)? {
                     Some(id) => {
-                        let kind: String = r.get(18)?;
+                        let kind: String = r.get(17)?;
                         Some(StackBadge {
                             id,
-                            photos: r.get(17)?,
+                            photos: r.get(16)?,
                             kind: StackKind::from_sql(&kind)?,
                         })
                     }
@@ -454,7 +452,6 @@ impl Library {
                     edit_version,
                     media_kind: r.get(12)?,
                     duration_ms: r.get(13)?,
-                    rating: r.get(15)?,
                     stack,
                 };
                 Ok((photo, hash.filter(|_| edit_version.is_some())))
@@ -1115,14 +1112,6 @@ mod tests {
                     ..Default::default()
                 },
                 "UPDATE photos SET camera = 'Canon' WHERE id = ?1",
-            ),
-            (
-                "valoracion",
-                SearchFilters {
-                    min_rating: Some(4),
-                    ..Default::default()
-                },
-                "UPDATE photos SET rating = 5 WHERE id = ?1",
             ),
             (
                 "fechas",

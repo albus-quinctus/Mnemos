@@ -1,4 +1,4 @@
-//! Lector XMP mínimo (spec 024): valoración, descripción y palabras clave.
+//! Lector XMP mínimo (spec 024): descripción y palabras clave.
 //!
 //! Lee el paquete XMP incrustado en JPEG, PNG, WebP y TIFF (también DNG y los
 //! RAW con cabecera TIFF), o un archivo `.xmp` suelto. Solo lee: nunca escribe
@@ -29,7 +29,6 @@ const KEYWORD_MAX_CHARS: usize = 100;
 /// Como mucho se guardan estas palabras clave por foto.
 const KEYWORDS_MAX: usize = 200;
 
-const NS_XMP: &str = "http://ns.adobe.com/xap/1.0/";
 const NS_DC: &str = "http://purl.org/dc/elements/1.1/";
 const NS_RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const NS_XML: &str = "http://www.w3.org/XML/1998/namespace";
@@ -40,14 +39,9 @@ const JPEG_XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 /// Etiqueta TIFF con el paquete XMP.
 const TIFF_XMP_TAG: u16 = 700;
 
-/// Etiqueta EXIF `Rating` (0 a 5) que escribe Windows.
-const EXIF_RATING_TAG: u16 = 0x4746;
-
 /// Lo que MNEMOS usa de un XMP. Cada campo falta si el XMP no lo trae.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct XmpData {
-    /// `xmp:Rating` de 0 a 5. Un `-1` (rechazada) cuenta como 0.
-    pub rating: Option<u8>,
     /// `dc:description`: la entrada `x-default` o, si no la hay, la primera.
     pub description: Option<String>,
     /// `dc:subject`, sin repetidas (sin distinguir mayúsculas), en orden.
@@ -79,20 +73,6 @@ pub fn read_xmp_sidecar(path: &Path) -> Option<XmpData> {
     parse_xmp(&bytes)
 }
 
-/// Valoración de la etiqueta EXIF `Rating` (0 a 5), o `None` si no la hay o
-/// no es válida. Solo lee el archivo.
-pub fn exif_rating(path: &Path) -> Option<u8> {
-    let file = File::open(path).ok()?;
-    let exif = exif::Reader::new()
-        .read_from_container(&mut BufReader::new(file))
-        .ok()?;
-    let value = exif
-        .get_field(Tag(Context::Tiff, EXIF_RATING_TAG), In::PRIMARY)?
-        .value
-        .get_uint(0)?;
-    u8::try_from(value).ok().filter(|v| *v <= 5)
-}
-
 /// Interpreta un paquete XMP. `None` si está mal formado o no trae nada útil.
 pub fn parse_xmp(bytes: &[u8]) -> Option<XmpData> {
     if bytes.len() as u64 > XMP_MAX_BYTES {
@@ -110,7 +90,6 @@ fn strip_bom(bytes: &[u8]) -> &[u8] {
 /// Propiedad dentro de la que está el lector.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Property {
-    Rating,
     Description,
     Subject,
 }
@@ -132,7 +111,6 @@ impl From<quick_xml::events::attributes::AttrError> for Malformed {
 
 fn parse(text: &str) -> Result<XmpData, Malformed> {
     let mut reader = NsReader::from_str(text);
-    let mut rating: Option<String> = None;
     // (idioma, texto) de cada entrada de la descripción.
     let mut descriptions: Vec<(Option<String>, String)> = Vec::new();
     let mut keywords: Vec<String> = Vec::new();
@@ -152,15 +130,6 @@ fn parse(text: &str) -> Result<XmpData, Malformed> {
                 let local = e.local_name();
                 let local: &str = local.as_ref();
                 match (property, ns.as_deref(), local) {
-                    (None, Some(NS_RDF), "Description") => {
-                        if let Some(value) = rating_attribute(&reader, &e)? {
-                            rating = Some(value);
-                        }
-                    }
-                    (None, Some(NS_XMP), "Rating") => {
-                        property = Some((Property::Rating, depth));
-                        item = Some((None, String::new()));
-                    }
                     (None, Some(NS_DC), "description") => {
                         property = Some((Property::Description, depth));
                     }
@@ -171,16 +140,6 @@ fn parse(text: &str) -> Result<XmpData, Malformed> {
                         item = Some((lang_attribute(&reader, &e)?, String::new()));
                     }
                     _ => {}
-                }
-            }
-            Event::Empty(e) => {
-                let local = e.local_name();
-                if ns.as_deref() == Some(NS_RDF)
-                    && local.as_ref() == "Description"
-                    && property.is_none()
-                    && let Some(value) = rating_attribute(&reader, &e)?
-                {
-                    rating = Some(value);
                 }
             }
             Event::Text(e) => {
@@ -208,12 +167,6 @@ fn parse(text: &str) -> Result<XmpData, Malformed> {
             }
             Event::End(_) => {
                 match property {
-                    Some((Property::Rating, d)) if d == depth => {
-                        if let Some((_, text)) = item.take() {
-                            rating = Some(text);
-                        }
-                        property = None;
-                    }
                     Some((_, d)) if d == depth => {
                         property = None;
                         item = None;
@@ -241,7 +194,6 @@ fn parse(text: &str) -> Result<XmpData, Malformed> {
     }
 
     Ok(XmpData {
-        rating: rating.as_deref().and_then(parse_rating),
         description: pick_description(descriptions),
         keywords: clean_keywords(keywords),
     })
@@ -252,14 +204,6 @@ fn namespace(ns: &ResolveResult<'_>) -> Option<String> {
         ResolveResult::Bound(n) => Some(n.0.to_owned()),
         _ => None,
     }
-}
-
-/// `xmp:Rating` escrito como atributo de `rdf:Description`.
-fn rating_attribute(
-    reader: &NsReader<&[u8]>,
-    e: &BytesStart<'_>,
-) -> Result<Option<String>, Malformed> {
-    attribute(reader, e, NS_XMP, "Rating")
 }
 
 /// `xml:lang` de un `rdf:li`.
@@ -282,37 +226,6 @@ fn lang_attribute(
         }
     }
     Ok(None)
-}
-
-fn attribute(
-    reader: &NsReader<&[u8]>,
-    e: &BytesStart<'_>,
-    ns_wanted: &str,
-    local_wanted: &str,
-) -> Result<Option<String>, Malformed> {
-    for attr in e.attributes() {
-        let attr = attr?;
-        let (ns, local) = reader.resolver().resolve_attribute(attr.key);
-        if namespace(&ns).as_deref() == Some(ns_wanted) && local.as_ref() == local_wanted {
-            return Ok(Some(
-                attr.normalized_value(XmlVersion::Implicit1_0)?.into_owned(),
-            ));
-        }
-    }
-    Ok(None)
-}
-
-/// "4" → 4, "3.0" → 3, "-1" (rechazada) → 0. Fuera de -1..=5 o sin número: nada.
-fn parse_rating(text: &str) -> Option<u8> {
-    let value: f64 = text.trim().parse().ok()?;
-    if !value.is_finite() || value.fract() != 0.0 {
-        return None;
-    }
-    match value as i64 {
-        -1 => Some(0),
-        v @ 0..=5 => Some(v as u8),
-        _ => None,
-    }
 }
 
 fn pick_description(entries: Vec<(Option<String>, String)>) -> Option<String> {
@@ -492,7 +405,7 @@ mod tests {
 </x:xmpmeta>
 <?xpacket end="w"?>"#;
 
-    // darktable escribe la valoración como elemento y otros prefijos.
+    // darktable usa otros prefijos para los mismos espacios de nombres.
     const DARKTABLE: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about="" xmlns:a="http://ns.adobe.com/xap/1.0/" xmlns:b="http://purl.org/dc/elements/1.1/">
@@ -502,16 +415,15 @@ mod tests {
  </rdf:RDF>
 </x:xmpmeta>"#;
 
-    fn xmp(rating: &str) -> String {
+    fn xmp(description: &str) -> String {
         format!(
-            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="{NS_RDF}"><rdf:Description xmlns:xmp="{NS_XMP}" xmp:Rating="{rating}"/></rdf:RDF></x:xmpmeta>"#
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="{NS_RDF}"><rdf:Description xmlns:dc="{NS_DC}"><dc:description>{description}</dc:description></rdf:Description></rdf:RDF></x:xmpmeta>"#
         )
     }
 
     #[test]
     fn lee_lightroom() {
         let d = parse_xmp(LIGHTROOM.as_bytes()).unwrap();
-        assert_eq!(d.rating, Some(4));
         assert_eq!(d.description.as_deref(), Some("Subida al Naranjo & vuelta"));
         assert_eq!(d.keywords, ["Montaña", "Picos de Europa"]);
     }
@@ -519,21 +431,8 @@ mod tests {
     #[test]
     fn lee_darktable() {
         let d = parse_xmp(DARKTABLE.as_bytes()).unwrap();
-        assert_eq!(d.rating, Some(2));
         assert_eq!(d.description, None);
         assert_eq!(d.keywords, ["Gatos"]);
-    }
-
-    #[test]
-    fn valoraciones() {
-        let r = |s: &str| parse_xmp(xmp(s).as_bytes()).and_then(|d| d.rating);
-        assert_eq!(r("5"), Some(5));
-        assert_eq!(r("0"), Some(0));
-        assert_eq!(r("-1"), Some(0));
-        assert_eq!(r("3.0"), Some(3));
-        assert_eq!(r("6"), None);
-        assert_eq!(r("2.5"), None);
-        assert_eq!(r("muchas"), None);
     }
 
     #[test]
@@ -581,7 +480,7 @@ mod tests {
 
     #[test]
     fn ignora_xmp_enorme() {
-        let mut s = xmp("3").into_bytes();
+        let mut s = xmp("x").into_bytes();
         s.extend(std::iter::repeat_n(b' ', XMP_MAX_BYTES as usize));
         assert_eq!(parse_xmp(&s), None);
     }
@@ -690,7 +589,6 @@ mod tests {
         ] {
             let p = escribe(dir.path(), name, &bytes);
             let d = read_xmp(&p).unwrap_or_else(|| panic!("{name} sin XMP"));
-            assert_eq!(d.rating, Some(4), "{name}");
             assert_eq!(d.keywords.len(), 2, "{name}");
         }
     }
@@ -717,27 +615,8 @@ mod tests {
     fn lee_un_xmp_suelto() {
         let dir = tempfile::tempdir().unwrap();
         let p = escribe(dir.path(), "IMG_1.CR2.xmp", DARKTABLE.as_bytes());
-        assert_eq!(read_xmp_sidecar(&p).unwrap().rating, Some(2));
+        assert_eq!(read_xmp_sidecar(&p).unwrap().keywords, ["Gatos"]);
         assert_eq!(read_xmp_sidecar(&dir.path().join("otro.xmp")), None);
-    }
-
-    #[test]
-    fn lee_la_valoracion_exif_de_windows() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = escribe(
-            dir.path(),
-            "w.tif",
-            &tiff_with(&[(256, 3, vec![1, 0]), (EXIF_RATING_TAG, 3, vec![3, 0])]),
-        );
-        assert_eq!(exif_rating(&p), Some(3));
-        let mala = escribe(
-            dir.path(),
-            "m.tif",
-            &tiff_with(&[(256, 3, vec![1, 0]), (EXIF_RATING_TAG, 3, vec![9, 0])]),
-        );
-        assert_eq!(exif_rating(&mala), None);
-        let sin = escribe(dir.path(), "s.tif", &tiff_with(&[(256, 3, vec![1, 0])]));
-        assert_eq!(exif_rating(&sin), None);
     }
 
     #[test]
@@ -747,7 +626,6 @@ mod tests {
         let p = escribe(dir.path(), "a.jpg", &bytes);
         let antes = fs::metadata(&p).unwrap().modified().unwrap();
         read_xmp(&p).unwrap();
-        exif_rating(&p);
         assert_eq!(fs::read(&p).unwrap(), bytes);
         assert_eq!(fs::metadata(&p).unwrap().modified().unwrap(), antes);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
