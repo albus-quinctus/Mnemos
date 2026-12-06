@@ -260,6 +260,10 @@ fusionarla.
        de la barra de selección, panel de filtros, pastillas, sin resultados),
        en claro y oscuro (`capturas/024-*.png`), para que Paulo las apruebe.
        (Hechas; esperan la aprobación de Paulo.)
+       Nota: Paulo aprobó las capturas el 2026-12-06 salvo las estrellas, que
+       decidió no tener en la interfaz (Favoritos se mantiene); las de visor y
+       selección con estrellas ya no valen y se quitan las estrellas de las
+       demás.
 2. [x] `mnemos-imaging`: `xmp.rs` con `quick-xml` (JPEG, PNG, WebP, TIFF/RAW y
        `.xmp` suelto), valoración EXIF; pruebas con muestras reales y con XMP
        mal formado, enorme y con entidades; `cargo deny`. `read_xmp`,
@@ -287,14 +291,24 @@ fusionarla.
        resuelve «Seleccionar todo» con `select_all`) y devuelve
        `Vec<PreviousRating>` para `restore_ratings`. Ignora la Papelera.
        `rating` en `GridPhoto` y `PhotoDetails`; `Error::InvalidRating`.
-6. [ ] Tauri y visor: `read_pending_metadata` en segundo plano al abrir la
+6. [x] Tauri y visor: `read_pending_metadata` en segundo plano al abrir la
        biblioteca; comandos `valorar` y `deshacer_valoracion`, estrellas en
        la barra del visor y en Detalles, teclas `0` a `5`, aviso con
        «Deshacer»; pruebas de la interfaz.
        (Backend Tauri hecho: valorar, deshacer_valoracion y lectura en segundo
        plano al abrir; falta la interfaz, que espera las capturas.)
+       Nota: Paulo decidió el 2026-12-06 no tener estrellas en la interfaz
+       (Favoritos se mantiene): no habrá estrellas en el visor ni en Detalles,
+       ni teclas `0` a `5`, ni aviso de valoración. Hecho lo demás: Detalles ya
+       enseña cámara y objetivo (spec 011, `camera_info`) y la interfaz
+       escucha el evento `metadatos` de la lectura en segundo plano
+       (`lib/metadatos/`) para recargar las vistas abiertas (etiquetas nuevas
+       de las palabras clave).
 7. [ ] Barra de selección y cuadrícula: «Valorar», teclas con selección,
        «★ N» en las miniaturas valoradas; pruebas.
+       Nota: Paulo decidió el 2026-12-06 no tener estrellas en la interfaz
+       (Favoritos se mantiene): sin «Valorar», sin teclas y sin «★ N». Tarea
+       descartada.
 8. [x] `mnemos-core` (espera a la hora local de la 022): `SearchFilters` en
        `search_filter`, `filter_options`, índices si hacen falta; pruebas de
        cada filtro y de combinaciones; medida con 10 000 fotos en
