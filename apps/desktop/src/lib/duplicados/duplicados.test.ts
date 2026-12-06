@@ -76,6 +76,7 @@ describe("duplicados", () => {
         duration_ms: 42000,
         stack: null,
         rating: 0,
+        verify_problem: null,
       },
     ]);
   });

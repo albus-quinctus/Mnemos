@@ -459,6 +459,11 @@
         <p class="titulo">Esta pila ya no tiene fotos</p>
         <p>Pulsa «Volver» para seguir con tu biblioteca.</p>
       </div>
+    {:else if coleccionDe(vista) === "con_problemas"}
+      <div class="sin-resultados">
+        <p class="titulo">No hay archivos con problemas</p>
+        <p>La última comprobación no encontró nada dañado ni que falte.</p>
+      </div>
     {:else if esVistaExplorar(vista)}
       <div class="sin-resultados">
         <p class="titulo">Aquí ya no queda nada</p>
@@ -529,7 +534,11 @@
               style:width="{celda.ancho}px"
               style:height="{bloque.alto - bloque.altoTitulo}px"
             >
-              {#if foto.thumbnail_failed || fallidas.has(foto.id)}
+              {#if foto.verify_problem === "falta"}
+                <div class="sin-vista">
+                  <span>Sin vista previa</span>
+                </div>
+              {:else if foto.thumbnail_failed || fallidas.has(foto.id)}
                 <div class="sin-vista">
                   <span>{foto.media_kind === "video" ? "Vídeo sin vista previa" : "Sin vista previa"}</span>
                   <span class="nombre">{foto.name}</span>
@@ -557,6 +566,17 @@
               {#if enPila && celda.indice === 0}
                 <span class="insignia portada" title="Portada de la pila">Portada</span>
               {/if}
+              {#if foto.verify_problem}
+                <span
+                  class="insignia problema"
+                  title={foto.verify_problem === "falta"
+                    ? "El original ya no está en su sitio"
+                    : "El original no coincide con el que se importó"}
+                >
+                  <Icono nombre="aviso" tamano={16} />
+                  {foto.verify_problem === "falta" ? "Falta" : "Dañada"}
+                </span>
+              {/if}
               {#if foto.stack}
                 <!-- Pila (spec 023): una casilla para todas sus fotos. -->
                 <span
@@ -568,7 +588,7 @@
                 </span>
               {/if}
               {#if foto.favorite}
-                <span class="insignia favorita" title="En Favoritos">
+                <span class="insignia favorita" class:con-problema={foto.verify_problem} title="En Favoritos">
                   <Icono nombre="estrella" tamano={18} relleno />
                 </span>
               {/if}
@@ -848,6 +868,15 @@
     top: 8px;
     right: 8px;
     bottom: auto;
+  }
+
+  /* Lo que encontró «Comprobar biblioteca» (spec 022). */
+  .problema {
+    left: 8px;
+  }
+
+  .pila,
+  .problema {
     align-items: center;
     gap: 4px;
     padding: 2px 8px 2px 6px;
@@ -877,6 +906,10 @@
     font-size: 12px;
     font-weight: 600;
     line-height: 18px;
+  }
+
+  .favorita.con-problema {
+    left: 96px;
   }
 
   .favorita {

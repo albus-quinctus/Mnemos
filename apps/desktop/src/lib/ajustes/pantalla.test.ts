@@ -3,9 +3,7 @@ import { esTeclaPantallaCompleta } from "./pantalla";
 
 const tecla = (
   key: string,
-  mods: Partial<
-    Record<"ctrlKey" | "altKey" | "metaKey" | "shiftKey", boolean>
-  > = {},
+  mods: Partial<Record<"ctrlKey" | "altKey" | "metaKey" | "shiftKey", boolean>> = {},
 ) => ({
   key,
   ctrlKey: false,
@@ -21,22 +19,14 @@ describe("esTeclaPantallaCompleta", () => {
   });
 
   it("F11 con modificadores no", () => {
-    expect(esTeclaPantallaCompleta(tecla("F11", { ctrlKey: true }))).toBe(
-      false,
-    );
-    expect(esTeclaPantallaCompleta(tecla("F11", { shiftKey: true }))).toBe(
-      false,
-    );
+    expect(esTeclaPantallaCompleta(tecla("F11", { ctrlKey: true }))).toBe(false);
+    expect(esTeclaPantallaCompleta(tecla("F11", { shiftKey: true }))).toBe(false);
     expect(esTeclaPantallaCompleta(tecla("F11", { altKey: true }))).toBe(false);
   });
 
   it("Ctrl + Cmd + F, el atajo de macOS, también", () => {
-    expect(
-      esTeclaPantallaCompleta(tecla("f", { ctrlKey: true, metaKey: true })),
-    ).toBe(true);
-    expect(
-      esTeclaPantallaCompleta(tecla("F", { ctrlKey: true, metaKey: true })),
-    ).toBe(true);
+    expect(esTeclaPantallaCompleta(tecla("f", { ctrlKey: true, metaKey: true }))).toBe(true);
+    expect(esTeclaPantallaCompleta(tecla("F", { ctrlKey: true, metaKey: true }))).toBe(true);
   });
 
   it("la F suelta o con un solo modificador no (favorita, buscar)", () => {
