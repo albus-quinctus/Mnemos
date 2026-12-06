@@ -43,12 +43,15 @@ impl From<BackupInfo> for Copia {
     }
 }
 
-/// Raíz de la biblioteca abierta o, si no hay ninguna (base dañada), `ruta`.
+/// `ruta` si se da (la pantalla de base dañada, con otra biblioteca quizá
+/// abierta) o, si no, la raíz de la biblioteca abierta.
 fn raiz(estado: &OpenLibrary, ruta: Option<String>) -> Result<PathBuf, String> {
-    if let Some(lib) = lock(&estado.0).as_ref() {
-        return Ok(lib.root().to_path_buf());
+    if let Some(ruta) = ruta {
+        return Ok(PathBuf::from(ruta));
     }
-    ruta.map(PathBuf::from)
+    lock(&estado.0)
+        .as_ref()
+        .map(|lib| lib.root().to_path_buf())
         .ok_or_else(|| "no hay ninguna biblioteca abierta".to_string())
 }
 
@@ -71,15 +74,24 @@ pub fn restaurar_copia(
     miniaturas: State<'_, Thumbnails>,
 ) -> Result<LibraryInfo, String> {
     let root = raiz(&estado, ruta)?;
-    // Se cierran la biblioteca y la cola de miniaturas antes de tocar la base.
-    lock(&miniaturas.0).take();
-    lock(&estado.0).take();
+    // Si la que se restaura es la abierta, se cierran ella y su cola de
+    // miniaturas antes de tocar la base. Con la base dañada no hay ninguna
+    // abierta de esa carpeta y no se toca la que haya.
+    let abierta = lock(&estado.0)
+        .as_ref()
+        .is_some_and(|lib| lib.root() == root);
+    if abierta {
+        lock(&miniaturas.0).take();
+        lock(&estado.0).take();
+    }
     let hecho = restore_backup(&root, &nombre).map_err(|e| e.to_string());
     let lib = Library::open(&root).map_err(|e| e.to_string());
     match (hecho, lib) {
         (Ok(_), Ok(lib)) => adoptar(lib, &app, &estado, &miniaturas),
         (Err(e), Ok(lib)) => {
-            let _ = adoptar(lib, &app, &estado, &miniaturas);
+            if abierta {
+                let _ = adoptar(lib, &app, &estado, &miniaturas);
+            }
             Err(e)
         }
         (Err(e), Err(_)) | (Ok(_), Err(e)) => Err(e),
