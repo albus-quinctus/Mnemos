@@ -389,8 +389,13 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
         en Detalles; pruebas.
         (La tira pide las fotos por `vista_fotos` con `{ pila }`. «Abrir pila»
         llama a `abrirPila`; la vista de la pila es la tarea 11.)
-11. [ ] Interfaz: vista de la pila con alcance «foto», «Usar como portada»,
+11. [x] Interfaz: vista de la pila con alcance «foto», «Usar como portada»,
         Duplicados con la marca «En una pila»; pruebas.
+        (Se llega con «Abrir pila» o con la insignia. Dentro, la selección, el
+        visor y las etiquetas mandan `alcance: "foto"`; Duplicados y los
+        Detalles también. «Deshacer» de favoritos, álbumes y etiquetas manda
+        las fotos exactas con alcance `foto`. `DuplicateCopy` gana `in_stack`
+        para la marca «En una pila».)
 12. [x] `tests/originales_intactos.rs` (apilar, desapilar, portada, agrupación
         automática y acciones sobre pilas sin tocar originales) y sección
         «Pilas» en `docs/arquitectura.md`.

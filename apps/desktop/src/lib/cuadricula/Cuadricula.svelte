@@ -17,6 +17,7 @@
   } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
   import { nombreTipo, textoFotos } from "$lib/pilas/pilas";
+  import { abrirPila } from "$lib/navegacion.svelte";
   import { miniaturaUrl } from "$lib/media";
   import {
     alternarDia,
@@ -62,8 +63,16 @@
   }: { texto?: string; vista?: Vista; activa?: boolean; onSalir?: () => void } = $props();
 
   const pedirMeses = () => (texto ? buscarMeses(texto) : vistaMeses(vista));
-  const pedirFotos = (despues: Cursor | null, limite: number) =>
-    texto ? buscarFotos(texto, despues, limite) : vistaFotos(vista, despues, limite);
+  // Dentro de una pila abierta (spec 023) la primera foto es la portada y las
+  // fotos se tratan una a una: sin insignia de pila ni recuento de la pila.
+  const enPila = $derived(!texto && typeof vista === "object" && "pila" in vista);
+  const pedirFotos = async (despues: Cursor | null, limite: number) => {
+    if (texto) return buscarFotos(texto, despues, limite);
+    const pagina = await vistaFotos(vista, despues, limite);
+    return enPila
+      ? { ...pagina, photos: pagina.photos.map((f) => ({ ...f, stack: null })) }
+      : pagina;
+  };
   // En la búsqueda, en Favoritos, en un álbum y en una etiqueta salen
   // archivadas: llevan la caja. Las vistas de Explorar no las incluyen.
   const marcaArchivadas = $derived(
@@ -128,6 +137,12 @@
   });
 
   function alPulsarFoto(e: MouseEvent, indice: number) {
+    // Pulsar la insignia abre la pila (spec 023); con selección, selecciona.
+    const pila = fotos[indice].stack;
+    if (pila && !haySeleccion() && (e.target as Element).closest?.(".pila")) {
+      abrirPila(pila.id);
+      return;
+    }
     const mods = { ctrl: e.ctrlKey || e.metaKey, mayus: e.shiftKey };
     if (!clicEnFoto(fotos[indice], mods)) abierta = indice;
   }
@@ -439,6 +454,11 @@
         <p class="titulo">Ninguna foto tiene esta etiqueta</p>
         <p>Ve a Fotos, selecciona algunas y pulsa «Etiquetar».</p>
       </div>
+    {:else if enPila}
+      <div class="sin-resultados">
+        <p class="titulo">Esta pila ya no tiene fotos</p>
+        <p>Pulsa «Volver» para seguir con tu biblioteca.</p>
+      </div>
     {:else if esVistaExplorar(vista)}
       <div class="sin-resultados">
         <p class="titulo">Aquí ya no queda nada</p>
@@ -534,11 +554,14 @@
                   {#if foto.duration_ms}{duracion(foto.duration_ms)}{/if}
                 </span>
               {/if}
+              {#if enPila && celda.indice === 0}
+                <span class="insignia portada" title="Portada de la pila">Portada</span>
+              {/if}
               {#if foto.stack}
                 <!-- Pila (spec 023): una casilla para todas sus fotos. -->
                 <span
                   class="insignia pila"
-                  title="Pila de {textoFotos(foto.stack.photos)} ({nombreTipo(foto.stack.kind)})"
+                  title="Pila de {textoFotos(foto.stack.photos)} ({nombreTipo(foto.stack.kind)}). Pulsa para abrirla"
                 >
                   <Icono nombre="pila" tamano={14} grosor={2.2} />
                   {foto.stack.photos}
@@ -613,6 +636,7 @@
     onEnviadaPapelera={papelera ? undefined : quitarDelVisor}
     onRestaurada={papelera ? quitarDelVisor : undefined}
     onEliminar={papelera ? (id) => pedirEliminar([id]) : undefined}
+    pilaAbierta={enPila && typeof vista === "object" && "pila" in vista ? vista.pila : undefined}
   />
 {/if}
 
@@ -832,6 +856,26 @@
     font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+    line-height: 18px;
+    /* Pulsarla abre la pila. */
+    pointer-events: auto;
+    cursor: pointer;
+  }
+
+  .pila:hover {
+    background: rgba(0, 0, 0, 0.8);
+  }
+
+  /* «Portada» en la vista de una pila: donde va la insignia de las demás. */
+  .portada {
+    top: 8px;
+    right: 8px;
+    bottom: auto;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.6);
+    font-size: 12px;
+    font-weight: 600;
     line-height: 18px;
   }
 

@@ -3,6 +3,7 @@
 // una transacción y el aviso permite deshacerlo.
 import { ponerEtiqueta, quitarEtiqueta } from "$lib/biblioteca";
 import { avisarCambio } from "$lib/cambios.svelte";
+import { alcanceDeLaSeleccion } from "$lib/pilas/alcance";
 import { ejecutar, fotosTexto, mostrarAviso, terminar } from "$lib/seleccion/acciones.svelte";
 import { limpiarSeleccion, seleccion } from "$lib/seleccion/seleccion.svelte";
 import { resumenCambios, type CambioEtiqueta } from "./etiquetas";
@@ -27,9 +28,9 @@ export function quitarSeleccionDeEtiqueta() {
   if (id === null) return;
   const nombre = nombreEtiquetaAbierta();
   return ejecutar(async () => {
-    const cambiadas = await quitarEtiqueta([...seleccion.ids], id);
+    const cambiadas = await quitarEtiqueta([...seleccion.ids], id, alcanceDeLaSeleccion());
     terminar(`${fotosTexto(cambiadas.length, "quitada")} de «${nombre}»`, () =>
-      ponerEtiqueta(cambiadas, id),
+      ponerEtiqueta(cambiadas, id, "foto"),
     );
     cargarEtiquetas();
   });
@@ -51,8 +52,8 @@ export function terminarEtiquetado(cambios: (CambioEtiqueta & { id: number })[])
     deshacer: async () => {
       for (const c of [...cambios].reverse()) {
         if (c.fotos.length === 0) continue;
-        if (c.puesta) await quitarEtiqueta(c.fotos, c.id);
-        else await ponerEtiqueta(c.fotos, c.id);
+        if (c.puesta) await quitarEtiqueta(c.fotos, c.id, "foto");
+        else await ponerEtiqueta(c.fotos, c.id, "foto");
       }
       avisarCambio();
       cargarEtiquetas();
