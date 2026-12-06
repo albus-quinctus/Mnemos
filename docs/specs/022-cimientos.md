@@ -379,7 +379,9 @@ Comprobar
 Interfaz
 11. [ ] Diseño: capturas en claro y oscuro para aprobar. (Hechas, `capturas/022-*.png`;
         esperan la aprobación de Paulo.)
-12. [ ] Ajustes, sección «Biblioteca»: copias, lista y restaurar.
+12. [x] Ajustes, sección «Biblioteca»: copias, lista y restaurar.
+        Comandos Tauri `copias` y `restaurar_copia` (cierra y reabre la
+        biblioteca); las diarias solo llevan día, sin hora.
 13. [ ] Ajustes: comprobar biblioteca con progreso y resultado; vista «Con
         problemas».
 
