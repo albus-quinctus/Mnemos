@@ -381,8 +381,10 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
        comando.)
 9. [ ] Interfaz: insignia en la cuadrícula, recuento «(7 fotos)» en la barra
        de selección, «Apilar» y «Desapilar», avisos; pruebas.
-10. [ ] Interfaz: tira del visor, `Mayús` + flechas, `S`, «Abrir pila», línea
+10. [x] Interfaz: tira del visor, `Mayús` + flechas, `S`, «Abrir pila», línea
         en Detalles; pruebas.
+        (La tira pide las fotos por `vista_fotos` con `{ pila }`. «Abrir pila»
+        llama a `abrirPila`; la vista de la pila es la tarea 11.)
 11. [ ] Interfaz: vista de la pila con alcance «foto», «Usar como portada»,
         Duplicados con la marca «En una pila»; pruebas.
 12. [x] `tests/originales_intactos.rs` (apilar, desapilar, portada, agrupación

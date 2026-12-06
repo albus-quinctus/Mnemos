@@ -29,6 +29,10 @@
     type Geometria,
     type TamanoExportacion,
   } from "$lib/biblioteca";
+  import { cargarMiembros, vecinoEnPila } from "$lib/pilas/miembros";
+  import { nombreTipo } from "$lib/pilas/pilas";
+  import { alternarTiraPila, tiraPila } from "$lib/pilas/tira.svelte";
+  import TiraPila from "$lib/pilas/TiraPila.svelte";
   import Icono from "$lib/componentes/Icono.svelte";
   import {
     carpetaDe,
@@ -44,7 +48,7 @@
   import { lineaCompartida } from "$lib/editor/compartida";
   import Editor from "$lib/editor/Editor.svelte";
   import EtiquetasFoto from "$lib/etiquetas/EtiquetasFoto.svelte";
-  import { abrirEtiqueta } from "$lib/navegacion.svelte";
+  import { abrirEtiqueta, abrirPila } from "$lib/navegacion.svelte";
   import { fotoUrl, miniaturaUrl, videoUrl } from "$lib/media";
   import { describirErrorVideo } from "$lib/miniaturas-video/generador";
   import { accionVideo, aplicarAccion, sonido } from "./reproductor";
@@ -162,7 +166,42 @@
     return "No se puede mostrar esta foto";
   }
 
-  const foto = $derived(fotos[indice]);
+  // La tarjeta de la cuadrícula; si es una pila (spec 023), se puede ver
+  // cualquiera de sus fotos desde la tira sin cambiar de tarjeta.
+  const tarjeta = $derived(fotos[indice]);
+  const pila = $derived(tarjeta?.stack ?? null);
+  let miembros = $state<FotoCuadricula[]>([]);
+  let elegida = $state<number | null>(null);
+  const foto = $derived(miembros.find((m) => m.id === elegida) ?? tarjeta);
+  $effect(() => {
+    const id = pila?.id ?? null;
+    void pila?.photos;
+    elegida = null;
+    miembros = [];
+    if (id === null) return;
+    let vigente = true;
+    cargarMiembros(id)
+      .then((m) => {
+        if (vigente) miembros = m;
+      })
+      .catch(() => {});
+    return () => {
+      vigente = false;
+    };
+  });
+
+  /** Mayús + flechas: la foto anterior o siguiente de la tira de la pila. */
+  function recorrerPila(paso: number) {
+    const destino = vecinoEnPila(miembros, foto?.id, paso);
+    if (destino) elegida = destino.id;
+  }
+
+  function abrirLaPila() {
+    if (!pila) return;
+    const id = pila.id;
+    onCerrar();
+    abrirPila(id);
+  }
   // Vídeos (spec 019).
   const esVideo = $derived(foto?.media_kind === "video");
   let reproductor = $state<HTMLVideoElement | null>(null);
@@ -662,6 +701,9 @@
     else if (enPapelera && esTeclaPapelera(e)) {
       if (foto && !borrado.enCurso) onEliminar?.(foto.id);
     } else if (enPapelera && !["ArrowRight", "ArrowLeft"].includes(e.key)) return;
+    else if (pila && !esVideo && miembros.length > 1 && e.shiftKey && (e.key === "ArrowRight" || e.key === "ArrowLeft"))
+      recorrerPila(e.key === "ArrowRight" ? 1 : -1);
+    else if (pila && (e.key === "s" || e.key === "S") && !e.shiftKey) alternarTiraPila();
     else if (esVideo && reproductor && accionVideo(e)) aplicarAccion(reproductor, accionVideo(e));
     else if ((e.key === "e" || e.key === "E") && !e.shiftKey && !esVideo) abrirEditor();
     else if ((e.key === "t" || e.key === "T") && !e.shiftKey && foto) irAEtiquetas();
@@ -852,6 +894,17 @@
       </button>
     {/if}
     {/if}
+    {#if pila}
+      <button
+        type="button"
+        class="boton texto"
+        title="Abrir la pila"
+        onclick={abrirLaPila}
+      >
+        <Icono nombre="pila" />
+        <span>Abrir pila</span>
+      </button>
+    {/if}
     <button
       type="button"
       class="boton info"
@@ -929,6 +982,24 @@
       </p>
     {/if}
 
+    {#if pila && miembros.length > 0}
+      {#if tiraPila.visible}
+        <TiraPila
+          tipo={pila.kind}
+          {miembros}
+          actual={foto?.id}
+          portada={tarjeta.id}
+          onElegir={(m) => (elegida = m.id)}
+          onOcultar={alternarTiraPila}
+        />
+      {:else}
+        <button type="button" class="mostrar-pila" title="Mostrar la tira de la pila (S)" onclick={alternarTiraPila}>
+          <Icono nombre="pila" tamano={16} grosor={2} />
+          Mostrar la pila
+        </button>
+      {/if}
+    {/if}
+
     {#if indice > 0}
       <button type="button" class="boton flecha izquierda" aria-label="Anterior" onclick={() => ir(-1)}>
         <Icono nombre="anterior" tamano={28} />
@@ -960,6 +1031,15 @@
       <h2>Detalles</h2>
       {#if info}
         <dl>
+          {#if pila}
+            <dt>Pila</dt>
+            <dd>
+              En una pila de {pila.photos.toLocaleString("es")} ({nombreTipo(pila.kind)}).
+              <div class="acciones-fecha">
+                <button type="button" class="texto" onclick={abrirLaPila}>Abrir pila</button>
+              </div>
+            </dd>
+          {/if}
           <dt>Ruta</dt>
           <dd class="mono">{info.rel_path}</dd>
           <dt>Dimensiones</dt>
@@ -1519,6 +1599,25 @@
     width: calc(100% - 144px);
     height: calc(100% - 32px);
     object-fit: contain;
+  }
+
+  .mostrar-pila {
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(20, 20, 24, 0.88);
+    color: var(--visor-texto);
+    font: inherit;
+    font-size: 0.85rem;
+    transform: translateX(-50%);
+    cursor: pointer;
   }
 
   .apagada {
