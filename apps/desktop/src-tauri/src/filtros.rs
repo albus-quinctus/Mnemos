@@ -20,12 +20,11 @@ mod tests {
     #[test]
     fn los_filtros_se_leen_del_json_de_la_interfaz() {
         let json = r#"{"tipo":"raw","camara":"Canon EOS R5","objetivo":null,
-            "desde":"2024-01-01","hasta":"2024-12-31","valoracion_minima":4,
+            "desde":"2024-01-01","hasta":"2024-12-31",
             "favoritas":true,"album":2,"etiqueta":7}"#;
         let f: SearchFilters = serde_json::from_str(json).unwrap();
         assert_eq!(f.camera.as_deref(), Some("Canon EOS R5"));
         assert_eq!(f.from.as_deref(), Some("2024-01-01"));
-        assert_eq!(f.min_rating, Some(4));
         assert!(f.favorites);
         assert_eq!((f.album, f.tag), (Some(2), Some(7)));
         let vacio: SearchFilters = serde_json::from_str("{}").unwrap();

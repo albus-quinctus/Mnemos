@@ -2,6 +2,10 @@
 
 - Estado: en curso
 - Fase: F2 (0.5 beta)
+- Nota 2026-12-06: Paulo decidió quitar las estrellas, en la interfaz y en el
+  núcleo. Lo que esta spec dice de estrellas, valoración, «Valorar», teclas
+  `0` a `5` y «Valoración mínima» ya no vale; Favoritos se mantiene. Las
+  columnas `rating` y `rating_source` de la migración 0019 quedan sin usar.
 
 ## Qué y por qué
 Quiero poder dar de 1 a 5 estrellas a mis fotos y vídeos, y encontrar fotos
@@ -264,6 +268,7 @@ fusionarla.
        decidió no tener en la interfaz (Favoritos se mantiene); las de visor y
        selección con estrellas ya no valen y se quitan las estrellas de las
        demás.
+       Nota: Paulo decidió el 2026-12-06 quitar las estrellas (también del núcleo); Favoritos se mantiene. Las capturas con estrellas ya no valen.
 2. [x] `mnemos-imaging`: `xmp.rs` con `quick-xml` (JPEG, PNG, WebP, TIFF/RAW y
        `.xmp` suelto), valoración EXIF; pruebas con muestras reales y con XMP
        mal formado, enorme y con entidades; `cargo deny`. `read_xmp`,
@@ -271,6 +276,7 @@ fusionarla.
        funciones opcionales (ya estaba en el árbol por Tauri). Las pruebas
        usan paquetes como los de Lightroom y darktable dentro de archivos
        mínimos generados en la prueba.
+       Nota: Paulo decidió el 2026-12-06 quitar las estrellas (también del núcleo); Favoritos se mantiene. Se quitan `exif_rating` y la lectura de `xmp:Rating`; sigue leyendo descripción y palabras clave.
 3. [x] `mnemos-core`: migración 0019; el indexado lee una vez XMP incrustado,
        valoración EXIF y cámara (`metadata_at`), crea las etiquetas y rellena la
        descripción vacía; pruebas de reindexado y de valor manual. En
@@ -279,6 +285,7 @@ fusionarla.
        app llamará en segundo plano al abrir una biblioteca antigua (tarea 6).
        La importación ya lee el XMP incrustado, después de aplicar Takeout.
        Índice parcial `photos_metadata_pending` para encontrar las pendientes.
+       Nota: Paulo decidió el 2026-12-06 quitar las estrellas (también del núcleo); Favoritos se mantiene. Se quita la lectura de la valoración; `rating` y `rating_source` de la migración 0019 quedan en la base sin usar.
 4. [x] `mnemos-core`: la importación busca `foto.ext.xmp` y `foto.xmp` en la
        carpeta de origen y le da prioridad; pruebas con Takeout a la vez,
        RAW+JPEG y fotos repetidas. `metadata::sidecar_of` (también `.XMP` en
@@ -291,6 +298,7 @@ fusionarla.
        resuelve «Seleccionar todo» con `select_all`) y devuelve
        `Vec<PreviousRating>` para `restore_ratings`. Ignora la Papelera.
        `rating` en `GridPhoto` y `PhotoDetails`; `Error::InvalidRating`.
+       Nota: Paulo decidió el 2026-12-06 quitar las estrellas (también del núcleo); Favoritos se mantiene. Se quitan `set_rating`, `restore_ratings`, `PreviousRating`, `InvalidRating` y `rating` de `GridPhoto` y `PhotoDetails`.
 6. [x] Tauri y visor: `read_pending_metadata` en segundo plano al abrir la
        biblioteca; comandos `valorar` y `deshacer_valoracion`, estrellas en
        la barra del visor y en Detalles, teclas `0` a `5`, aviso con
@@ -304,6 +312,7 @@ fusionarla.
        escucha el evento `metadatos` de la lectura en segundo plano
        (`lib/metadatos/`) para recargar las vistas abiertas (etiquetas nuevas
        de las palabras clave).
+       Nota: Paulo decidió el 2026-12-06 quitar las estrellas (también del núcleo); Favoritos se mantiene. Se quitan `valorar` y `deshacer_valoracion`, y no habrá estrellas en el visor, Detalles ni teclas `0` a `5`. Queda la lectura en segundo plano al abrir y, en Detalles, cámara y objetivo.
 7. [ ] Barra de selección y cuadrícula: «Valorar», teclas con selección,
        «★ N» en las miniaturas valoradas; pruebas.
        Nota: Paulo decidió el 2026-12-06 no tener estrellas en la interfaz
@@ -314,6 +323,7 @@ fusionarla.
        cada filtro y de combinaciones; medida con 10 000 fotos en
        `docs/rendimiento.md`. Hecho: módulo `filters.rs`; sin índices nuevos
        (lo más lento, el tipo RAW, 14 ms).
+       Nota: Paulo decidió el 2026-12-06 quitar las estrellas (también del núcleo); Favoritos se mantiene. Se quita `valoracion_minima` de `SearchFilters`.
 9. [x] Tauri e interfaz: argumento `filtros` en la búsqueda, comando
        `opciones_filtros`, botón y panel de filtros, pastillas, `Esc`, sin
        resultados; pruebas de la interfaz.
@@ -328,4 +338,5 @@ fusionarla.
         y filtrar sin tocar originales ni crear `.xmp`) y sección «Filtros y
         estrellas» en `docs/arquitectura.md`. Hecho: prueba
         `estrellas_y_filtros_no_tocan_los_originales` y sección nueva.
+        Nota: Paulo decidió el 2026-12-06 quitar las estrellas (también del núcleo); Favoritos se mantiene. La prueba y la sección de arquitectura ya no hablan de valorar.
 11. [ ] Probarlo en la app real con la biblioteca del disco (Paulo).

@@ -48,7 +48,7 @@ fn filtros_con_10_000_fotos() {
         conn.execute_batch("BEGIN").unwrap();
         for i in 1..=FOTOS {
             // Una de cada 10 sin cámara (capturas, descargas); vídeos y RAW
-            // repartidos; una de cada 4 con estrellas.
+            // repartidos.
             let (camara, objetivos) = CAMARAS[(i % 5) as usize];
             let camara = (i % 10 != 1).then_some(camara);
             let objetivo = camara
@@ -61,12 +61,11 @@ fn filtros_con_10_000_fotos() {
             };
             let rel = format!("Originales/{:03}/IMG_{i:05}.{ext}", i / 1000);
             let fecha = AHORA - (i * 47_303) % QUINCE_ANOS;
-            let rating = if i % 4 == 0 { i % 5 + 1 } else { 0 };
             conn.execute(
                 "INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at,
-                                     taken_local, media_kind, camera, lens, rating,
+                                     taken_local, media_kind, camera, lens,
                                      favorite, archived_at)
-                 VALUES (?1, ?2, 1, ?3, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 VALUES (?1, ?2, 1, ?3, 0, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     i,
                     rel,
@@ -74,7 +73,6 @@ fn filtros_con_10_000_fotos() {
                     kind,
                     camara,
                     objetivo,
-                    rating,
                     i % 7 == 3,
                     (i % 9 == 0).then_some(1),
                 ],
@@ -156,22 +154,6 @@ fn filtros_con_10_000_fotos() {
             },
         ),
         (
-            "★ o más",
-            "",
-            SearchFilters {
-                min_rating: Some(1),
-                ..nada.clone()
-            },
-        ),
-        (
-            "★★★★★",
-            "",
-            SearchFilters {
-                min_rating: Some(5),
-                ..nada.clone()
-            },
-        ),
-        (
             "solo favoritas",
             "",
             SearchFilters {
@@ -196,11 +178,10 @@ fn filtros_con_10_000_fotos() {
             },
         ),
         (
-            "texto «img» y fotos de 3★ o más",
+            "texto «img» y solo fotos",
             "img",
             SearchFilters {
                 kind: Some(KindFilter::Photos),
-                min_rating: Some(3),
                 ..nada.clone()
             },
         ),
@@ -221,7 +202,6 @@ fn filtros_con_10_000_fotos() {
                 lens: Some("EF-S 18-55mm".into()),
                 from: Some("2015-01-01".into()),
                 to: Some("2026-12-31".into()),
-                min_rating: Some(1),
                 favorites: true,
                 album: None,
                 tag: None,
