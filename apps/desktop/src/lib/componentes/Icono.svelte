@@ -39,6 +39,7 @@
     // Colecciones de Explorar (spec 021).
     video: "M4 6h11v12H4zM15 10l5-3v10l-5-3",
     captura: "M7 3h10v18H7zM10.5 18h3",
+    portada: "M5 4h14v16H5zM5 16l4-4 3 3 2-2 5 5M15 8.5h.01",
     panoramica: "M3 7c6-2 12-2 18 0v10c-6-2-12-2-18 0z",
     raw: "M4 6h16v12H4zM8 10v4M8 10h2a1 1 0 0 1 0 2H8m2 0 1 2M14 10l1.5 4 1.5-4",
     reciente: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v4l3 2",

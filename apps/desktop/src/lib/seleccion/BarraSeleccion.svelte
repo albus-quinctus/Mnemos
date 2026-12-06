@@ -27,6 +27,8 @@
     todasFavoritas,
   } from "./acciones.svelte";
   import { borrado, pedirEliminar } from "$lib/papelera/papelera.svelte";
+  import { usarSeleccionComoPortada } from "$lib/pilas/acciones.svelte";
+  import { pilaDeLaSeleccion } from "$lib/pilas/alcance";
   import type { TamanoExportacion } from "$lib/biblioteca";
   import {
     descargarSeleccion,
@@ -37,6 +39,8 @@
   const cuantas = $derived(seleccion.ids.size);
   // Pilas (spec 023): cuántas fotos hay de verdad tras las tarjetas elegidas.
   const totalFotos = $derived(fotosSeleccionadas());
+  // Dentro de la pila abierta (spec 023): portada en lugar de apilar.
+  const dentroDePila = $derived(pilaDeLaSeleccion() !== null);
   const hayPilas = $derived(pilasSeleccionadas().length > 0);
   const pista = $derived(pistaApilar());
   const quitar = $derived(todasFavoritas());
@@ -116,7 +120,19 @@
     </button>
   {:else}
     <!-- Pilas (spec 023). -->
-    {#if cuantas >= 2}
+    {#if dentroDePila}
+      <button
+        type="button"
+        class="boton"
+        title={cuantas === 1 ? "Usar como portada de la pila" : "Elige una sola foto"}
+        disabled={avisos.ocupado || cuantas !== 1}
+        onclick={usarSeleccionComoPortada}
+      >
+        <Icono nombre="portada" />
+        <span>Usar como portada</span>
+      </button>
+    {/if}
+    {#if !dentroDePila && cuantas >= 2}
       <button
         type="button"
         class="boton"
@@ -128,7 +144,7 @@
         <span>Apilar</span>
       </button>
     {/if}
-    {#if hayPilas}
+    {#if !dentroDePila && hayPilas}
       <button
         type="button"
         class="boton"

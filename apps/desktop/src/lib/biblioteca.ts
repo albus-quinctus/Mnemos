@@ -489,6 +489,7 @@ export interface CopiaDuplicada {
   exists: boolean; // false: foto desaparecida del disco
   media_kind: "foto" | "video"; // spec 019
   duration_ms: number | null;
+  in_stack: boolean; // la copia está en una pila (spec 023)
 }
 
 export interface GrupoDuplicado {

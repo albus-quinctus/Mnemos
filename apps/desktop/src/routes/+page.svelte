@@ -13,7 +13,8 @@
   import Etiquetas from "$lib/etiquetas/Etiquetas.svelte";
   import CabeceraColeccion from "$lib/explorar/CabeceraColeccion.svelte";
   import Explorar from "$lib/explorar/Explorar.svelte";
-  import { irA, navegacion } from "$lib/navegacion.svelte";
+  import CabeceraPila from "$lib/pilas/CabeceraPila.svelte";
+  import { cerrarPila, irA, navegacion } from "$lib/navegacion.svelte";
   import { cambiarAmbito } from "$lib/seleccion/seleccion.svelte";
   import { importacion } from "$lib/importacion/importacion.svelte";
   import { cambios } from "$lib/cambios.svelte";
@@ -78,6 +79,8 @@
 
   // Fotos queda debajo, sin desmontarse, mientras se ve otra cosa encima.
   const tapada = $derived(busqueda.consulta !== "" || navegacion.seccion !== "fotos");
+  // Una pila abierta (spec 023) tapa lo demás: solo su cuadrícula atiende las teclas.
+  const conPila = $derived(navegacion.pila !== null);
 
   // La selección es de la vista o de la búsqueda que se ve: al cambiar de
   // sección, buscar o salir de la búsqueda, se pierde (spec 006).
@@ -87,8 +90,10 @@
     const etiqueta = navegacion.etiqueta;
     const abiertoEnExplorar = navegacion.explorar;
     const consulta = busqueda.consulta;
+    const pila = navegacion.pila;
     untrack(() => {
-      if (consulta) cambiarAmbito({ busqueda: consulta });
+      if (pila !== null) cambiarAmbito({ vista: { pila } });
+      else if (consulta) cambiarAmbito({ busqueda: consulta });
       else if (seccion === "albumes")
         cambiarAmbito({ vista: album === null ? "fotos" : { album } });
       else if (seccion === "etiquetas")
@@ -124,14 +129,14 @@
          una búsqueda queda oculta debajo, para volver al mismo punto. -->
     {#key `${info.root}#${importacion.version}`}
       <div class="capa" class:oculta={tapada}>
-        <Cuadricula activa={!tapada} />
+        <Cuadricula activa={!tapada && !conPila} />
       </div>
     {/key}
     <!-- Favoritos, Archivo y Papelera empiezan de cero cada vez que se abren. -->
     {#if navegacion.seccion === "favoritos" || navegacion.seccion === "archivo" || navegacion.seccion === "papelera"}
       {#key `${info.root}#${importacion.version}#${navegacion.seccion}`}
         <div class="capa encima" class:oculta={busqueda.consulta !== ""}>
-          <Cuadricula vista={navegacion.seccion} activa={!busqueda.consulta} />
+          <Cuadricula vista={navegacion.seccion} activa={!busqueda.consulta && !conPila} />
         </div>
       {/key}
     {/if}
@@ -147,7 +152,7 @@
               <div class="album-fotos">
                 <Cuadricula
                   vista={{ album: navegacion.album }}
-                  activa={!busqueda.consulta}
+                  activa={!busqueda.consulta && !conPila}
                   onSalir={() => irA("albumes")}
                 />
               </div>
@@ -168,7 +173,7 @@
               <div class="album-fotos">
                 <Cuadricula
                   vista={{ etiqueta: navegacion.etiqueta }}
-                  activa={!busqueda.consulta}
+                  activa={!busqueda.consulta && !conPila}
                   onSalir={() => irA("etiquetas")}
                 />
               </div>
@@ -189,7 +194,7 @@
               <div class="album-fotos">
                 <Cuadricula
                   vista={navegacion.explorar.vista}
-                  activa={!busqueda.consulta}
+                  activa={!busqueda.consulta && !conPila}
                   onSalir={() => irA(navegacion.explorar?.origen === "ajustes" ? "fotos" : "explorar")}
                 />
               </div>
@@ -208,7 +213,20 @@
     {#if busqueda.consulta}
       {#key `${busqueda.consulta}#${importacion.version}`}
         <div class="capa resultados">
-          <Cuadricula texto={busqueda.consulta} onSalir={limpiarBusqueda} />
+          <Cuadricula texto={busqueda.consulta} activa={!conPila} onSalir={limpiarBusqueda} />
+        </div>
+      {/key}
+    {/if}
+    <!-- Una pila abierta (spec 023), encima de lo que se estuviera viendo. -->
+    {#if navegacion.pila !== null}
+      {#key `${info.root}#${importacion.version}#${navegacion.pila}`}
+        <div class="capa encima">
+          <div class="album">
+            <CabeceraPila id={navegacion.pila} version={cambios.version} />
+            <div class="album-fotos">
+              <Cuadricula vista={{ pila: navegacion.pila }} onSalir={cerrarPila} />
+            </div>
+          </div>
         </div>
       {/key}
     {/if}

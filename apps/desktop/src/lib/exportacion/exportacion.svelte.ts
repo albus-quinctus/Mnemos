@@ -10,6 +10,7 @@ import {
   type EventoExportacion,
   type TamanoExportacion,
 } from "../biblioteca";
+import { alcanceDeLaSeleccion } from "../pilas/alcance";
 
 export const exportacion = $state<{ actual: EventoExportacion | null; descarga: boolean }>({
   actual: null,
@@ -62,7 +63,7 @@ export async function exportarVarias(ids: number[], tamano: TamanoExportacion): 
     mensaje: null,
   };
   try {
-    await empezar(ids, carpeta, tamano);
+    await empezar(ids, carpeta, tamano, alcanceDeLaSeleccion());
   } catch (e) {
     const texto = String(e);
     exportacion.actual = {
@@ -89,7 +90,7 @@ export async function descargarSeleccion(ids: number[]): Promise<void> {
     mensaje: null,
   };
   try {
-    const carpeta = await descargarVarias(ids);
+    const carpeta = await descargarVarias(ids, alcanceDeLaSeleccion());
     if (exportacion.actual?.carpeta === "Descargas") exportacion.actual.carpeta = carpeta;
   } catch (e) {
     const texto = String(e);

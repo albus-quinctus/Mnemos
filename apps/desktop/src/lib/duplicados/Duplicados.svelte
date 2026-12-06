@@ -117,6 +117,7 @@
                   <span class="ruta"><span class="carpeta">{ruta.carpeta}</span>{ruta.nombre}</span>
                   {#if copia.favorite}<span class="marca favorita">Favorita</span>{/if}
                   {#if copia.archived}<span class="marca">Archivada</span>{/if}
+                  {#if copia.in_stack}<span class="marca">En una pila</span>{/if}
                   {#if !copia.exists}<span class="marca desaparecida">Desaparecida</span>{/if}
                   <span class="fecha">{fechaCopia(copia)}</span>
                 </button>
@@ -144,6 +145,7 @@
     onCambiar={(i) => abierta && (abierta = { grupo: abierta.grupo, copia: i })}
     onCerrar={() => (abierta = null)}
     onPedirMas={() => {}}
+    alcance="foto"
   />
 {/if}
 

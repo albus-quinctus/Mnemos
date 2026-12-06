@@ -25,6 +25,7 @@
     type DatosVideo,
     type Detalles,
     type Ediciones,
+    type Alcance,
     type FotoCuadricula,
     type Geometria,
     type TamanoExportacion,
@@ -33,6 +34,7 @@
   import { nombreTipo } from "$lib/pilas/pilas";
   import { alternarTiraPila, tiraPila } from "$lib/pilas/tira.svelte";
   import TiraPila from "$lib/pilas/TiraPila.svelte";
+  import { usarFotoComoPortada } from "$lib/pilas/acciones.svelte";
   import Icono from "$lib/componentes/Icono.svelte";
   import {
     carpetaDe,
@@ -91,6 +93,8 @@
     onEnviadaPapelera,
     onRestaurada,
     onEliminar,
+    alcance,
+    pilaAbierta,
   }: {
     fotos: FotoCuadricula[];
     indice: number;
@@ -111,7 +115,15 @@
     // es la fecha en que se envió.
     onRestaurada?: (indice: number) => void;
     onEliminar?: (id: number) => void;
+    // Sobre qué fotos actúan favoritos, archivo y Papelera (spec 023): en
+    // Duplicados y en la vista de una pila, solo sobre la que se ve.
+    alcance?: Alcance;
+    // La pila cuya vista es esta cuadrícula: ahí se ofrece «Usar como portada».
+    pilaAbierta?: number;
   } = $props();
+  const alcanceVisor = $derived<Alcance | undefined>(
+    alcance ?? (pilaAbierta === undefined ? undefined : "foto"),
+  );
 
   const enPapelera = $derived(onRestaurada !== undefined);
 
@@ -196,6 +208,16 @@
     if (destino) elegida = destino.id;
   }
 
+  /** «Usar como portada» (spec 023): solo en la vista de una pila, y no en la portada. */
+  const puedePortada = $derived(pilaAbierta !== undefined && !enPapelera && indice > 0);
+
+  async function ponerDePortada() {
+    if (!foto || marcando || !puedePortada) return;
+    marcando = true;
+    if (await usarFotoComoPortada(foto.id)) datosCambiados = true;
+    marcando = false;
+  }
+
   function abrirLaPila() {
     if (!pila) return;
     const id = pila.id;
@@ -274,7 +296,7 @@
     const id = foto.id;
     const favorito = !esFavorita;
     marcando = true;
-    if (await marcarFavorita(id, favorito)) {
+    if (await marcarFavorita(id, favorito, alcanceVisor)) {
       favoritas.set(id, favorito);
       datosCambiados = true;
     }
@@ -285,7 +307,7 @@
     if (!foto || marcando) return;
     const archivada = !enArchivo;
     marcando = true;
-    if (await archivarFoto(foto.id, archivada)) {
+    if (await archivarFoto(foto.id, archivada, alcanceVisor)) {
       datosCambiados = true;
       onArchivada?.(indice, archivada);
     }
@@ -295,7 +317,7 @@
   async function aPapelera() {
     if (!foto || marcando || !onEnviadaPapelera) return;
     marcando = true;
-    if (await enviarFotoAPapelera(foto.id)) {
+    if (await enviarFotoAPapelera(foto.id, alcanceVisor)) {
       datosCambiados = true;
       onEnviadaPapelera(indice);
     }
@@ -893,6 +915,18 @@
         <Icono nombre="papelera" />
       </button>
     {/if}
+    {/if}
+    {#if puedePortada}
+      <button
+        type="button"
+        class="boton texto"
+        title="Usar esta foto como portada de la pila"
+        disabled={marcando}
+        onclick={ponerDePortada}
+      >
+        <Icono nombre="portada" />
+        <span>Usar como portada</span>
+      </button>
     {/if}
     {#if pila}
       <button

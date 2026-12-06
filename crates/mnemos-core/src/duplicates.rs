@@ -47,6 +47,9 @@ pub struct DuplicateCopy {
     /// `"foto"` o `"video"` (spec 019).
     pub media_kind: String,
     pub duration_ms: Option<u64>,
+    /// `true` si la copia está en una pila (spec 023). Duplicados compara foto
+    /// a foto aunque estén en pilas; solo lo avisa.
+    pub in_stack: bool,
 }
 
 /// Fotos con la misma huella, por orden de llegada a la biblioteca. Ese orden
@@ -133,7 +136,8 @@ impl Library {
 
         let mut copies_stmt = self.conn.prepare(&format!(
             "SELECT id, rel_path, size_bytes, {DATE}, favorite, archived_at IS NOT NULL,
-                    media_kind, duration_ms, strftime('%Y-%m-%d', {DATE}, 'unixepoch')
+                    media_kind, duration_ms, strftime('%Y-%m-%d', {DATE}, 'unixepoch'),
+                    stack_id IS NOT NULL
              FROM photos WHERE content_hash = ?1 AND trashed_at IS NULL
              ORDER BY imported_at, id"
         ))?;
@@ -152,6 +156,7 @@ impl Library {
                         exists: false,
                         media_kind: r.get(6)?,
                         duration_ms: r.get(7)?,
+                        in_stack: r.get(9)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?
@@ -195,7 +200,8 @@ impl Library {
         };
         let mut stmt = self.conn.prepare(&format!(
             "SELECT id, rel_path, size_bytes, {DATE}, favorite, archived_at IS NOT NULL,
-                    media_kind, duration_ms, strftime('%Y-%m-%d', {DATE}, 'unixepoch')
+                    media_kind, duration_ms, strftime('%Y-%m-%d', {DATE}, 'unixepoch'),
+                    stack_id IS NOT NULL
              FROM photos WHERE content_hash = ?1 AND id <> ?2
              ORDER BY imported_at, id"
         ))?;
@@ -212,6 +218,7 @@ impl Library {
                     exists: false,
                     media_kind: r.get(6)?,
                     duration_ms: r.get(7)?,
+                    in_stack: r.get(9)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?
@@ -410,6 +417,32 @@ mod tests {
             lib.identical_copies(9999),
             Err(Error::PhotoNotFound(9999))
         ));
+    }
+
+    #[test]
+    fn las_copias_en_una_pila_lo_dicen_pero_se_comparan_igual() {
+        let (dir, mut lib) = library();
+        let o = originals(&dir);
+        for rel in ["a/1.png", "b/2.png", "c/3.png"] {
+            write_png(&o.join(rel), 4, 4, b"igual");
+        }
+        lib.index().unwrap();
+        let (a, b, c) = (
+            id_of(&lib, "Originales/a/1.png"),
+            id_of(&lib, "Originales/b/2.png"),
+            id_of(&lib, "Originales/c/3.png"),
+        );
+        lib.stack_photos(&[a, b]).unwrap();
+
+        let grupos = all_groups(&lib, 10);
+        assert_eq!(grupos.len(), 1);
+        assert_eq!(grupos[0].copies.len(), 3);
+        for copia in &grupos[0].copies {
+            assert_eq!(copia.in_stack, copia.id != c, "{}", copia.rel_path);
+        }
+        let de_c = lib.identical_copies(c).unwrap();
+        assert_eq!(de_c.len(), 2);
+        assert!(de_c.iter().all(|x| x.in_stack));
     }
 
     #[test]

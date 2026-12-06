@@ -14,10 +14,12 @@ import {
   marcarFavoritos,
   quitarDeAlbum,
   restaurar,
+  type Alcance,
   type FotoCuadricula,
 } from "../biblioteca";
 import { avisarCambio } from "../cambios.svelte";
 import { abrirAlbum } from "../navegacion.svelte";
+import { alcanceDeLaSeleccion } from "../pilas/alcance";
 import { textoDePilas, textoFotos, textoPilas } from "../pilas/pilas";
 import { alFallar, limpiarSeleccion, seleccion } from "./seleccion.svelte";
 
@@ -164,16 +166,19 @@ export function alternarFavoritos() {
   return ejecutar(async () => {
     const ids = [...seleccion.ids];
     let favorito = !todasFavoritas();
-    let cambiadas = await marcarFavoritos(ids, favorito);
+    const alcance = alcanceDeLaSeleccion();
+    let cambiadas = await marcarFavoritos(ids, favorito, alcance);
     if (favorito && cambiadas.length === 0) {
       favorito = false;
-      cambiadas = await marcarFavoritos(ids, false);
+      cambiadas = await marcarFavoritos(ids, false, alcance);
     }
     terminar(
       favorito
         ? `${fotosTexto(cambiadas.length, "añadida")} a Favoritos`
         : `${fotosTexto(cambiadas.length, "quitada")} de Favoritos`,
-      () => marcarFavoritos(cambiadas, !favorito),
+      // Las fotos que cambiaron, tal cual: sin ampliar a sus pilas, para no
+      // tocar las que ya estaban como estaban.
+      () => marcarFavoritos(cambiadas, !favorito, "foto"),
     );
   });
 }
@@ -183,7 +188,7 @@ export function alternarArchivo() {
   return ejecutar(async () => {
     const archivada = !enArchivo();
     const pilas = sonTodasPilas() ? seleccion.ids.size : 0;
-    const movidas = await archivar([...seleccion.ids], archivada);
+    const movidas = await archivar([...seleccion.ids], archivada, alcanceDeLaSeleccion());
     const participio = archivada ? "archivada" : "desarchivada";
     terminar(
       pilas > 0
@@ -201,7 +206,7 @@ export function alternarArchivo() {
 export function enviarSeleccionAPapelera() {
   return ejecutar(async () => {
     const pilas = sonTodasPilas() ? seleccion.ids.size : 0;
-    const movidas = await enviarAPapelera([...seleccion.ids]);
+    const movidas = await enviarAPapelera([...seleccion.ids], alcanceDeLaSeleccion());
     terminar(
       pilas > 0
         ? textoDePilas(pilas, movidas.changed.length, "enviada", " a la Papelera")
@@ -251,7 +256,7 @@ function pilaPorId(id: number) {
  */
 export function anadirSeleccionAAlbum(album: number, nombre: string) {
   return ejecutar(async () => {
-    const cambiadas = await anadirAAlbum(album, [...seleccion.ids]);
+    const cambiadas = await anadirAAlbum(album, [...seleccion.ids], alcanceDeLaSeleccion());
     avisarAnadidas(cambiadas.length, album, nombre);
   });
 }
@@ -288,9 +293,9 @@ export function quitarSeleccionDeAlbum() {
   const album = albumAbierto();
   if (album === null) return;
   return ejecutar(async () => {
-    const cambiadas = await quitarDeAlbum(album, [...seleccion.ids]);
+    const cambiadas = await quitarDeAlbum(album, [...seleccion.ids], alcanceDeLaSeleccion());
     terminar(`${fotosTexto(cambiadas.length, "quitada")} del álbum`, () =>
-      anadirAAlbum(album, cambiadas),
+      anadirAAlbum(album, cambiadas, "foto"),
     );
   });
 }
@@ -349,9 +354,13 @@ export function deshacer() {
 // aplicado; si falla, sale el error en el aviso y nada cambia.
 
 /** Estrella o tecla F del visor. */
-export async function marcarFavorita(id: number, favorito: boolean): Promise<boolean> {
+export async function marcarFavorita(
+  id: number,
+  favorito: boolean,
+  alcance?: Alcance,
+): Promise<boolean> {
   try {
-    await marcarFavoritos([id], favorito);
+    await marcarFavoritos([id], favorito, alcance);
     return true;
   } catch (e) {
     mostrarAviso({ texto: mensajeDeError(e), error: true });
@@ -360,10 +369,14 @@ export async function marcarFavorita(id: number, favorito: boolean): Promise<boo
 }
 
 /** Archivar o desarchivar desde el visor, con «Deshacer» en el aviso. */
-export async function archivarFoto(id: number, archivada: boolean): Promise<boolean> {
+export async function archivarFoto(
+  id: number,
+  archivada: boolean,
+  alcance?: Alcance,
+): Promise<boolean> {
   let movidas;
   try {
-    movidas = await archivar([id], archivada);
+    movidas = await archivar([id], archivada, alcance);
   } catch (e) {
     mostrarAviso({ texto: mensajeDeError(e), error: true });
     return false;
@@ -379,10 +392,10 @@ export async function archivarFoto(id: number, archivada: boolean): Promise<bool
 }
 
 /** Enviar a la Papelera desde el visor (spec 015), con «Deshacer». */
-export async function enviarFotoAPapelera(id: number): Promise<boolean> {
+export async function enviarFotoAPapelera(id: number, alcance?: Alcance): Promise<boolean> {
   let movidas;
   try {
-    movidas = await enviarAPapelera([id]);
+    movidas = await enviarAPapelera([id], alcance);
   } catch (e) {
     mostrarAviso({ texto: mensajeDeError(e), error: true });
     return false;

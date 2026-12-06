@@ -37,7 +37,7 @@ describe("exportar varias", () => {
     expect(open).toHaveBeenCalledWith(
       expect.objectContaining({ directory: true, title: "Elige dónde guardar las 3 fotos" }),
     );
-    expect(biblioteca.exportarVarias).toHaveBeenCalledWith([3, 1, 2], "/home/ana/Pendrive", "reducida");
+    expect(biblioteca.exportarVarias).toHaveBeenCalledWith([3, 1, 2], "/home/ana/Pendrive", "reducida", undefined);
     expect(exportacion.actual).toMatchObject({ estado: "en_curso", total: 3, hechas: 0 });
     expect(destino.ultima).toBe("/home/ana/Pendrive");
   });
