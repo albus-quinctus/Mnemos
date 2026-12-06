@@ -50,17 +50,12 @@ describe("formato de copias", () => {
 
   it("el resumen cuenta copias y tamaño", () => {
     expect(resumenCopias([], hoy)).toBe("Todavía no hay copias");
-    const lista = [
-      copia(),
-      copia({ nombre: "b", fecha: "2026-11-23", bytes: 200_000 }),
-    ];
+    const lista = [copia(), copia({ nombre: "b", fecha: "2026-11-23", bytes: 200_000 })];
     expect(resumenCopias(lista, hoy)).toBe("Última: hoy · 2 copias · 10 MB");
   });
 
   it("los datos de una copia", () => {
     expect(datosCopia(copia())).toBe("versión 16 · 9,8 MB · 1 547 fotos");
-    expect(datosCopia(copia({ esquema: null, fotos: null }))).toBe(
-      "versión desconocida · 9,8 MB",
-    );
+    expect(datosCopia(copia({ esquema: null, fotos: null }))).toBe("versión desconocida · 9,8 MB");
   });
 });

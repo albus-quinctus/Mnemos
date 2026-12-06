@@ -42,6 +42,7 @@
     panoramica: "M3 7c6-2 12-2 18 0v10c-6-2-12-2-18 0z",
     raw: "M4 6h16v12H4zM8 10v4M8 10h2a1 1 0 0 1 0 2H8m2 0 1 2M14 10l1.5 4 1.5-4",
     reciente: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v4l3 2",
+    aviso: "M12 4 2.5 20h19L12 4Zm0 6v4.5m0 2.5h.01",
   } as const;
 
   export type NombreIcono = keyof typeof trazos;

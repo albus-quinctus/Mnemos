@@ -23,6 +23,7 @@ export interface FotoCuadricula {
   duration_ms: number | null; // duración de un vídeo, si se conoce
   rating: number; // estrellas, de 0 a 5 (spec 024)
   stack: InsigniaPila | null; // pila a la que representa la tarjeta (spec 023)
+  verify_problem: "danada" | "falta" | null; // lo que encontró la última comprobación (spec 022)
 }
 
 // De dónde salió una pila (spec 023).
@@ -77,7 +78,8 @@ export type Coleccion =
   | "panoramicas"
   | "editadas"
   | "raw"
-  | "recientes";
+  | "recientes"
+  | "con_problemas"; // dañadas o que faltan según la última comprobación (spec 022)
 
 // Filtros del panel de la búsqueda (`mnemos_core::SearchFilters`); todos son
 // opcionales y vacío es «sin filtros».

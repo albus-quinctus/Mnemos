@@ -26,7 +26,10 @@
 {#snippet lista(items: Entrada[])}
   <ul>
     {#each items as entrada (entrada.nombre)}
-      {@const actual = entrada.seccion !== undefined && navegacion.seccion === entrada.seccion}
+      <!-- «Con problemas» se abre desde Ajustes y cuenta como parte de Fotos. -->
+      {@const seccion =
+        navegacion.explorar?.origen === "ajustes" ? "fotos" : navegacion.seccion}
+      {@const actual = entrada.seccion !== undefined && seccion === entrada.seccion}
       <li>
         <button
           type="button"
