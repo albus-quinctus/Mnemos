@@ -16,6 +16,7 @@
     type Vista,
   } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
+  import { nombreTipo, textoFotos } from "$lib/pilas/pilas";
   import { miniaturaUrl } from "$lib/media";
   import {
     alternarDia,
@@ -533,6 +534,16 @@
                   {#if foto.duration_ms}{duracion(foto.duration_ms)}{/if}
                 </span>
               {/if}
+              {#if foto.stack}
+                <!-- Pila (spec 023): una casilla para todas sus fotos. -->
+                <span
+                  class="insignia pila"
+                  title="Pila de {textoFotos(foto.stack.photos)} ({nombreTipo(foto.stack.kind)})"
+                >
+                  <Icono nombre="pila" tamano={14} grosor={2.2} />
+                  {foto.stack.photos}
+                </span>
+              {/if}
               {#if foto.favorite}
                 <span class="insignia favorita" title="En Favoritos">
                   <Icono nombre="estrella" tamano={18} relleno />
@@ -802,6 +813,22 @@
     padding: 2px 7px 2px 6px;
     border-radius: 999px;
     background: rgba(0, 0, 0, 0.55);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 18px;
+  }
+
+  /* Pila (spec 023): arriba a la derecha, lejos de la casilla de selección. */
+  .pila {
+    top: 8px;
+    right: 8px;
+    bottom: auto;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px 2px 6px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.6);
     font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
