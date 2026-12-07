@@ -152,7 +152,11 @@ export function marcarFavoritos(
   favorito: boolean,
   alcance?: Alcance,
 ): Promise<number[]> {
-  return invoke("marcar_favoritos", { ids, favorito, alcance: alcance ?? null });
+  return invoke("marcar_favoritos", {
+    ids,
+    favorito,
+    alcance: alcance ?? null,
+  });
 }
 
 export function archivar(
@@ -247,7 +251,7 @@ export interface Detalles {
   format: string; // "JPEG", "PNG", "DNG"…
   media_kind: "foto" | "video"; // spec 019
   duration_ms: number | null;
-  source_folder?: CarpetaOrigen | null; // spec 028; null en fotos importadas antes
+  source_folder: CarpetaOrigen | null; // spec 028; null en fotos importadas antes
 }
 
 // Carpeta de origen de una foto importada (`mnemos_core::SourceFolderInfo`, spec 028).
@@ -588,6 +592,74 @@ export function ponerTema(tema: Tema): Promise<void> {
   return invoke("poner_tema", { tema });
 }
 
+// Pase de diapositivas (spec 028): velocidad y orden, guardados en la
+// configuración de la aplicación como el tema (`configuracion::Diapositivas`).
+export type SegundosDiapositiva = 3 | 5 | 10;
+
+export interface AjustesDiapositivas {
+  segundos: SegundosDiapositiva; // por defecto 5
+  aleatorio: boolean; // por defecto false
+}
+
+/** Ajustes guardados del pase; sin configuración, 5 s y en orden. */
+export function ajustesDiapositivas(): Promise<AjustesDiapositivas> {
+  return invoke("ajustes_diapositivas");
+}
+
+/** Guarda los ajustes del pase y devuelve lo guardado (otros segundos → 5). */
+export function guardarDiapositivas(
+  segundos: SegundosDiapositiva,
+  aleatorio: boolean,
+): Promise<AjustesDiapositivas> {
+  return invoke("guardar_diapositivas", { segundos, aleatorio });
+}
+
+// Una foto del pase (`mnemos_core::Slide`).
+export interface Diapositiva {
+  id: number;
+  edit_version: number | null; // versión de la edición que se ve (spec 009)
+}
+
+/** Fotos de una vista para el pase, en su orden y sin vídeos. */
+export function diapositivas(vista: Vista): Promise<Diapositiva[]> {
+  return invoke("diapositivas", { vista });
+}
+
+/** Resultados de una búsqueda para el pase: solo texto o texto con filtros. */
+export function diapositivasBusqueda(
+  consulta: string | { texto: string; filtros: Filtros },
+): Promise<Diapositiva[]> {
+  return invoke("diapositivas_busqueda", { consulta });
+}
+
+// Vista de carpetas (spec 028): el árbol de `Originales/` o el de los orígenes
+// de cada importación (`mnemos_core::FolderNode`).
+export type TipoCarpeta = "biblioteca" | "origen";
+
+// Una importación anotada (`mnemos_core::ImportInfo`).
+export interface ImportacionInfo {
+  id: number;
+  source_name: string; // nombre de la carpeta elegida, nunca su ruta
+  started_at: number; // segundos desde la época Unix
+  copied: number; // fotos que copió
+}
+
+export interface NodoCarpeta {
+  name: string; // último componente; en Origen, primer nivel = carpeta importada
+  path: string; // con '/', relativa a la biblioteca o al origen ("" en una importación)
+  folder: number | null; // id para { carpeta } o { carpeta_origen }; null si no tiene fotos directamente
+  photos: number; // tarjetas directamente en la carpeta
+  photos_total: number; // con las de las subcarpetas
+  cover: number | null;
+  cover_edit_version: number | null;
+  import: ImportacionInfo | null; // solo en Origen, en el primer nivel
+  children: NodoCarpeta[];
+}
+
+export function arbolCarpetas(tipo: TipoCarpeta): Promise<NodoCarpeta[]> {
+  return invoke("arbol_carpetas", { tipo });
+}
+
 /** Alterna la pantalla completa de la ventana y devuelve el estado nuevo. */
 export function alternarPantallaCompleta(): Promise<boolean> {
   return invoke("alternar_pantalla_completa");
@@ -625,7 +697,10 @@ export function crearEtiqueta(nombre: string): Promise<Etiqueta> {
   return invoke("crear_etiqueta", { nombre });
 }
 
-export function renombrarEtiqueta(id: number, nombre: string): Promise<Renombrado> {
+export function renombrarEtiqueta(
+  id: number,
+  nombre: string,
+): Promise<Renombrado> {
   return invoke("renombrar_etiqueta", { id, nombre });
 }
 
