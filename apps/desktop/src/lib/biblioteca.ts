@@ -254,6 +254,16 @@ export interface Detalles {
   format: string; // "JPEG", "PNG", "DNG"…
   media_kind: "foto" | "video"; // spec 019
   duration_ms: number | null;
+  source_folder?: CarpetaOrigen | null; // spec 028; null en fotos importadas antes
+}
+
+// Carpeta de origen de una foto importada (`mnemos_core::SourceFolderInfo`, spec 028).
+export interface CarpetaOrigen {
+  id: number; // fila de `source_folders`
+  import_id: number;
+  source_name: string; // nombre de la carpeta elegida al importar, nunca su ruta
+  path: string; // dentro del origen, con '/'; "" si es la carpeta elegida
+  imported_at: number; // segundos desde la época Unix
 }
 
 export function detalles(id: number): Promise<Detalles | null> {

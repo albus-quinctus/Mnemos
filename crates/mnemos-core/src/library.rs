@@ -85,6 +85,24 @@ pub struct PhotoDetails {
     pub media_kind: String,
     /// Duración de un vídeo en milisegundos, si se conoce.
     pub duration_ms: Option<u64>,
+    /// Carpeta de origen de la importación (spec 028), si se sabe. Las fotos
+    /// importadas antes no la tienen.
+    pub source_folder: Option<SourceFolderInfo>,
+}
+
+/// Carpeta de origen de una foto importada (spec 028).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceFolderInfo {
+    /// Fila de `source_folders`.
+    pub id: i64,
+    pub import_id: i64,
+    /// Nombre de la carpeta elegida al importar (no su ruta completa).
+    pub source_name: String,
+    /// Carpeta dentro del origen, relativa a la elegida y con '/' ('' si es
+    /// la elegida misma).
+    pub path: String,
+    /// Cuándo empezó la importación.
+    pub imported_at: i64,
 }
 
 impl Library {
@@ -180,8 +198,12 @@ impl Library {
                 "SELECT rel_path, width, height, size_bytes, modified_at, coalesce(orientation, 1),
                         taken_at, taken_source, taken_auto_at, taken_auto_source, media_kind,
                         duration_ms, taken_local, taken_offset, taken_auto_local,
-                        taken_auto_offset
-                 FROM photos WHERE id = ?1",
+                        taken_auto_offset, s.id, s.import_id, i.source_name, s.path,
+                        i.started_at
+                 FROM photos p
+                 LEFT JOIN source_folders s ON s.id = p.source_folder_id
+                 LEFT JOIN imports i ON i.id = s.import_id
+                 WHERE p.id = ?1",
                 [id],
                 |r| {
                     Ok((
@@ -203,6 +225,7 @@ impl Library {
                             r.get::<_, Option<i64>>(14)?,
                             r.get::<_, Option<i16>>(15)?,
                         ),
+                        source_folder_info(r, 16)?,
                     ))
                 },
             )
@@ -222,6 +245,7 @@ impl Library {
                 media_kind,
                 duration_ms,
                 (taken_local, taken_offset, taken_auto_local, taken_auto_offset),
+                source_folder,
             )| {
                 let (width, height) = if mnemos_imaging::swaps_dimensions(orientation) {
                     (h, w)
@@ -245,6 +269,7 @@ impl Library {
                     taken_auto_offset,
                     media_kind,
                     duration_ms,
+                    source_folder,
                 }
             },
         ))
@@ -316,6 +341,24 @@ impl Library {
             tags: count("tags")?,
         })
     }
+}
+
+/// Carpeta de origen leída de las columnas `first..first + 5` de `r`: id,
+/// import_id, source_name, path y started_at, todas nulas si no hay.
+fn source_folder_info(
+    r: &rusqlite::Row,
+    first: usize,
+) -> rusqlite::Result<Option<SourceFolderInfo>> {
+    let Some(id) = r.get::<_, Option<i64>>(first)? else {
+        return Ok(None);
+    };
+    Ok(Some(SourceFolderInfo {
+        id,
+        import_id: r.get(first + 1)?,
+        source_name: r.get(first + 2)?,
+        path: r.get(first + 3)?,
+        imported_at: r.get(first + 4)?,
+    }))
 }
 
 /// Nombre del formato a partir de la extensión.
@@ -405,6 +448,7 @@ mod tests {
                 format: "JPEG".to_owned(),
                 media_kind: "foto".to_owned(),
                 duration_ms: None,
+                source_folder: None,
             }
         );
         assert_eq!(lib.photo_details(id + 1).unwrap(), None);
