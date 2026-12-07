@@ -13,15 +13,32 @@ use crate::capture::CaptureTime;
 
 /// Extensiones de vídeo que MNEMOS reconoce, en minúsculas.
 pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "m4v", "mov", "3gp", "3g2", "webm", "mkv", "avi", "mts", "m2ts", "wmv",
+    "mp4", "m4v", "mov", "3gp", "3g2", "mp", "webm", "mkv", "avi", "mts", "m2ts", "wmv",
 ];
 
 /// Extensiones con contenedor ISO, el único que se sabe leer.
-const ISO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "3gp", "3g2"];
+const ISO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "3gp", "3g2", "mp"];
 
 /// Indica si el archivo es un vídeo, según su extensión.
+///
+/// Los `.MP` de Google Takeout son el vídeo de una foto con movimiento de
+/// Pixel (spec 025): MP4 con una extensión que usan también otros formatos.
+/// Solo cuentan como vídeo si llevan `ftyp` en los bytes 4 a 8, así que para
+/// ellos se leen esos 8 bytes del archivo.
 pub fn is_video(path: &Path) -> bool {
+    if crate::has_extension(path, &["mp"]) {
+        return has_ftyp(path);
+    }
     crate::has_extension(path, VIDEO_EXTENSIONS)
+}
+
+/// Indica si el archivo empieza por una caja `ftyp` (contenedor ISO).
+fn has_ftyp(path: &Path) -> bool {
+    let mut head = [0u8; 8];
+    File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok()
+        && &head[4..8] == b"ftyp"
 }
 
 /// Lo que se sabe de un vídeo sin reproducirlo.
@@ -45,6 +62,11 @@ pub struct VideoInfo {
     pub model: Option<String>,
     /// Latitud y longitud en grados decimales (sur y oeste en negativo).
     pub gps: Option<(f64, f64)>,
+    /// Identificador de contenido de Apple
+    /// (`com.apple.quicktime.content.identifier`): el mismo que lleva la foto
+    /// de su Live Photo (spec 025).
+    #[serde(skip)]
+    pub content_id: Option<String>,
 }
 
 /// Datos del vídeo leídos de su contenedor.
@@ -94,6 +116,7 @@ struct Parsed {
     model: Option<String>,
     location: Option<String>,
     apple_date: Option<String>,
+    content_id: Option<String>,
 }
 
 pub(crate) fn read_info(r: &mut (impl Read + Seek), len: u64) -> Option<VideoInfo> {
@@ -151,6 +174,7 @@ impl Parsed {
             make: self.make,
             model: self.model,
             gps: self.location.as_deref().and_then(parse_iso6709),
+            content_id: self.content_id,
         }
     }
 }
@@ -368,7 +392,8 @@ fn udta(r: &mut (impl Read + Seek), parent: &BoxHeader, p: &mut Parsed, budget: 
     }
 }
 
-/// `meta` de Apple con `keys` e `ilst` (`com.apple.quicktime.make`…). En MP4
+/// `meta` de Apple con `keys` e `ilst` (`com.apple.quicktime.make`,
+/// `com.apple.quicktime.content.identifier`…). En MP4
 /// `meta` lleva versión delante; en QuickTime no.
 fn meta(r: &mut (impl Read + Seek), parent: &BoxHeader, p: &mut Parsed, budget: &mut usize) {
     let full = header(r, parent.start, parent.end)
@@ -396,6 +421,7 @@ fn meta(r: &mut (impl Read + Seek), parent: &BoxHeader, p: &mut Parsed, budget: 
             "com.apple.quicktime.model" => &mut p.model,
             "com.apple.quicktime.location.ISO6709" => &mut p.location,
             "com.apple.quicktime.creationdate" => &mut p.apple_date,
+            "com.apple.quicktime.content.identifier" => &mut p.content_id,
             _ => continue,
         };
         // `data`: tamaño, tipo, tipo de valor y país e idioma, luego el texto.
@@ -630,6 +656,65 @@ mod tests {
         assert_eq!(v.duration_ms, Some(5000));
         let t = v.capture_time.unwrap();
         assert_eq!((t.year, t.hour, t.offset_minutes), (2019, 14, Some(120)));
+    }
+
+    /// MOV mínimo con una sola clave de Apple en `meta` y su valor.
+    fn mov_con_clave(key: &[u8], value: &[u8]) -> Vec<u8> {
+        let mut mvhd = vec![0u8; 100];
+        mvhd[12..16].copy_from_slice(&600u32.to_be_bytes());
+        mvhd[16..20].copy_from_slice(&1800u32.to_be_bytes());
+        let mut keys = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        keys.extend(bx(b"mdta", key));
+        let mut data = vec![0, 0, 0, 1, 0, 0, 0, 0];
+        data.extend_from_slice(value);
+        let ilst = bx(b"ilst", &bx(&1u32.to_be_bytes(), &bx(b"data", &data)));
+        let meta = bx(
+            b"meta",
+            &[bx(b"hdlr", &[0; 24]), bx(b"keys", &keys), ilst].concat(),
+        );
+        [
+            bx(b"ftyp", b"qt  "),
+            bx(b"moov", &[bx(b"mvhd", &mvhd), meta].concat()),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn lee_el_identificador_de_contenido_de_apple() {
+        let file = mov_con_clave(
+            b"com.apple.quicktime.content.identifier",
+            b"8C5E2F3A-1B2C-4D5E-9F00-112233445566",
+        );
+        let v = info(&file).unwrap();
+        assert_eq!(
+            v.content_id.as_deref(),
+            Some("8C5E2F3A-1B2C-4D5E-9F00-112233445566")
+        );
+        assert_eq!(v.duration_ms, Some(3000));
+        // Otra clave no se toma por el identificador.
+        let otra = mov_con_clave(b"com.apple.quicktime.make", b"Apple");
+        let v = info(&otra).unwrap();
+        assert_eq!((v.content_id, v.make.as_deref()), (None, Some("Apple")));
+    }
+
+    #[test]
+    fn un_mp_solo_es_video_si_lleva_ftyp() {
+        let dir = std::env::temp_dir().join(format!("mnemos-imaging-mp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mp4 = dir.join("PXL_20230205_164128403.MP");
+        let file = mov_con_clave(b"com.apple.quicktime.make", b"Google");
+        std::fs::write(&mp4, &file).unwrap();
+        assert!(is_video(&mp4));
+        assert_eq!(video_info(&mp4).unwrap().duration_ms, Some(3000));
+
+        let otro = dir.join("cancion.mp");
+        std::fs::write(&otro, b"ID3\x04\0\0\0\0\0\0 no es un mp4").unwrap();
+        assert!(!is_video(&otro));
+        let corto = dir.join("corto.mp");
+        std::fs::write(&corto, b"abc").unwrap();
+        assert!(!is_video(&corto));
+        assert!(!is_video(&dir.join("no_existe.MP")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

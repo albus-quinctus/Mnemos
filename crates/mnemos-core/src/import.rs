@@ -1012,6 +1012,29 @@ mod tests {
     }
 
     #[test]
+    fn importa_los_mp_de_takeout_como_video_solo_si_llevan_ftyp() {
+        let (dir, mut lib, src) = setup();
+        let mp = src.join("PXL_20190512_143000.MP");
+        fs::write(&mp, VIDEO_GIRADO).unwrap();
+        fs::write(src.join("otro.MP"), b"no es un mp4").unwrap();
+
+        let report = lib.import_from(&src).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!((report.copied, report.videos), (1, 1));
+        let dest = dir
+            .path()
+            .join("Biblioteca/Originales/2019/05/PXL_20190512_143000.MP");
+        assert_eq!(fs::read(&dest).unwrap(), VIDEO_GIRADO);
+        let (kind, duracion): (String, Option<i64>) = lib
+            .connection()
+            .query_row("SELECT media_kind, duration_ms FROM photos", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((kind.as_str(), duracion), ("video", Some(1000)));
+    }
+
+    #[test]
     fn un_video_archivado_en_takeout_entra_archivado() {
         let (_dir, mut lib, src) = setup();
         let video = src.join("VID_20190512_143000.mp4");
