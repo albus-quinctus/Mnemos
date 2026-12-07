@@ -38,7 +38,11 @@ const MIGRATIONS: &[&str] = &[
     // Comprobar biblioteca (spec 022). Va después de la 0018, que se fusionó
     // antes.
     include_str!("migrations/0017_comprobacion.sql"),
-    // Carpetas, importaciones y archivos grandes (spec 028).
+    // Lugares y cola de trabajos por foto (spec 026). Va después de la 0017;
+    // las migraciones 0020 y siguientes de otras specs irán detrás.
+    include_str!("migrations/0021_lugares.sql"),
+    // Carpetas, importaciones y archivos grandes (spec 028). Va después de la
+    // 0021, que se fusionó antes.
     include_str!("migrations/0023_carpetas.sql"),
 ];
 
@@ -142,6 +146,8 @@ mod tests {
             "photo_search",
             "day_titles",
             "stacks",
+            "places",
+            "photo_jobs",
             "folders",
             "imports",
             "source_folders",
@@ -320,6 +326,182 @@ mod tests {
         );
         conn.execute("UPDATE photos SET edit_version = 3", [])
             .unwrap();
+    }
+
+    fn base_antes_de_lugares(path: &Path) -> Connection {
+        let antes = MIGRATIONS
+            .iter()
+            .position(|m| m.contains("Lugares sin conexión"))
+            .unwrap();
+        let mut conn = Connection::open(path).unwrap();
+        for (i, sql) in MIGRATIONS[..antes].iter().enumerate() {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(sql).unwrap();
+            tx.pragma_update(None, "user_version", i as u32 + 1)
+                .unwrap();
+            tx.commit().unwrap();
+        }
+        conn
+    }
+
+    fn contar(conn: &Connection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn la_migracion_de_lugares_mete_las_fotos_existentes_en_la_cola() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mnemos.db");
+        {
+            let conn = base_antes_de_lugares(&path);
+            conn.execute_batch(
+                "INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at)
+                     VALUES (1, 'Originales/a.jpg', 1, 1, 1), (2, 'Originales/b.jpg', 1, 1, 1);
+                 INSERT INTO photo_search (rowid, rel_path, tags)
+                     VALUES (1, 'Originales/a.jpg', 'playa'), (2, 'Originales/b.jpg', '');",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let cola: Vec<(i64, String, i64, i64, bool)> = conn
+            .prepare(
+                "SELECT photo_id, step, attempts, queued_at, failed FROM photo_jobs
+                 ORDER BY photo_id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(cola.len(), 2);
+        for (i, (id, paso, intentos, desde, fallido)) in cola.into_iter().enumerate() {
+            assert_eq!(
+                (id, paso.as_str(), intentos, fallido),
+                (i as i64 + 1, "lugar", 0, false)
+            );
+            assert!(desde > 1_600_000_000, "queued_at no está en segundos Unix");
+        }
+        // Las fotos siguen sin lugar.
+        assert_eq!(
+            contar(
+                &conn,
+                "SELECT count(*) FROM photos WHERE place_id IS NOT NULL"
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn una_foto_nueva_entra_en_la_cola_y_al_borrarla_se_van_sus_trabajos() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open(&dir.path().join("mnemos.db")).unwrap();
+        assert_eq!(contar(&conn, "SELECT count(*) FROM photo_jobs"), 0);
+        conn.execute_batch(
+            "INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at)
+                 VALUES (1, 'a.jpg', 1, 1, 1), (2, 'b.jpg', 1, 1, 1);",
+        )
+        .unwrap();
+        assert_eq!(
+            contar(
+                &conn,
+                "SELECT count(*) FROM photo_jobs WHERE step = 'lugar' AND photo_id IN (1, 2)"
+            ),
+            2
+        );
+        conn.execute("DELETE FROM photos WHERE id = 1", []).unwrap();
+        assert_eq!(contar(&conn, "SELECT count(*) FROM photo_jobs"), 1);
+        assert_eq!(contar(&conn, "SELECT photo_id FROM photo_jobs"), 2);
+        // Un trabajo solo puede estar fallido o no.
+        assert!(
+            conn.execute("UPDATE photo_jobs SET failed = 2", [])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn borrar_un_lugar_deja_la_foto_sin_lugar() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open(&dir.path().join("mnemos.db")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO places (id, name, region, country_code, country, latitude, longitude)
+                 VALUES (1, 'Oviedo', 'Asturias', 'ES', 'España', 43.36, -5.84);
+             INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at, place_id)
+                 VALUES (1, 'a.jpg', 1, 1, 1, 1);",
+        )
+        .unwrap();
+        assert!(
+            conn.execute(
+                "INSERT INTO places (name, country_code, country, latitude, longitude)
+                 VALUES ('Oviedo', 'ES', 'España', 0, 0)",
+                [],
+            )
+            .is_ok(),
+            "la región vacía es otra clave"
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO places (name, region, country_code, country, latitude, longitude)
+                 VALUES ('Oviedo', 'Asturias', 'ES', 'España', 0, 0)",
+                [],
+            )
+            .is_err()
+        );
+        conn.execute("DELETE FROM places WHERE id = 1", []).unwrap();
+        assert_eq!(
+            contar(&conn, "SELECT count(*) FROM photos WHERE place_id IS NULL"),
+            1
+        );
+    }
+
+    #[test]
+    fn la_migracion_de_lugares_rehace_la_busqueda_con_la_columna_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mnemos.db");
+        {
+            let conn = base_antes_de_lugares(&path);
+            conn.execute_batch(
+                "INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at)
+                     VALUES (1, 'Originales/Cumpleaños/a.jpg', 1, 1, 1),
+                            (2, 'Originales/b.jpg', 1, 1, 1);
+                 INSERT INTO photo_search (rowid, rel_path, tags)
+                     VALUES (1, 'Originales/Cumpleaños/a.jpg', 'Playa Málaga'),
+                            (2, 'Originales/b.jpg', '');",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let buscar = |expr: &str| -> Vec<i64> {
+            conn.prepare(
+                "SELECT rowid FROM photo_search WHERE photo_search MATCH ?1 ORDER BY rowid",
+            )
+            .unwrap()
+            .query_map([expr], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        // Lo que había sigue encontrándose, sin tildes.
+        assert_eq!(buscar("\"cumpleanos\"*"), [1]);
+        assert_eq!(buscar("\"malaga\"*"), [1]);
+        assert_eq!(buscar("\"b\"*"), [2]);
+        // Los INSERT con lista de columnas siguen valiendo (place queda vacía).
+        conn.execute(
+            "INSERT INTO photo_search (rowid, rel_path, tags) VALUES (3, 'c.jpg', '')",
+            [],
+        )
+        .unwrap();
+        // `place` se busca como el resto, sin mayúsculas ni tildes.
+        conn.execute(
+            "UPDATE photo_search SET place = 'Oviedo Asturias España' WHERE rowid = 2",
+            [],
+        )
+        .unwrap();
+        assert_eq!(buscar("\"asturias\"*"), [2]);
+        assert_eq!(buscar("\"ESPANA\"*"), [2]);
+        assert_eq!(buscar("place : \"oviedo\""), [2]);
+        assert!(buscar("tags : \"oviedo\"").is_empty());
     }
 
     #[test]
