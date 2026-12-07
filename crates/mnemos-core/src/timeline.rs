@@ -114,6 +114,9 @@ pub enum View {
     /// Una colección automática de Explorar, sin archivadas (spec 021).
     #[serde(rename = "coleccion")]
     Collection(Collection),
+    /// Las fotos de un lugar (spec 026), sin archivadas ni Papelera.
+    #[serde(rename = "lugar")]
+    Place(i64),
     /// Las fotos con fecha de captura en `[desde, hasta)`, sin archivadas: un
     /// recuerdo de Explorar (spec 021). `desde` y `hasta` son instantes (las
     /// medianoches del equipo) y se comparan con la hora local de captura
@@ -176,6 +179,15 @@ impl View {
                 };
             }
             View::Collection(collection) => return collection.filter(),
+            View::Place(place) => {
+                return Filter {
+                    sql: " AND archived_at IS NULL AND trashed_at IS NULL AND place_id = ?"
+                        .to_owned(),
+                    params: vec![Value::from(place)],
+                    order: DATE,
+                    ascending: false,
+                };
+            }
             View::Range { desde, hasta } => {
                 return Filter {
                     sql:
