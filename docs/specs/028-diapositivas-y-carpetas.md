@@ -111,7 +111,6 @@ CREATE TABLE folders (
     path  TEXT NOT NULL UNIQUE          -- 'Originales/2024/07', sin '/' final
 );
 ALTER TABLE photos ADD COLUMN folder_id INTEGER REFERENCES folders (id);
-CREATE INDEX photos_folder ON photos (folder_id) WHERE trashed_at IS NULL;
 
 -- Importaciones (desde esta versión).
 CREATE TABLE imports (
@@ -128,10 +127,11 @@ CREATE TABLE source_folders (
     UNIQUE (import_id, path)
 );
 ALTER TABLE photos ADD COLUMN source_folder_id INTEGER REFERENCES source_folders (id);
-CREATE INDEX photos_source_folder ON photos (source_folder_id) WHERE trashed_at IS NULL;
--- Para «Archivos grandes».
-CREATE INDEX photos_size ON photos (size_bytes DESC, id DESC)
-    WHERE archived_at IS NULL AND trashed_at IS NULL;
+-- Índices completos: uno parcial sobre trashed_at confunde al planificador
+-- en Favoritos y Papelera.
+CREATE INDEX photos_folder ON photos (folder_id);
+CREATE INDEX photos_source_folder ON photos (source_folder_id);
+CREATE INDEX photos_size ON photos (size_bytes DESC, id DESC);
 ```
 La migración rellena `folders` y `photos.folder_id` de las fotos que ya hay a
 partir de `rel_path`. Si otra spec fusiona antes una migración con este
