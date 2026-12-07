@@ -81,6 +81,16 @@ pub struct LiveUndo {
     video: Option<(i64, bool)>,
 }
 
+/// De dónde sale el movimiento de una foto para exportarlo o abrirlo fuera.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MotionMedia {
+    /// El vídeo emparejado: otro archivo de la biblioteca.
+    Video { id: i64, rel_path: RelPath },
+    /// El clip incrustado: `length` bytes desde `offset` en el archivo de la
+    /// propia foto.
+    Clip { offset: u64, length: u64 },
+}
+
 /// Una fila pendiente de examinar.
 struct Pending {
     id: i64,
@@ -195,6 +205,88 @@ impl Library {
         tx.commit()?;
         Ok(())
     }
+}
+
+impl Library {
+    /// El clip incrustado de la foto `id` (`offset`, `length`), si lo tiene
+    /// y no se ha separado.
+    pub fn embedded_clip(&self, id: i64) -> Result<Option<(u64, u64)>> {
+        embedded_clip(&self.conn, id)
+    }
+
+    /// El vídeo emparejado de la foto `id` (su id y su ruta), si lo tiene.
+    pub fn paired_video(&self, id: i64) -> Result<Option<(i64, RelPath)>> {
+        let row: Option<(i64, String)> = self
+            .conn
+            .query_row(
+                "SELECT id, rel_path FROM photos WHERE live_photo_id = ?1 ORDER BY id LIMIT 1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(id, rel)| Ok((id, RelPath::new(&rel)?)))
+            .transpose()
+    }
+
+    /// El movimiento de la foto `id` para exportarlo: el vídeo emparejado si
+    /// lo hay (es un archivo de la biblioteca, con su nombre) y, si no, el
+    /// clip incrustado. `None` si la foto no tiene movimiento.
+    pub fn motion_media(&self, id: i64) -> Result<Option<MotionMedia>> {
+        if let Some((id, rel_path)) = self.paired_video(id)? {
+            return Ok(Some(MotionMedia::Video { id, rel_path }));
+        }
+        Ok(self
+            .embedded_clip(id)?
+            .map(|(offset, length)| MotionMedia::Clip { offset, length }))
+    }
+
+    /// Las fotos `ids` con todas las de sus pilas y sus vídeos emparejados:
+    /// los archivos que se eliminan para siempre al eliminar esas tarjetas.
+    /// La interfaz lo usa para el aviso de confirmación.
+    pub fn expand_with_motion(&self, ids: &[i64]) -> Result<Vec<i64>> {
+        crate::stacks::resolver_con_movimiento_en(&self.conn, ids, crate::stacks::Alcance::Pila)
+    }
+}
+
+fn embedded_clip(conn: &Connection, id: i64) -> Result<Option<(u64, u64)>> {
+    let row: Option<(Option<i64>, Option<i64>)> = conn
+        .query_row(
+            "SELECT motion_offset, motion_length FROM photos WHERE id = ?1 AND live_manual = 0",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(match row {
+        Some((Some(offset), Some(length))) if offset >= 0 && length > 0 => {
+            Some((offset as u64, length as u64))
+        }
+        _ => None,
+    })
+}
+
+/// `ids` con los vídeos emparejados de cada foto justo detrás de ella, sin
+/// repetir (spec 025): el vídeo de una Live Photo acompaña a su foto cuando
+/// cambia de sitio.
+pub(crate) fn with_companions(conn: &Connection, ids: Vec<i64>) -> Result<Vec<i64>> {
+    let mut stmt =
+        conn.prepare_cached("SELECT id FROM photos WHERE live_photo_id = ?1 ORDER BY id")?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !seen.insert(id) {
+            continue;
+        }
+        out.push(id);
+        let videos = stmt
+            .query_map([id], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for video in videos {
+            if seen.insert(video) {
+                out.push(video);
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn pending(conn: &Connection) -> Result<Vec<Pending>> {
@@ -481,6 +573,7 @@ pub(crate) mod tests {
     use std::fs;
 
     use super::*;
+    use crate::stacks::Alcance;
     use crate::timeline::View;
 
     fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
@@ -1292,5 +1385,317 @@ pub(crate) mod tests {
             serde_json::to_string(&Collection::Motion).unwrap(),
             r#""movimiento""#
         );
+    }
+
+    // --- El compañero (spec 025, tarea 6) ---
+
+    fn dato(lib: &Library, id: i64, col: &str) -> Option<i64> {
+        lib.conn
+            .query_row(
+                &format!("SELECT {col} FROM photos WHERE id = ?1"),
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    /// Una Live Photo (foto, vídeo) y una foto suelta, ya emparejadas.
+    fn live_photo(lib: &Library) -> (i64, i64, i64) {
+        let foto = fila(lib, "Originales/a/IMG_1.HEIC", false, Some(T), None, None);
+        let video = fila(
+            lib,
+            "Originales/a/IMG_1.MOV",
+            true,
+            Some(T),
+            Some(2500),
+            None,
+        );
+        let otra = fila(
+            lib,
+            "Originales/a/otra.jpg",
+            false,
+            Some(T + 60),
+            None,
+            None,
+        );
+        assert_eq!(emparejar(lib, &[foto, video]), 1);
+        (foto, video, otra)
+    }
+
+    #[test]
+    fn archivar_y_desarchivar_se_llevan_el_video() {
+        let (_dir, mut lib) = library();
+        let (foto, video, otra) = live_photo(&lib);
+        let movidas = lib.set_archived_in(&[foto], true, Alcance::Pila).unwrap();
+        assert_eq!(movidas.changed, [foto, video]);
+        assert!(dato(&lib, video, "archived_at").is_some());
+        assert!(dato(&lib, otra, "archived_at").is_none());
+        // Deshacer devuelve los dos.
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert!(dato(&lib, foto, "archived_at").is_none());
+        assert!(dato(&lib, video, "archived_at").is_none());
+
+        // Con alcance «foto» (visor), también.
+        assert_eq!(lib.set_archived(&[foto], true).unwrap(), [foto, video]);
+        let movidas = lib.set_archived_in(&[foto], false, Alcance::Foto).unwrap();
+        assert_eq!(movidas.changed, [foto, video]);
+        assert!(dato(&lib, video, "archived_at").is_none());
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert!(dato(&lib, foto, "archived_at").is_some());
+        assert!(dato(&lib, video, "archived_at").is_some());
+        // El vídeo sigue emparejado.
+        assert_eq!(pareja(&lib, video), Some(foto));
+    }
+
+    #[test]
+    fn papelera_y_restaurar_se_llevan_el_video_y_deshacer_tambien() {
+        let (_dir, mut lib) = library();
+        let (foto, video, otra) = live_photo(&lib);
+        let movidas = lib.send_to_trash_in(&[foto], Alcance::Foto).unwrap();
+        assert_eq!(movidas.changed, [foto, video]);
+        assert!(dato(&lib, video, "trashed_at").is_some());
+        assert!(dato(&lib, otra, "trashed_at").is_none());
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert!(dato(&lib, foto, "trashed_at").is_none());
+        assert!(dato(&lib, video, "trashed_at").is_none());
+
+        assert_eq!(lib.send_to_trash(&[foto]).unwrap(), [foto, video]);
+        let movidas = lib.restore_from_trash_in(&[foto], Alcance::Pila).unwrap();
+        assert_eq!(movidas.changed, [foto, video]);
+        assert!(dato(&lib, video, "trashed_at").is_none());
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert!(dato(&lib, foto, "trashed_at").is_some());
+        assert!(dato(&lib, video, "trashed_at").is_some());
+    }
+
+    #[test]
+    fn favoritos_albumes_y_etiquetas_no_tocan_el_video() {
+        let (_dir, mut lib) = library();
+        let (foto, video, _) = live_photo(&lib);
+        assert_eq!(lib.set_favorite(&[foto], true).unwrap(), [foto]);
+        assert_eq!(dato(&lib, video, "favorite"), Some(0));
+        let album = lib.create_album("Viaje").unwrap();
+        assert_eq!(lib.add_to_album(album, &[foto]).unwrap(), [foto]);
+        let tag = lib.create_tag("playa").unwrap().id;
+        assert_eq!(lib.add_tag(&[foto], tag).unwrap(), [foto]);
+        let en = |sql: &str| -> i64 { lib.conn.query_row(sql, [video], |r| r.get(0)).unwrap() };
+        assert_eq!(
+            en("SELECT count(*) FROM album_photos WHERE photo_id = ?1"),
+            0
+        );
+        assert_eq!(en("SELECT count(*) FROM photo_tags WHERE photo_id = ?1"), 0);
+    }
+
+    #[test]
+    fn una_live_photo_en_una_pila_lleva_su_video_y_el_video_no_entra_en_la_pila() {
+        let (_dir, mut lib) = library();
+        let (foto, video, otra) = live_photo(&lib);
+        lib.stack_photos(&[foto, otra]).unwrap();
+        assert_eq!(dato(&lib, video, "stack_id"), None);
+        // Desde la tarjeta de la pila: las dos fotos y el vídeo.
+        let mut movidas = lib.send_to_trash_in(&[otra], Alcance::Pila).unwrap();
+        movidas.changed.sort_unstable();
+        assert_eq!(movidas.changed, [foto, video, otra]);
+        assert_eq!(dato(&lib, video, "stack_id"), None);
+        lib.deshacer_movidas(&movidas).unwrap();
+        // Solo la foto de la Live Photo (visor): sale de la pila con su vídeo.
+        let movidas = lib.set_archived_in(&[foto], true, Alcance::Foto).unwrap();
+        assert_eq!(movidas.changed, [foto, video]);
+        assert!(dato(&lib, otra, "archived_at").is_none());
+        assert_eq!(dato(&lib, video, "stack_id"), None);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert!(dato(&lib, video, "archived_at").is_none());
+        assert_eq!(dato(&lib, foto, "stack_id"), dato(&lib, otra, "stack_id"));
+        assert!(dato(&lib, foto, "stack_id").is_some());
+        // El recuento del aviso de borrado cuenta los tres archivos.
+        assert_eq!(lib.expand_with_motion(&[otra]).unwrap().len(), 3);
+        assert_eq!(lib.expand_stacks(&[otra]).unwrap().len(), 2);
+    }
+
+    // --- Exportar con el movimiento ---
+
+    fn destino() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
+    }
+
+    fn nombres(dir: &std::path::Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn originales(lib: &Library) -> Vec<(String, Vec<u8>)> {
+        let mut v: Vec<(String, Vec<u8>)> = walkdir::WalkDir::new(lib.root.join("Originales"))
+            .into_iter()
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_type().is_file())
+            .map(|e| (e.path().display().to_string(), fs::read(e.path()).unwrap()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn exportar_una_live_photo_con_y_sin_su_video() {
+        use crate::export::ExportSize;
+        let (_dir, lib) = library();
+        let foto = add(&lib, "Originales/IMG_1.HEIC", Some(b"foto heic"), false);
+        let video = add(&lib, "Originales/IMG_1.MOV", Some(&mp4()), true);
+        lib.conn
+            .execute(
+                "UPDATE photos SET live_photo_id = ?1 WHERE id = ?2",
+                [foto, video],
+            )
+            .unwrap();
+        let antes = originales(&lib);
+
+        let sin = destino();
+        lib.export_photo(foto, sin.path(), ExportSize::Original, false)
+            .unwrap();
+        assert_eq!(nombres(sin.path()), ["IMG_1.HEIC"]);
+
+        let con = destino();
+        fs::write(con.path().join("IMG_1.MOV"), b"ya estaba").unwrap();
+        let ruta = lib
+            .export_photo(foto, con.path(), ExportSize::Original, true)
+            .unwrap();
+        assert_eq!(ruta, con.path().join("IMG_1.HEIC"));
+        // Mismas reglas de nombres: no pisa lo que ya había.
+        assert_eq!(
+            nombres(con.path()),
+            ["IMG_1 (1).MOV", "IMG_1.HEIC", "IMG_1.MOV"]
+        );
+        assert_eq!(fs::read(con.path().join("IMG_1 (1).MOV")).unwrap(), mp4());
+        assert_eq!(
+            fs::read(con.path().join("IMG_1.MOV")).unwrap(),
+            b"ya estaba"
+        );
+        assert_eq!(originales(&lib), antes);
+    }
+
+    #[test]
+    fn exportar_una_foto_con_movimiento_saca_el_clip_aparte() {
+        use crate::export::ExportSize;
+        let (_dir, mut lib) = library();
+        let (bytes, offset, length) = motion_photo();
+        let foto = add(&lib, "Originales/PXL_1.MP.jpg", Some(&bytes), false);
+        lib.live_pending().unwrap();
+        assert_eq!(
+            lib.embedded_clip(foto).unwrap(),
+            Some((offset as u64, length as u64))
+        );
+        let antes = originales(&lib);
+
+        let sin = destino();
+        lib.export_photo(foto, sin.path(), ExportSize::Original, false)
+            .unwrap();
+        assert_eq!(nombres(sin.path()), ["PXL_1.MP.jpg"]);
+        // Sin la casilla, la foto sale tal cual, con el clip dentro.
+        assert_eq!(fs::read(sin.path().join("PXL_1.MP.jpg")).unwrap(), bytes);
+
+        let con = destino();
+        lib.export_photo(foto, con.path(), ExportSize::Original, true)
+            .unwrap();
+        assert_eq!(nombres(con.path()), ["PXL_1.MP.jpg", "PXL_1.MP.mp4"]);
+        assert_eq!(
+            fs::read(con.path().join("PXL_1.MP.mp4")).unwrap(),
+            &bytes[offset..offset + length]
+        );
+        assert_eq!(originales(&lib), antes);
+
+        // Separada, ya no tiene movimiento que exportar.
+        lib.unlink_live(foto).unwrap();
+        let separada = destino();
+        lib.export_photo(foto, separada.path(), ExportSize::Original, true)
+            .unwrap();
+        assert_eq!(nombres(separada.path()), ["PXL_1.MP.jpg"]);
+    }
+
+    #[test]
+    fn un_clip_quicktime_sale_como_mov() {
+        use crate::export::ExportSize;
+        let (_dir, lib) = library();
+        let (mut bytes, offset, length) = motion_photo();
+        bytes[offset + 8..offset + 12].copy_from_slice(b"qt  ");
+        let foto = add(&lib, "Originales/foto.jpg", Some(&bytes), false);
+        lib.conn
+            .execute(
+                "UPDATE photos SET motion_offset = ?2, motion_length = ?3 WHERE id = ?1",
+                params![foto, offset as i64, length as i64],
+            )
+            .unwrap();
+        let con = destino();
+        lib.export_photo(foto, con.path(), ExportSize::Original, true)
+            .unwrap();
+        assert_eq!(nombres(con.path()), ["foto.jpg", "foto.mov"]);
+        assert_eq!(
+            fs::read(con.path().join("foto.mov")).unwrap(),
+            &bytes[offset..offset + length]
+        );
+    }
+
+    #[test]
+    fn exportar_varias_con_y_sin_el_movimiento() {
+        use std::sync::atomic::AtomicBool;
+
+        use crate::export::ExportSize;
+        use crate::export_many::export_many;
+        let (_dir, mut lib) = library();
+        let (bytes, offset, length) = motion_photo();
+        let pixel = add(&lib, "Originales/PXL_1.MP.jpg", Some(&bytes), false);
+        let foto = add(&lib, "Originales/IMG_1.HEIC", Some(b"foto heic"), false);
+        let video = add(&lib, "Originales/IMG_1.MOV", Some(&mp4()), true);
+        lib.live_pending().unwrap();
+        lib.conn
+            .execute(
+                "UPDATE photos SET live_photo_id = ?1 WHERE id = ?2",
+                [foto, video],
+            )
+            .unwrap();
+        let antes = originales(&lib);
+        let items = lib.export_items(&[pixel, foto]).unwrap();
+        assert_eq!(items.len(), 2, "el vídeo no es una foto más del lote");
+        let nada = AtomicBool::new(false);
+
+        let sin = destino();
+        let r = export_many(
+            &lib.root,
+            &items,
+            sin.path(),
+            ExportSize::Original,
+            false,
+            &nada,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(r.saved, 2);
+        assert_eq!(nombres(sin.path()), ["IMG_1.HEIC", "PXL_1.MP.jpg"]);
+
+        let con = destino();
+        let r = export_many(
+            &lib.root,
+            &items,
+            con.path(),
+            ExportSize::Original,
+            true,
+            &nada,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(r.saved, 2);
+        assert!(r.skipped.is_empty());
+        assert_eq!(
+            nombres(con.path()),
+            ["IMG_1.HEIC", "IMG_1.MOV", "PXL_1.MP.jpg", "PXL_1.MP.mp4"]
+        );
+        assert_eq!(
+            fs::read(con.path().join("PXL_1.MP.mp4")).unwrap(),
+            &bytes[offset..offset + length]
+        );
+        assert_eq!(fs::read(con.path().join("IMG_1.MOV")).unwrap(), mp4());
+        assert_eq!(originales(&lib), antes);
     }
 }
