@@ -13,6 +13,7 @@
   import Visor from "$lib/visor/Visor.svelte";
   import { separarRuta } from "./duplicados";
   import {
+    type CursorParecidas,
     avisosFoto,
     fotosDelGrupoParecido,
     medidas,
@@ -40,7 +41,7 @@
   let evento = $state<EventoParecidas | null>(null);
   let resumen = $state<ResumenParecidas | null>(null);
   let grupos = $state<GrupoParecido[]>([]);
-  let siguiente = $state<string | null>(null);
+  let siguiente = $state<CursorParecidas | null>(null);
   let cargando = $state(false);
   let error = $state("");
   let ocupado = $state(false);

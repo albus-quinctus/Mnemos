@@ -50,15 +50,21 @@ export interface ResumenParecidas {
   photos: number;
 }
 
+/** Dónde sigue la página siguiente: justo después de este grupo. */
+export interface CursorParecidas {
+  date: number;
+  key: string;
+}
+
 export interface PaginaParecidas {
   summary: ResumenParecidas;
   groups: GrupoParecido[];
-  next: string | null;
+  next: CursorParecidas | null;
 }
 
 /** Lo que devuelve `parecidas_descartar` y recibe `parecidas_restaurar`. */
 export interface Descartadas {
-  pairs: [number, number][];
+  pairs: [string, string][];
 }
 
 export function parecidasCalcular(): Promise<void> {
@@ -73,7 +79,7 @@ export function parecidasCancelar(): Promise<void> {
   return invoke("parecidas_cancelar");
 }
 
-export function parecidasGrupos(despues: string | null, limite: number): Promise<PaginaParecidas> {
+export function parecidasGrupos(despues: CursorParecidas | null, limite: number): Promise<PaginaParecidas> {
   return invoke("parecidas_grupos", { despues, limite });
 }
 
