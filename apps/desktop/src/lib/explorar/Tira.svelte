@@ -101,6 +101,7 @@
     scrollbar-width: none;
     list-style: none;
     scroll-snap-type: x proximity;
+    scroll-padding-left: 4px;
   }
 
   ul::-webkit-scrollbar {

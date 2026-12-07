@@ -1149,7 +1149,7 @@
             {@const lugar = lugarInfo}
             <dt>Lugar</dt>
             <dd>
-              <button type="button" class="texto enlace" onclick={() => abrirLugarDesdeVisor(lugar)}>
+              <button type="button" class="texto lugar" onclick={() => abrirLugarDesdeVisor(lugar)}>
                 {lugarCompleto(lugar)}
               </button>
             </dd>
@@ -1340,7 +1340,7 @@
     cursor: pointer;
   }
 
-  .texto.enlace {
+  .texto.lugar {
     padding: 0;
     font-size: inherit;
     text-align: left;
