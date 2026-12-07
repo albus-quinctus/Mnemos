@@ -7,10 +7,11 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use mnemos_core::duplicates::MAX_GROUPS_PAGE;
+use mnemos_core::similar::{DEFAULT_MAX_DISTANCE, MAX_DISTANCE, MAX_SIMILAR_PAGE};
 use mnemos_core::{
-    BackupInfo, BackupKind, DeleteReport, FileError, ImportReport, IndexReport, Library,
-    LibraryInfo, Result, ThumbnailReport, VerifyOptions, VerifyProgress, VerifyReport,
-    list_backups, restore_backup,
+    BackupInfo, BackupKind, DeleteReport, FileError, ImportReport, IndexReport, JobProgress,
+    JobStop, Library, LibraryInfo, Result, ThumbnailReport, VerifyOptions, VerifyProgress,
+    VerifyReport, list_backups, restore_backup,
 };
 
 const USAGE: &str = "Uso:
@@ -22,8 +23,13 @@ const USAGE: &str = "Uso:
                                       Lee los originales y busca archivos dañados, que
                                       faltan o que sobran (no cambia nada). Continúa la
                                       comprobación a medias salvo con --de-nuevo
+  mnemos lugares <biblioteca>         Calcula el lugar de cada foto con coordenadas (sin
+                                      conexión; continúa donde se quedó)
   mnemos miniaturas <biblioteca>      Genera las miniaturas que faltan
   mnemos duplicados <biblioteca>      Lista las fotos repetidas (no borra nada)
+  mnemos parecidas <biblioteca> [--distancia N]
+                                      Lista las fotos parecidas (no borra nada). N de 0
+                                      a 16 bits; por defecto 8
   mnemos etiquetas <biblioteca>       Lista las etiquetas y cuántas fotos tienen
   mnemos papelera <biblioteca>        Lista la papelera y cuándo se elimina cada foto
   mnemos papelera vaciar <biblioteca> [--confirmar]
@@ -46,10 +52,19 @@ fn main() -> ExitCode {
             .map(|r| print_import(&r)),
         ["verificar", lib] => verify(lib, false),
         ["verificar", lib, "--de-nuevo"] => verify(lib, true),
+        ["lugares", lib] => places(lib),
         ["miniaturas", lib] => abrir(lib)
             .and_then(|lib| lib.generate_thumbnails())
             .map(|r| print_thumbnails(&r)),
         ["duplicados", lib] => abrir(lib).and_then(|lib| print_duplicates(&lib)),
+        ["parecidas", lib] => similar(lib, DEFAULT_MAX_DISTANCE),
+        ["parecidas", lib, "--distancia", n] => match n.parse::<u32>() {
+            Ok(n) if n <= MAX_DISTANCE => similar(lib, n),
+            _ => {
+                eprintln!("--distancia va de 0 a {MAX_DISTANCE}");
+                return ExitCode::from(2);
+            }
+        },
         ["etiquetas", lib] => abrir(lib).and_then(|lib| print_tags(&lib)),
         ["papelera", "vaciar", lib] => empty_trash(Path::new(lib), false),
         ["papelera", "vaciar", lib, "--confirmar"] => empty_trash(Path::new(lib), true),
@@ -109,6 +124,12 @@ fn print_index(r: &IndexReport) -> bool {
     println!("Actualizadas:  {}", r.updated);
     println!("Sin cambios:   {}", r.unchanged);
     println!("Desaparecidas: {}", r.missing);
+    if r.movimiento > 0 || r.live_photos > 0 {
+        println!(
+            "{} fotos con movimiento, {} Live Photos emparejadas",
+            r.movimiento, r.live_photos
+        );
+    }
     print_errors(&r.errors)
 }
 
@@ -117,6 +138,12 @@ fn print_import(r: &ImportReport) -> bool {
     println!("Duplicadas: {}", r.duplicates);
     if r.in_trash > 0 {
         println!("Ya estaban en la papelera: {}", r.in_trash);
+    }
+    if r.movimiento > 0 || r.live_photos > 0 {
+        println!(
+            "{} fotos con movimiento, {} Live Photos emparejadas",
+            r.movimiento, r.live_photos
+        );
     }
     print_errors(&r.errors)
 }
@@ -192,6 +219,91 @@ fn print_duplicates(lib: &Library) -> Result<bool> {
 }
 
 /// Comprueba los originales (spec 022). Solo lee: no repara nada.
+/// `mnemos parecidas`: calcula las huellas que faltan y lista los grupos.
+fn similar(root: &str, max_distance: u32) -> Result<bool> {
+    let lib = abrir(root)?;
+    let terminal = io::stderr().is_terminal();
+    let mut last: Option<Instant> = None;
+    let report = lib.compute_perceptual_hashes(&AtomicBool::new(false), |p| {
+        if !terminal
+            || p.total == 0
+            || last.is_some_and(|t| t.elapsed() < Duration::from_millis(200))
+        {
+            return;
+        }
+        last = Some(Instant::now());
+        eprint!("\rPreparando la comparación: {} de {}", p.done, p.total);
+    })?;
+    if terminal && last.is_some() {
+        eprintln!();
+    }
+    if report.failed > 0 {
+        eprintln!(
+            "{} imágenes sin miniatura legible no se comparan.",
+            report.failed
+        );
+    }
+    if report.waiting_thumbnails > 0 {
+        eprintln!(
+            "Faltan {} miniaturas; se compararán cuando estén (mnemos miniaturas).",
+            report.waiting_thumbnails
+        );
+    }
+    let mut cursor = None;
+    let mut first = true;
+    loop {
+        let page = lib.similar_groups(cursor.as_ref(), MAX_SIMILAR_PAGE, max_distance)?;
+        if first {
+            first = false;
+            if page.summary.groups == 0 {
+                println!("No hay fotos parecidas.");
+                return Ok(true);
+            }
+            println!("Grupos:  {}", page.summary.groups);
+            println!("Fotos:   {}", page.summary.photos);
+        }
+        for g in &page.groups {
+            println!();
+            println!("{} fotos parecidas", g.photos.len());
+            for p in &g.photos {
+                let size = match (p.width, p.height) {
+                    (Some(w), Some(h)) => format!("{w} × {h}"),
+                    _ => "? × ?".to_owned(),
+                };
+                let mut notes = Vec::new();
+                if p.favorite {
+                    notes.push("favorita");
+                }
+                if p.archived {
+                    notes.push("archivada");
+                }
+                if p.in_stack {
+                    notes.push("en pila");
+                }
+                if !p.exists {
+                    notes.push("desaparecida");
+                }
+                let notes = if notes.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", notes.join(", "))
+                };
+                println!(
+                    "  {} · {} · {}{}",
+                    p.rel_path,
+                    size,
+                    human_bytes(p.size_bytes),
+                    notes
+                );
+            }
+        }
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => return Ok(true),
+        }
+    }
+}
+
 fn verify(root: &str, restart: bool) -> Result<bool> {
     let mut lib = abrir(root)?;
     match lib.verify_status()? {
@@ -225,6 +337,50 @@ fn verify(root: &str, restart: bool) -> Result<bool> {
     Ok(print_verify(&report, total))
 }
 
+/// Procesa la cola de lugares (spec 026) con progreso y resumen. Devuelve
+/// `false` si se paró antes de terminar (falta la biblioteca) o si algún
+/// trabajo falló.
+fn places(root: &str) -> Result<bool> {
+    let mut lib = abrir(root)?;
+    let cancel = AtomicBool::new(false);
+    let mut line = ProgressLine::new();
+    let run = lib.run_place_jobs(&cancel, |p: JobProgress| {
+        line.show_text(&format!(
+            "Lugares: {} de {}",
+            group_thousands(p.done),
+            group_thousands(p.total)
+        ));
+    })?;
+    line.finish();
+    let conn = lib.connection();
+    let with_place: u64 = conn
+        .query_row(
+            "SELECT count(*) FROM photos WHERE place_id IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(mnemos_core::Error::from)?;
+    let place_count = lib.places()?.len();
+    println!("Hechas:         {}", group_thousands(run.done));
+    println!("Fallidas:       {}", group_thousands(run.failed));
+    println!("Fotos con lugar: {}", group_thousands(with_place));
+    println!("Lugares:        {}", group_thousands(place_count as u64));
+    match run.stop {
+        JobStop::Finished => Ok(run.failed == 0),
+        JobStop::Cancelled => {
+            eprintln!("Detenido. Vuelve a lanzar la orden para continuar.");
+            Ok(false)
+        }
+        JobStop::LibraryMissing => {
+            eprintln!(
+                "No se encuentra la carpeta Originales/ de la biblioteca (¿disco desconectado?). \
+                 Conéctalo y vuelve a lanzar la orden: sigue donde se quedó."
+            );
+            Ok(false)
+        }
+    }
+}
+
 /// Línea de progreso que se reescribe en stderr, solo si es un terminal.
 struct ProgressLine {
     enabled: bool,
@@ -245,6 +401,10 @@ impl ProgressLine {
     }
 
     fn show(&mut self, p: &VerifyProgress) {
+        self.show_text(&progress_text(p));
+    }
+
+    fn show_text(&mut self, text: &str) {
         if !self.enabled {
             return;
         }
@@ -257,7 +417,7 @@ impl ProgressLine {
         }
         self.last = Some(now);
         self.shown = true;
-        eprint!("\r\x1b[K{}", progress_text(p));
+        eprint!("\r\x1b[K{text}");
         let _ = io::stderr().flush();
     }
 

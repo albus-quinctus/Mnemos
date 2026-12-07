@@ -18,14 +18,19 @@ pub mod export;
 pub mod export_many;
 mod files;
 pub mod filters;
+pub mod geodata;
 pub mod import;
 pub mod index;
+pub mod jobs;
 pub mod library;
+pub mod live;
 mod metadata;
 mod organize;
 pub mod paths;
+pub mod places;
 pub mod search;
 pub mod selection;
+pub mod similar;
 pub mod stacks;
 pub mod tags;
 mod taken;
@@ -51,11 +56,18 @@ pub use filters::{
 };
 pub use import::{ImportReport, Progreso};
 pub use index::{FileError, IndexReport};
+pub use jobs::{JobProgress, JobRun, JobStatus, JobStep, JobStop, MAX_ATTEMPTS};
 pub use library::{Library, LibraryInfo, MediaEdit, PhotoDetails, PhotoMedia};
+pub use live::{LiveBadge, LiveKind, LiveReport, LiveUndo, MotionMedia};
 pub use organize::{Movidas, Movimiento};
 pub use paths::RelPath;
+pub use places::{Place, PlaceCard};
 pub use search::{DateFilter, SearchQuery};
 pub use selection::Scope;
+pub use similar::{
+    PerceptualProgress, PerceptualReport, PerceptualStatus, SimilarCursor, SimilarGroup,
+    SimilarPage, SimilarPhoto, SimilarSummary, SimilarUndo,
+};
 pub use stacks::{Alcance, StackKind, StackUndo};
 pub use tags::{MAX_TAG_NAME, Tag, TagUsage};
 pub use thumbnails::{ThumbnailEvent, ThumbnailJob, ThumbnailQueue, ThumbnailReport};

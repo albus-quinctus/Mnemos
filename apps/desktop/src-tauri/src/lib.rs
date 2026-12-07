@@ -11,10 +11,13 @@ mod etiquetas;
 mod explorar;
 mod exportacion;
 mod filtros;
+mod lugares;
 mod media;
 mod metadatos;
+mod movimiento;
 mod organizacion;
 mod papelera;
+mod parecidas;
 mod pilas;
 mod portatil;
 mod videos;
@@ -123,12 +126,14 @@ fn adoptar(
 ) -> Result<LibraryInfo, String> {
     let info = lib.info().map_err(|e| e.to_string())?;
     let root = lib.root().to_path_buf();
-    // Primero se para la cola anterior, para no mezclar bibliotecas.
+    // Primero se paran las colas anteriores, para no mezclar bibliotecas.
     lock(&miniaturas.0).take();
+    lugares::cancelar(app);
     *lock(&estado.0) = Some(lib);
     start_thumbnails(app, &root, miniaturas)?;
     pilas::agrupar_al_abrir(app, &root);
     metadatos::leer_metadatos_pendientes(app, &root);
+    lugares::procesar_lugares(app, &root);
     recordar(app, &root);
     Ok(info)
 }
@@ -458,17 +463,29 @@ fn exportar(
     id: i64,
     carpeta: String,
     tamano: ExportSize,
+    incluir_movimiento: Option<bool>,
     estado: State<'_, OpenLibrary>,
 ) -> Result<String, String> {
-    let (root, media) = with_library(&estado, |lib| {
+    let (root, media, movimiento) = with_library(&estado, |lib| {
         let media = lib
             .photo_media(id)?
             .ok_or(mnemos_core::Error::PhotoNotFound(id))?;
-        Ok((lib.root().to_path_buf(), media))
+        // Sin el argumento, solo la foto, como antes de la spec 025.
+        let movimiento = if incluir_movimiento.unwrap_or(false) {
+            lib.motion_media(id)?
+        } else {
+            None
+        };
+        Ok((lib.root().to_path_buf(), media, movimiento))
     })?;
-    mnemos_core::export::export(&root, &media, Path::new(&carpeta), tamano)
-        .map(|ruta| ruta.display().to_string())
-        .map_err(|e| e.to_string())
+    let carpeta = Path::new(&carpeta);
+    let ruta =
+        mnemos_core::export::export(&root, &media, carpeta, tamano).map_err(|e| e.to_string())?;
+    if let Some(movimiento) = &movimiento {
+        mnemos_core::export::export_motion(&root, &media, movimiento, carpeta)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(ruta.display().to_string())
 }
 
 /// Lo que la interfaz recibe sobre una importación. `estado` puede ser
@@ -575,6 +592,7 @@ fn importar(
         *activa = Some(Arc::clone(&cancelar));
     }
     let emisor = app.clone();
+    let root_lugares = root.clone();
     std::thread::spawn(move || {
         let resultado = ejecutar_importacion(&emisor, &root, Path::new(&origen), &cancelar);
         let evento = match resultado {
@@ -583,6 +601,8 @@ fn importar(
         };
         let _ = emisor.emit("importacion", evento);
         lock(&emisor.state::<Importacion>().0).take();
+        // Las fotos nuevas pueden traer coordenadas.
+        lugares::procesar_lugares(&emisor, &root_lugares);
     });
     Ok(())
 }
@@ -603,8 +623,8 @@ fn registro_video() -> bool {
     *ACTIVO.get_or_init(|| std::env::var_os("MNEMOS_REGISTRO_VIDEO").is_some())
 }
 
-/// Atiende `mnemos://localhost/miniatura/<id>`, `…/foto/<id>`, `…/original/<id>`
-/// y `…/video/<id>`.
+/// Atiende `mnemos://localhost/miniatura/<id>`, `…/foto/<id>`, `…/original/<id>`,
+/// `…/video/<id>` y `…/movimiento/<id>` (spec 025).
 fn serve(
     app: &AppHandle,
     request: &tauri::http::Request<Vec<u8>>,
@@ -627,21 +647,37 @@ fn serve(
     let found = {
         let state = app.state::<OpenLibrary>();
         let guard = lock(&state.0);
-        guard
-            .as_ref()
-            .map(|lib| (lib.root().to_path_buf(), lib.photo_media(id)))
+        guard.as_ref().map(|lib| {
+            let clip = if kind == media::Kind::Motion {
+                lib.embedded_clip(id)
+            } else {
+                Ok(None)
+            };
+            (lib.root().to_path_buf(), lib.photo_media(id), clip)
+        })
+    };
+    let (found, clip) = match found {
+        Some((root, media, Ok(clip))) => (Some((root, media)), clip),
+        Some((_, _, Err(_))) => return media::status(StatusCode::INTERNAL_SERVER_ERROR),
+        None => (None, None),
     };
     let (root, media) = match found {
         Some((root, Ok(Some(media)))) => (root, media),
         Some((_, Err(_))) => return media::status(StatusCode::INTERNAL_SERVER_ERROR),
         _ => return media::status(StatusCode::NOT_FOUND),
     };
-    if kind == media::Kind::Video {
+    if matches!(kind, media::Kind::Video | media::Kind::Motion) {
         let range = request
             .headers()
             .get(header::RANGE)
             .and_then(|v| v.to_str().ok());
-        let response = media::respond_video(&media.rel_path.to_path(&root), range);
+        let path = media.rel_path.to_path(&root);
+        let response = match (kind, clip) {
+            (media::Kind::Video, _) => media::respond_video(&path, range),
+            // Una foto sin clip, o separada de él (`live_manual`).
+            (_, None) => return media::status(StatusCode::NOT_FOUND),
+            (_, Some((offset, length))) => media::respond_clip(&path, offset, length, range),
+        };
         if registro_video() {
             let cabecera = |nombre| {
                 response
@@ -711,6 +747,8 @@ pub fn run() {
         .manage(papelera::Borrado::default())
         .manage(exportacion::Exportacion::default())
         .manage(comprobar::Comprobacion::default())
+        .manage(lugares::Lugares::default())
+        .manage(parecidas::Parecidas::default())
         .plugin(tauri_plugin_dialog::init())
         // Solo desde Rust (spec 020): ningún permiso suyo en `capabilities/`.
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -747,6 +785,10 @@ pub fn run() {
             miniatura_video_fallida,
             videos::datos_video,
             videos::abrir_con_otra_aplicacion,
+            movimiento::separar_movimiento,
+            movimiento::deshacer_movimiento,
+            movimiento::datos_movimiento,
+            movimiento::abrir_movimiento_fuera,
             importar,
             cancelar_importacion,
             exportacion::exportar_varias,
@@ -765,6 +807,12 @@ pub fn run() {
             duplicados::duplicados_resumen,
             duplicados::duplicados_grupos,
             duplicados::copias_identicas,
+            parecidas::parecidas_estado,
+            parecidas::parecidas_calcular,
+            parecidas::parecidas_cancelar,
+            parecidas::parecidas_grupos,
+            parecidas::parecidas_descartar,
+            parecidas::parecidas_restaurar,
             organizacion::vista_meses,
             organizacion::vista_fotos,
             organizacion::marcar_favoritos,
@@ -796,6 +844,9 @@ pub fn run() {
             etiquetas::etiquetas_de_foto,
             etiquetas::uso_etiquetas,
             explorar::explorar,
+            lugares::lugares,
+            lugares::lugar_de_foto,
+            lugares::estado_trabajos,
             pilas::apilar,
             pilas::desapilar,
             pilas::usar_como_portada,
@@ -805,8 +856,13 @@ pub fn run() {
             pilas::recuento_pila,
             filtros::opciones_filtros
         ])
-        .run(tauri::generate_context!())
-        .expect("no se pudo iniciar MNEMOS");
+        .build(tauri::generate_context!())
+        .expect("no se pudo iniciar MNEMOS")
+        .run(|app, evento| {
+            if let tauri::RunEvent::Exit = evento {
+                lugares::cancelar(app);
+            }
+        });
 }
 
 #[cfg(test)]
