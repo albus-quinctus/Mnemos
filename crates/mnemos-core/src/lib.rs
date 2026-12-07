@@ -19,6 +19,7 @@ pub mod export_many;
 mod files;
 pub mod filters;
 pub mod folders;
+pub mod geodata;
 pub mod import;
 pub mod index;
 pub mod jobs;
