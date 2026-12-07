@@ -38,6 +38,8 @@ const MIGRATIONS: &[&str] = &[
     // Comprobar biblioteca (spec 022). Va después de la 0018, que se fusionó
     // antes.
     include_str!("migrations/0017_comprobacion.sql"),
+    // Duplicados parecidos (spec 027).
+    include_str!("migrations/0022_parecidas.sql"),
 ];
 
 /// Versión de esquema que entiende esta versión de MNEMOS.
@@ -626,8 +628,8 @@ mod tests {
             .iter()
             .position(|m| m.contains("Comprobar biblioteca (spec 022)"))
             .unwrap();
-        // Va al final: una base en la versión anterior solo recibe este paso.
-        assert_eq!(antes, MIGRATIONS.len() - 1);
+        // Una base en la versión anterior recibe este paso y los que vengan
+        // detrás.
         {
             let mut conn = Connection::open(&path).unwrap();
             for (i, sql) in MIGRATIONS[..antes].iter().enumerate() {
@@ -637,7 +639,7 @@ mod tests {
                     .unwrap();
                 tx.commit().unwrap();
             }
-            assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION - 1);
+            assert_eq!(schema_version(&conn).unwrap(), antes as u32);
             conn.execute_batch(
                 "INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at, content_hash)
                  VALUES (1, 'Originales/a.jpg', 10, 5, 1, 'aa'), (2, 'Originales/b.jpg', 20, 6, 2, 'bb');",
