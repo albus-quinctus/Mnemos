@@ -187,16 +187,14 @@ impl View {
                 return Filter {
                     sql: " AND trashed_at IS NULL AND folder_id = ?".to_owned(),
                     params: vec![Value::from(folder)],
-                    order: DATE,
-                    ascending: false,
+                    ..Filter::default()
                 };
             }
             View::SourceFolder(folder) => {
                 return Filter {
                     sql: " AND trashed_at IS NULL AND source_folder_id = ?".to_owned(),
                     params: vec![Value::from(folder)],
-                    order: DATE,
-                    ascending: false,
+                    ..Filter::default()
                 };
             }
             View::Collection(collection) => return collection.filter(),
