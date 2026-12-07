@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::files::unix_secs;
 use crate::library::Library;
-use crate::stacks::{Alcance, StackUndo, resolver_en, restore_stacks_tx, sacar_de_sus_pilas};
+use crate::stacks::{
+    Alcance, StackUndo, resolver_con_movimiento_en, restore_stacks_tx, sacar_de_sus_pilas,
+};
 
 impl Library {
     /// Añade a Favoritos (`true`) o quita de Favoritos (`false`) las fotos
@@ -194,7 +196,8 @@ fn mover_tx(
     alcance: Alcance,
     movimiento: Movimiento,
 ) -> Result<Movidas> {
-    let ids = resolver_en(tx, ids, alcance)?;
+    // El vídeo de una Live Photo va con su foto (spec 025).
+    let ids = resolver_con_movimiento_en(tx, ids, alcance)?;
     let (sql, value) = movimiento.sql();
     let changed = update_each_tx(tx, &ids, sql, value)?;
     let pilas = match alcance {
