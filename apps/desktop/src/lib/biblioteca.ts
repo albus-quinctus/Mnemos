@@ -69,7 +69,8 @@ export type Vista =
   | { album: number }
   | { coleccion: Coleccion }
   | { rango: { desde: number; hasta: number } }
-  | { pila: number };
+  | { pila: number }
+  | { lugar: number }; // spec 026
 
 /** Colecciones automáticas de Explorar (spec 021). */
 export type Coleccion =
@@ -751,10 +752,63 @@ export interface Explorar {
   /** Las 10 etiquetas con más fotos. */
   tags: Etiqueta[];
   tags_total: number;
+  /** Los 12 lugares con más fotos (spec 026). */
+  places: TarjetaLugar[];
+  places_total: number;
 }
 
 export function explorar(): Promise<Explorar> {
   return invoke("explorar");
+}
+
+// Lugares sin conexión (spec 026).
+
+/** Ciudad de la lista de GeoNames que tiene alguna foto en la biblioteca. */
+export interface Lugar {
+  id: number;
+  name: string;
+  region: string;
+  country_code: string;
+  /** Nombre del país en español. */
+  country: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface TarjetaLugar {
+  place: Lugar;
+  photos: number;
+  cover: number;
+  cover_edit_version: number | null;
+  /** Duración de la portada si es un vídeo. */
+  cover_duration_ms: number | null;
+}
+
+/** Todos los lugares, de más a menos fotos. */
+export function lugares(): Promise<TarjetaLugar[]> {
+  return invoke("lugares");
+}
+
+/** El lugar de una foto, o `null` si no tiene. */
+export function lugarDeFoto(id: number): Promise<Lugar | null> {
+  return invoke("lugar_de_foto", { id });
+}
+
+/** Trabajos pendientes y fallidos de la cola en segundo plano. */
+export interface EstadoTrabajos {
+  pending: number;
+  failed: number;
+}
+
+export function estadoTrabajos(): Promise<EstadoTrabajos> {
+  return invoke("estado_trabajos");
+}
+
+// Evento `trabajos`: avance de un paso de la cola (hoy solo `lugar`).
+export interface EventoTrabajos {
+  step: "lugar";
+  done: number;
+  total: number;
 }
 
 // Lo que emite la lectura en segundo plano de los metadatos al abrir (evento
