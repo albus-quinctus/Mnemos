@@ -3,16 +3,16 @@ import { invoke } from "@tauri-apps/api/core";
 // Tipos y comandos de la cuadrícula (spec 002). Reflejan `mnemos_core::timeline`.
 
 export interface Mes {
-  month: string; // "2026-10", en hora local
+  month: string; // "2026-10", en hora local; en «Archivos grandes», el tramo "t3", "t2" o "t1"
   photos: number;
 }
 
 export interface FotoCuadricula {
   id: number;
   name: string; // nombre del archivo, sin carpetas
-  month: string;
-  day: string; // "2024-07-14": día de la hora local de captura (spec 022), o del envío en la Papelera
-  date: number; // valor por el que ordena la vista (cursor y rangos): no se muestra
+  month: string; // "2024-07", o el tramo de tamaño en «Archivos grandes» (como day)
+  day: string; // "2024-07-14": día de la hora local de captura (spec 022), o del envío en la Papelera; en «Archivos grandes», el tramo "t3" (≥ 1 GiB), "t2" (≥ 100 MiB) o "t1" (spec 028)
+  date: number; // valor por el que ordena la vista (cursor y rangos): no se muestra; en «Archivos grandes», el tamaño
   width: number | null; // ya girada según la orientación
   height: number | null;
   thumbnail_failed: boolean; // sin miniatura posible: se muestra el marcador
@@ -21,6 +21,7 @@ export interface FotoCuadricula {
   edit_version: number | null; // versión editada que se ve (spec 009); con ella, width y height son los de la editada
   media_kind: "foto" | "video"; // spec 019
   duration_ms: number | null; // duración de un vídeo, si se conoce
+  size_bytes: number; // tamaño del original (spec 028)
   stack: InsigniaPila | null; // pila a la que representa la tarjeta (spec 023)
   verify_problem: "danada" | "falta" | null; // lo que encontró la última comprobación (spec 022)
 }
@@ -79,7 +80,8 @@ export type Coleccion =
   | "editadas"
   | "raw"
   | "recientes"
-  | "con_problemas"; // dañadas o que faltan según la última comprobación (spec 022)
+  | "con_problemas" // dañadas o que faltan según la última comprobación (spec 022)
+  | "grandes"; // archivos de 10 MB o más, por tamaño y sin pilas (spec 028)
 
 // Filtros del panel de la búsqueda (`mnemos_core::SearchFilters`); todos son
 // opcionales y vacío es «sin filtros».
@@ -743,6 +745,8 @@ export interface TarjetaColeccion {
   cover_duration_ms: number | null;
   /** Solo en «Añadidas recientemente»: segundos Unix de la última importación. */
   last_import: number | null;
+  /** Solo en «Archivos grandes»: la suma de sus tamaños en bytes. */
+  total_bytes: number | null;
 }
 
 export interface Explorar {
