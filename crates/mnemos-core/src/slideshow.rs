@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::error::Result;
 use crate::library::Library;
 use crate::search::SearchQuery;
-use crate::timeline::{DATE, Filter, View};
+use crate::timeline::{Filter, View};
 
 /// Diapositivas como máximo en un pase.
 pub const MAX_SLIDES: usize = 100_000;
@@ -35,8 +35,8 @@ impl Library {
             let filter = Filter {
                 sql: " AND stack_id = ?".to_owned(),
                 params: vec![Value::from(stack)],
-                order: DATE,
                 ascending: true,
+                ..Filter::default()
             };
             return self.query_slides(&filter, "stack_hidden ASC, ", MAX_SLIDES);
         }
