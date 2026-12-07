@@ -1,9 +1,11 @@
 mod acceso_directo;
 mod albumes;
+mod carpetas;
 mod comprobar;
 mod configuracion;
 mod copiar;
 mod copias;
+mod diapositivas;
 mod duplicados;
 #[cfg(target_os = "linux")]
 mod entorno_linux;
@@ -193,6 +195,27 @@ fn poner_tema(
     // Si el sistema no admite cambiar el tema nativo, la página sigue bien.
     let _ = window.set_theme(tema.nativo());
     cambiar_config(&app, |config| config.tema = tema)
+}
+
+/// Velocidad y orden del pase de diapositivas guardados (spec 028). Sin
+/// configuración, 5 segundos y en orden.
+#[tauri::command]
+fn ajustes_diapositivas(app: AppHandle) -> Result<configuracion::Diapositivas, String> {
+    let carpeta = carpeta_config(&app)?;
+    Ok(configuracion::Configuracion::leer(&carpeta).diapositivas)
+}
+
+/// Guarda la velocidad (3, 5 o 10 segundos; otro valor se guarda como 5) y el
+/// orden del pase para el próximo arranque. Devuelve lo que se ha guardado.
+#[tauri::command]
+fn guardar_diapositivas(
+    app: AppHandle,
+    segundos: u8,
+    aleatorio: bool,
+) -> Result<configuracion::Diapositivas, String> {
+    let pase = configuracion::Diapositivas::nuevos(segundos, aleatorio);
+    cambiar_config(&app, |config| config.diapositivas = pase)?;
+    Ok(pase)
 }
 
 /// Arranca la cola de miniaturas y le pasa en segundo plano las que faltan:
@@ -790,6 +813,8 @@ pub fn run() {
             copiar::guardar_como,
             copiar::mostrar_en_carpeta,
             poner_tema,
+            ajustes_diapositivas,
+            guardar_diapositivas,
             alternar_pantalla_completa,
             pantalla_completa,
             acceso_directo::acceso_directo_estado,
@@ -836,7 +861,10 @@ pub fn run() {
             pilas::deshacer_pila,
             pilas::deshacer_movidas,
             pilas::recuento_pila,
-            filtros::opciones_filtros
+            filtros::opciones_filtros,
+            carpetas::arbol_carpetas,
+            diapositivas::diapositivas,
+            diapositivas::diapositivas_busqueda
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar MNEMOS");

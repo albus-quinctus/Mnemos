@@ -1,5 +1,5 @@
-//! Configuración de la aplicación: la última biblioteca abierta (spec 002) y
-//! el tema de la interfaz (spec 013).
+//! Configuración de la aplicación: la última biblioteca abierta (spec 002),
+//! el tema de la interfaz (spec 013) y el pase de diapositivas (spec 028).
 //!
 //! Se guarda en la carpeta de configuración del sistema (o en el disco, en
 //! modo portátil) y no en la biblioteca: son preferencias de la aplicación, y
@@ -68,11 +68,76 @@ impl Tema {
     }
 }
 
+/// Segundos que se ve cada foto en el pase de diapositivas.
+pub const SEGUNDOS_PASE: [u8; 3] = [3, 5, 10];
+
+/// Segundos por foto si no se ha elegido nada o el valor no es válido.
+const SEGUNDOS_POR_DEFECTO: u8 = 5;
+
+/// Velocidad y orden del pase de diapositivas (spec 028).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Diapositivas {
+    /// 3, 5 o 10. Cualquier otro valor (de una versión futura, o escrito a
+    /// mano) se lee como 5.
+    #[serde(default = "segundos_por_defecto", deserialize_with = "leer_segundos")]
+    pub segundos: u8,
+    #[serde(default)]
+    pub aleatorio: bool,
+}
+
+impl Default for Diapositivas {
+    fn default() -> Self {
+        Self {
+            segundos: SEGUNDOS_POR_DEFECTO,
+            aleatorio: false,
+        }
+    }
+}
+
+impl Diapositivas {
+    /// Ajustes con `segundos` corregido si no es uno de [`SEGUNDOS_PASE`].
+    pub fn nuevos(segundos: u8, aleatorio: bool) -> Self {
+        let segundos = if SEGUNDOS_PASE.contains(&segundos) {
+            segundos
+        } else {
+            SEGUNDOS_POR_DEFECTO
+        };
+        Self {
+            segundos,
+            aleatorio,
+        }
+    }
+}
+
+fn segundos_por_defecto() -> u8 {
+    SEGUNDOS_POR_DEFECTO
+}
+
+/// Lee los segundos sin fallar: un número que no está en [`SEGUNDOS_PASE`], o
+/// algo que no es un número, se lee como 5 sin perder el resto.
+fn leer_segundos<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let valor = serde_json::Value::deserialize(d)?;
+    let segundos = valor
+        .as_u64()
+        .and_then(|n| u8::try_from(n).ok())
+        .unwrap_or(0);
+    Ok(Diapositivas::nuevos(segundos, false).segundos)
+}
+
+/// Un valor que no es un objeto se lee con los valores por defecto en vez de
+/// invalidar toda la configuración.
+fn leer_diapositivas<'de, D: Deserializer<'de>>(d: D) -> Result<Diapositivas, D::Error> {
+    let valor = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(valor).unwrap_or_default())
+}
+
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Configuracion {
     pub ultima_biblioteca: Option<PathBuf>,
     #[serde(default)]
     pub tema: Tema,
+    #[serde(default, deserialize_with = "leer_diapositivas")]
+    pub diapositivas: Diapositivas,
 }
 
 impl Configuracion {
@@ -206,9 +271,97 @@ mod tests {
             Configuracion {
                 ultima_biblioteca: Some(biblioteca.clone()),
                 tema: Tema::Oscuro,
+                diapositivas: Diapositivas::default(),
             }
         );
         Configuracion::cambiar(dir.path(), |c| c.ultima_biblioteca = None).unwrap();
         assert_eq!(Configuracion::leer(dir.path()).tema, Tema::Oscuro);
+    }
+
+    #[test]
+    fn una_configuracion_antigua_sin_pase_usa_5_segundos_en_orden() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(ARCHIVO),
+            r#"{ "ultima_biblioteca": "MNEMOS", "tema": "oscuro" }"#,
+        )
+        .unwrap();
+        let config = Configuracion::leer(dir.path());
+        assert_eq!(
+            config.diapositivas,
+            Diapositivas {
+                segundos: 5,
+                aleatorio: false
+            }
+        );
+        assert_eq!(config.tema, Tema::Oscuro);
+        assert_eq!(config.ultima_biblioteca, Some(PathBuf::from("MNEMOS")));
+    }
+
+    #[test]
+    fn unos_segundos_desconocidos_se_leen_como_5_sin_perder_lo_demas() {
+        let dir = tempfile::tempdir().unwrap();
+        for segundos in ["7", "0", "300", "-3", "2.5", r#""diez""#, "null"] {
+            fs::write(
+                dir.path().join(ARCHIVO),
+                format!(
+                    r#"{{ "tema": "claro", "diapositivas": {{ "segundos": {segundos}, "aleatorio": true }} }}"#
+                ),
+            )
+            .unwrap();
+            let config = Configuracion::leer(dir.path());
+            assert_eq!(config.diapositivas.segundos, 5, "{segundos}");
+            assert!(config.diapositivas.aleatorio, "{segundos}");
+            assert_eq!(config.tema, Tema::Claro, "{segundos}");
+        }
+    }
+
+    #[test]
+    fn un_pase_danado_no_invalida_la_configuracion() {
+        let dir = tempfile::tempdir().unwrap();
+        for pase in [r#""rapido""#, "[]", r#"{ "aleatorio": "si" }"#, "{}"] {
+            fs::write(
+                dir.path().join(ARCHIVO),
+                format!(r#"{{ "tema": "oscuro", "diapositivas": {pase} }}"#),
+            )
+            .unwrap();
+            let config = Configuracion::leer(dir.path());
+            assert_eq!(config.diapositivas, Diapositivas::default(), "{pase}");
+            assert_eq!(config.tema, Tema::Oscuro, "{pase}");
+        }
+    }
+
+    #[test]
+    fn recuerda_el_pase() {
+        let dir = tempfile::tempdir().unwrap();
+        for segundos in SEGUNDOS_PASE {
+            Configuracion::cambiar(dir.path(), |c| {
+                c.diapositivas = Diapositivas::nuevos(segundos, segundos == 10)
+            })
+            .unwrap();
+            let pase = Configuracion::leer(dir.path()).diapositivas;
+            assert_eq!(pase.segundos, segundos);
+            assert_eq!(pase.aleatorio, segundos == 10);
+        }
+        let texto = fs::read_to_string(dir.path().join(ARCHIVO)).unwrap();
+        assert!(texto.contains(r#""segundos": 10"#), "{texto}");
+        assert!(texto.contains(r#""aleatorio": true"#), "{texto}");
+    }
+
+    #[test]
+    fn guardar_unos_segundos_no_validos_guarda_5() {
+        assert_eq!(Diapositivas::nuevos(4, true).segundos, 5);
+        assert!(Diapositivas::nuevos(4, true).aleatorio);
+        assert_eq!(Diapositivas::nuevos(3, false).segundos, 3);
+    }
+
+    /// Las claves del JSON son las que espera `AjustesDiapositivas` en
+    /// `biblioteca.ts`.
+    #[test]
+    fn el_pase_tiene_los_campos_de_la_interfaz() {
+        assert_eq!(
+            serde_json::to_value(Diapositivas::default()).unwrap(),
+            serde_json::json!({ "segundos": 5, "aleatorio": false })
+        );
     }
 }
