@@ -685,8 +685,12 @@ export function album(id: number): Promise<Album> {
 }
 
 /** Crea un álbum con las fotos `ids` (o vacío). */
-export function crearAlbum(nombre: string, ids: number[] = []): Promise<Album> {
-  return invoke("crear_album", { nombre, ids });
+export function crearAlbum(
+  nombre: string,
+  ids: number[] = [],
+  alcance?: Alcance,
+): Promise<Album> {
+  return invoke("crear_album", { nombre, ids, alcance: alcance ?? null });
 }
 
 /** Devuelve el nombre tal como ha quedado. */

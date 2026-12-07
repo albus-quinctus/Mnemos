@@ -4,11 +4,13 @@
 import { listen } from "@tauri-apps/api/event";
 import {
   eliminarParaSiempre,
+  recuentoPila,
   vaciadoAutomatico,
   vaciarPapelera,
   type EventoPapelera,
 } from "../biblioteca";
 import { avisarCambio } from "../cambios.svelte";
+import { alcanceDeLaSeleccion } from "../pilas/alcance";
 import { mostrarAviso } from "../seleccion/acciones.svelte";
 import { limpiarSeleccion } from "../seleccion/seleccion.svelte";
 
@@ -28,13 +30,25 @@ export const borrado = $state({ enCurso: false });
 const fotos = (n: number) => (n === 1 ? "1 foto" : `${n.toLocaleString("es")} fotos`);
 
 /** «Eliminar para siempre» sobre la selección o desde el visor. */
-export function pedirEliminar(ids: number[]) {
+export async function pedirEliminar(ids: number[]) {
   if (ids.length === 0 || borrado.enCurso) return;
+  // Con alcance «pila» el borrado alcanza a toda la pila: el aviso cuenta esas
+  // fotos, no solo las que se ven (spec 023).
+  const alcance = alcanceDeLaSeleccion();
+  let total = ids.length;
+  if (alcance === undefined) {
+    try {
+      total = await recuentoPila(ids);
+    } catch (e) {
+      mostrarAviso({ texto: `No se ha podido eliminar: ${String(e)}`, error: true });
+      return;
+    }
+  }
   confirmacion.actual = {
-    titulo: `¿Eliminar ${fotos(ids.length)} para siempre?`,
+    titulo: `¿Eliminar ${fotos(total)} para siempre?`,
     texto: "Se borrarán del disco y no se podrán recuperar.",
     boton: "Eliminar para siempre",
-    aceptar: () => empezar(() => eliminarParaSiempre(ids)),
+    aceptar: () => empezar(() => eliminarParaSiempre(ids, alcance)),
   };
 }
 
