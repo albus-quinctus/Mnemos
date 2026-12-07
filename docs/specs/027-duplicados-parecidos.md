@@ -1,6 +1,6 @@
 # 027 · Duplicados parecidos
 
-- Estado: borrador
+- Estado: en curso (núcleo, CLI y Tauri en PR; capturas de la interfaz esperando aprobación)
 - Fase: F4
 
 ## Qué y por qué
@@ -39,14 +39,17 @@ CLAUDE.md).
   fotograma y daría falsos parecidos). Las fotos en la Papelera tampoco se
   calculan ni se comparan.
 - Las ediciones (spec 009) no cuentan: se compara el original, porque es lo
-  que se conserva en el disco.
+  que se conserva en el disco. Si una foto editada no tiene la miniatura del
+  original (se editó antes de generarla), esa miniatura se hace en memoria
+  leyendo el original y no se guarda.
 
 ### Cálculo
 - El cálculo es incremental y se puede cancelar y retomar: las imágenes cuya
   huella de contenido no tiene fila en la tabla están pendientes. Lo hecho se
   guarda imagen a imagen.
 - Si la miniatura todavía no existe, la imagen se salta y sigue pendiente.
-  Si existe pero no se puede leer, se apunta como fallida (sin bits) y no se
+  Si la miniatura ya falló al generarse, o existe pero no se puede leer, se
+  apunta como fallida (sin bits) y no se
   vuelve a intentar hasta que cambie su huella de contenido.
 - Se lanza al abrir la pestaña «Parecidas» y con `mnemos parecidas`. Va en
   segundo plano, con una conexión propia (como «Comprobar biblioteca»), avisa
@@ -59,8 +62,10 @@ CLAUDE.md).
 - Dos imágenes son **parecidas** si sus huellas se diferencian en **8 bits o
   menos** (distancia de Hamming). Un grupo es un conjunto de imágenes unidas
   por parejas parecidas (componentes conexas).
-- La búsqueda usa un árbol BK sobre las huellas, para que con 10 000 fotos
-  tarde menos de 1 s y no compare todas con todas.
+- La búsqueda usa un índice por trozos de la huella: con distancia ≤ d y la
+  huella partida en d + 1 trozos, al menos un trozo coincide, así que solo se
+  comparan las huellas que comparten alguno. Con 10 000 fotos tarda menos de
+  1 s (44 ms medidos) y no compara todas con todas.
 - Para que no salgan cadenas enormes de fotos que no se parecen entre sí, un
   grupo se corta en 50 imágenes: se guardan las 50 más cercanas a la primera
   y el resto vuelve a buscar grupo.
@@ -164,18 +169,25 @@ código 0 haya o no parecidas.
 - Ajustar el umbral desde la interfaz (solo con `--distancia` en la CLI).
 
 ## Tareas (≤1 h cada una)
-1. [ ] dHash de 64 bits y detección de imagen plana en `mnemos-imaging`, con
+1. [x] dHash de 64 bits y detección de imagen plana en `mnemos-imaging`, con
        pruebas de recompresión, reducción, recorte y fotos distintas.
-2. [ ] Migración 0022 (`perceptual_hashes`, `similar_dismissed`) y cálculo
+2. [x] Migración 0022 (`perceptual_hashes`, `similar_dismissed`) y cálculo
        incremental en `mnemos-core` con cancelación y progreso.
-3. [ ] Búsqueda de grupos en `mnemos-core` (árbol BK, componentes, corte en
+3. [x] Búsqueda de grupos en `mnemos-core` (índice por trozos, componentes, corte en
        50, ocultar pilas y descartadas) con medición de 10 000 huellas.
-4. [ ] «No son parecidas» y su deshacer en `mnemos-core`.
-5. [ ] `mnemos parecidas <biblioteca>` en la CLI.
-6. [ ] Comandos de Tauri: `parecidas_calcular`, `parecidas_estado`,
+4. [x] «No son parecidas» y su deshacer en `mnemos-core`.
+5. [x] `mnemos parecidas <biblioteca>` en la CLI.
+6. [x] Comandos de Tauri: `parecidas_calcular`, `parecidas_estado`,
        `parecidas_cancelar`, `parecidas_grupos`, `parecidas_descartar` y
        `parecidas_restaurar`, con eventos de progreso.
-7. [ ] Capturas del diseño de la pestaña para que Paulo las apruebe.
+7. [x] Capturas del diseño de la pestaña para que Paulo las apruebe.
 8. [ ] Pestañas Exactas / Parecidas en Duplicados y la vista de grupos con
        sus acciones.
-9. [ ] Prueba de originales intactos y sección en `docs/arquitectura.md`.
+9. [x] Prueba de originales intactos y sección en `docs/arquitectura.md`.
+
+## Estado
+- Tareas 1–6 y 9 en PR encadenados contra `develop`: #191 → #193 → #196 →
+  #201 → #205 → #206 → #207 (fusionar en ese orden).
+- Tarea 7: capturas en `capturas/027-*.png`, esperando aprobación. La
+  pestaña ya está maquetada en la rama `feature/027-pestana-parecidas`.
+- Tarea 8 espera la aprobación de las capturas.
