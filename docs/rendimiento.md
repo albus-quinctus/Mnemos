@@ -200,3 +200,17 @@ Explorar es lo más lento: con `Filter::cards()` en las colecciones pasó de 31�
 
 
 Con `live_photo_id IS NULL` en todas las vistas y la colección «Con movimiento» (spec 025, tarea 5, 2026-12-07, una pasada en release): `rendimiento_pilas` da 0,1–3,8 ms en meses y primera página de cada vista, 15 ms la búsqueda «img», 17–21 ms álbumes, etiquetas y filtros y 65 ms Explorar; `rendimiento_explorar`, 84 ms (la colección nueva, 4 ms). Todo sigue por debajo de 100 ms.
+
+### Lugares sin conexión, 10 000 fotos (2026-12-07)
+Spec 026, tarea 11. 10 000 fotos con coordenadas en la base (dos tercios por España y un tercio por toda Europa), que salen en 1 282 lugares distintos. Equipo: contenedor de CI de pruebas, en modo release: `cargo test --release -p mnemos-core --test rendimiento_lugares -- --ignored --nocapture`. Las coordenadas ya están en la base (como las de Takeout), así que el trabajo no abre ningún original: **falta repetirlo en el equipo real** y con el disco externo, donde leer el EXIF de cada foto sumará su coste.
+
+| Paso | Tiempo |
+|---|---|
+| Cargar la lista de ciudades (primera vez, 130 378 ciudades) | 0,12 s |
+| `run_place_jobs` sobre las 10 000 fotos (ciudad, `places`, índice de búsqueda y cola) | 2,2 s (unos 220 µs por foto, dos pasadas) |
+| `places()` con 1 282 lugares | 14–19 ms |
+| `explore()` con esos lugares (incluye recuerdos y colecciones) | 50–80 ms |
+| Meses y primera página de la vista de un lugar (55 fotos) | 2,5 ms |
+| Búsqueda por el nombre de un lugar, meses y primera página | 3,3 ms |
+
+`explore()` (dos pasadas: 50 y 80 ms) sigue por debajo del objetivo de 100 ms de la spec 021, pero con poco margen en la pasada lenta.
