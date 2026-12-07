@@ -201,7 +201,7 @@ fn video_mime(path: &Path) -> Option<&'static str> {
     }
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
-        "mp4" | "m4v" => "video/mp4",
+        "mp4" | "m4v" | "mp" => "video/mp4",
         "mov" => "video/quicktime",
         "3gp" => "video/3gpp",
         "3g2" => "video/3gpp2",
