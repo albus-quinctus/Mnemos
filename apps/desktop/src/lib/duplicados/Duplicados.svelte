@@ -13,9 +13,17 @@
   import { fechas } from "$lib/visor/fechas.svelte";
   import { tamano } from "$lib/visor/formato";
   import Visor from "$lib/visor/Visor.svelte";
+  import Parecidas from "./Parecidas.svelte";
   import { fechaCopia, fotosDelGrupo, separarRuta, textoResumen } from "./duplicados";
 
   const PAGINA = 50;
+
+  // Pestañas (spec 027): «Exactas» es la vista de la spec 010, sin cambios.
+  const PESTANAS = [
+    { id: "exactas", nombre: "Exactas" },
+    { id: "parecidas", nombre: "Parecidas" },
+  ] as const;
+  let pestana = $state<"exactas" | "parecidas">("exactas");
 
   let resumen = $state<ResumenDuplicados | null>(null);
   let grupos = $state<GrupoDuplicado[]>([]);
@@ -70,7 +78,27 @@
 <section class="duplicados">
   <h1>Duplicados</h1>
 
-  {#if error}
+  <div class="pestanas" role="tablist" aria-label="Tipo de duplicados">
+    {#each PESTANAS as p (p.id)}
+      <button
+        type="button"
+        role="tab"
+        id={`pestana-${p.id}`}
+        aria-selected={pestana === p.id}
+        aria-controls="panel-duplicados"
+        tabindex={pestana === p.id ? 0 : -1}
+        class:activa={pestana === p.id}
+        onclick={() => (pestana = p.id)}
+      >
+        {p.nombre}
+      </button>
+    {/each}
+  </div>
+
+  <div id="panel-duplicados" role="tabpanel" aria-labelledby={`pestana-${pestana}`}>
+  {#if pestana === "parecidas"}
+    <Parecidas />
+  {:else if error}
     <p class="error" role="alert">{error}</p>
   {:else if resumen && resumen.groups === 0}
     <div class="vacio">
@@ -134,6 +162,7 @@
       </button>
     {/if}
   {/if}
+  </div>
 </section>
 
 {#if abierta !== null}
@@ -158,6 +187,35 @@
   h1 {
     margin: 0;
     font-size: 1.5rem;
+    font-weight: 600;
+  }
+
+  .pestanas {
+    display: flex;
+    gap: 0.25rem;
+    margin: 0.75rem 0 1rem;
+    border-bottom: 1px solid var(--borde);
+  }
+
+  .pestanas button {
+    min-height: var(--objetivo);
+    margin-bottom: -1px;
+    padding: 0 1.1rem;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--texto-suave);
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .pestanas button:hover {
+    color: var(--texto);
+  }
+
+  .pestanas button.activa {
+    border-bottom-color: var(--acento);
+    color: var(--texto);
     font-weight: 600;
   }
 
