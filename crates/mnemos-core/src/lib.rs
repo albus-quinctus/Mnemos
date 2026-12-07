@@ -18,6 +18,7 @@ pub mod export;
 pub mod export_many;
 mod files;
 pub mod filters;
+pub mod geodata;
 pub mod import;
 pub mod index;
 pub mod library;
