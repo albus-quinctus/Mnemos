@@ -148,9 +148,10 @@ impl Library {
     /// Condición SQL de la consulta, o nada si no puede tener resultados: un
     /// mes o un día sin año del que no hay ninguna foto.
     pub(crate) fn search_filter(&self, query: &SearchQuery) -> Result<Option<Filter>> {
-        // La búsqueda incluye las archivadas, pero no la Papelera (spec 015).
+        // La búsqueda incluye las archivadas, pero no la Papelera (spec 015)
+        // ni los vídeos de las Live Photos (spec 025).
         let mut filter = Filter {
-            sql: " AND trashed_at IS NULL".to_owned(),
+            sql: " AND trashed_at IS NULL AND live_photo_id IS NULL".to_owned(),
             ..Filter::default()
         };
         if let Some(expr) = query.fts_match() {
