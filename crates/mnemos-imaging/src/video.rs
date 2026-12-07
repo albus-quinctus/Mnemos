@@ -179,12 +179,12 @@ impl Parsed {
     }
 }
 
-struct BoxHeader {
-    kind: [u8; 4],
+pub(crate) struct BoxHeader {
+    pub(crate) kind: [u8; 4],
     /// Dónde empieza el contenido, tras la cabecera.
-    start: u64,
+    pub(crate) start: u64,
     /// Dónde termina la caja.
-    end: u64,
+    pub(crate) end: u64,
 }
 
 impl BoxHeader {
@@ -206,7 +206,8 @@ fn boxes(r: &mut (impl Read + Seek), start: u64, end: u64, budget: &mut usize) -
     out
 }
 
-fn header(r: &mut (impl Read + Seek), pos: u64, parent_end: u64) -> Option<BoxHeader> {
+/// Cabecera de la caja que empieza en `pos`, si cabe dentro de `parent_end`.
+pub(crate) fn header(r: &mut (impl Read + Seek), pos: u64, parent_end: u64) -> Option<BoxHeader> {
     r.seek(SeekFrom::Start(pos)).ok()?;
     let mut h = [0u8; 8];
     r.read_exact(&mut h).ok()?;
