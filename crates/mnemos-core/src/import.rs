@@ -35,6 +35,10 @@ pub struct ImportReport {
     /// Fotos que ya estaban en la biblioteca, pero solo en la Papelera (spec
     /// 015): no entran otra vez. No cuentan en `duplicates`.
     pub in_trash: u64,
+    /// Fotos con un clip incrustado entre lo copiado (spec 025).
+    pub movimiento: u64,
+    /// Live Photos emparejadas tras copiar (spec 025).
+    pub live_photos: u64,
     pub errors: Vec<FileError>,
     /// Si se paró a petición del usuario. Lo ya copiado se conserva.
     pub cancelled: bool,
@@ -137,6 +141,11 @@ impl Library {
                 params![origen.import_id, report.copied as i64],
             )?;
         }
+        // Fotos con movimiento y Live Photos (spec 025), antes de las pilas
+        // para que el vídeo de una Live Photo no cuente como vídeo suelto.
+        let live = self.live_pending()?;
+        report.movimiento = live.incrustadas as u64;
+        report.live_photos = live.emparejadas as u64;
         // Lo copiado se apila solo, si toca (spec 023).
         self.auto_stack_pending()?;
         Ok(report)
@@ -1081,6 +1090,29 @@ mod tests {
         let jobs = lib.pending_thumbnails().unwrap();
         assert_eq!(jobs.len(), 1);
         assert!(jobs[0].rel_path.as_str().ends_with("foto.png"));
+    }
+
+    #[test]
+    fn importa_los_mp_de_takeout_como_video_solo_si_llevan_ftyp() {
+        let (dir, mut lib, src) = setup();
+        let mp = src.join("PXL_20190512_143000.MP");
+        fs::write(&mp, VIDEO_GIRADO).unwrap();
+        fs::write(src.join("otro.MP"), b"no es un mp4").unwrap();
+
+        let report = lib.import_from(&src).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!((report.copied, report.videos), (1, 1));
+        let dest = dir
+            .path()
+            .join("Biblioteca/Originales/2019/05/PXL_20190512_143000.MP");
+        assert_eq!(fs::read(&dest).unwrap(), VIDEO_GIRADO);
+        let (kind, duracion): (String, Option<i64>) = lib
+            .connection()
+            .query_row("SELECT media_kind, duration_ms FROM photos", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((kind.as_str(), duracion), ("video", Some(1000)));
     }
 
     #[test]
