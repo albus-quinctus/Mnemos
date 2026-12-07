@@ -6,9 +6,11 @@
 //! destructiva (spec 009). De los vídeos lee lo que dice su contenedor
 //! (spec 019). Lee la descripción y las palabras clave del
 //! XMP sin escribir nunca en los archivos (spec 024). Encuentra el vídeo
-//! incrustado de las fotos con movimiento (spec 025). Calcula la huella
-//! perceptual que encuentra fotos parecidas (spec 027).
+//! incrustado de las fotos con movimiento y lee el identificador de contenido
+//! de las Live Photos de Apple (spec 025). Calcula la huella perceptual que
+//! encuentra fotos parecidas (spec 027).
 
+mod apple;
 mod camera;
 mod capture;
 mod copy;
@@ -20,6 +22,7 @@ mod thumbnail;
 mod video;
 mod xmp;
 
+pub use apple::apple_content_id;
 pub use camera::{CameraInfo, camera_info};
 pub use capture::{CaptureTime, capture_time};
 pub use copy::{COPY_QUALITY, CopyFormat, EditedCopy, edited_copy};
