@@ -65,7 +65,10 @@ pub use paths::RelPath;
 pub use places::{Place, PlaceCard};
 pub use search::{DateFilter, SearchQuery};
 pub use selection::Scope;
-pub use similar::{PerceptualProgress, PerceptualReport, PerceptualStatus};
+pub use similar::{
+    PerceptualProgress, PerceptualReport, PerceptualStatus, SimilarCursor, SimilarGroup,
+    SimilarPage, SimilarPhoto, SimilarSummary, SimilarUndo,
+};
 pub use slideshow::{MAX_SLIDES, Slide};
 pub use stacks::{Alcance, StackKind, StackUndo};
 pub use tags::{MAX_TAG_NAME, Tag, TagUsage};
