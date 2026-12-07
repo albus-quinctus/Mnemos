@@ -58,6 +58,7 @@ pub use jobs::{JobProgress, JobRun, JobStatus, JobStep, JobStop, MAX_ATTEMPTS};
 pub use library::{Library, LibraryInfo, MediaEdit, PhotoDetails, PhotoMedia};
 pub use organize::{Movidas, Movimiento};
 pub use paths::RelPath;
+pub use places::{Place, PlaceCard};
 pub use search::{DateFilter, SearchQuery};
 pub use selection::Scope;
 pub use stacks::{Alcance, StackKind, StackUndo};

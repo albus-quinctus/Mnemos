@@ -11,11 +11,55 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
 
 use crate::error::Result;
 use crate::geodata;
 use crate::jobs::{self, JobProgress, JobRun, JobStep};
 use crate::library::Library;
+use crate::timeline::DATE;
+
+/// Un lugar guardado en la biblioteca.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Place {
+    pub id: i64,
+    pub name: String,
+    /// División administrativa; vacía si no hay.
+    pub region: String,
+    pub country_code: String,
+    /// Nombre del país en español.
+    pub country: String,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+/// Una tarjeta de la fila «Lugares»: un lugar con alguna foto visible. Se
+/// abre con `View::Place(place.id)`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlaceCard {
+    pub place: Place,
+    /// Fotos visibles (sin archivadas ni Papelera); una pila cuenta una.
+    pub photos: u64,
+    /// La favorita más reciente del lugar o, si no hay, la más reciente.
+    pub cover: i64,
+    pub cover_edit_version: Option<u32>,
+    /// Duración de la portada si es un vídeo.
+    pub cover_duration_ms: Option<u64>,
+}
+
+const PLACE_COLUMNS: &str = "id, name, region, country_code, country, latitude, longitude";
+
+fn place_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Place> {
+    Ok(Place {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        region: r.get(2)?,
+        country_code: r.get(3)?,
+        country: r.get(4)?,
+        latitude: r.get(5)?,
+        longitude: r.get(6)?,
+    })
+}
 
 /// Trabajos por transacción.
 const BATCH: usize = 200;
@@ -98,6 +142,59 @@ fn place_job(conn: &Connection, photo_id: i64, path: &Path) -> Result<()> {
 }
 
 impl Library {
+    /// Lugares con alguna foto visible, de más a menos fotos y luego por
+    /// nombre. Las fotos son las de [`crate::timeline::View::Place`].
+    pub fn places(&self) -> Result<Vec<PlaceCard>> {
+        // Una sola pasada: cada pila cuenta por su portada (la regla de
+        // [`crate::timeline::View::Place`]) y, de entre esas tarjetas, la portada del lugar es
+        // la favorita más reciente o la más reciente.
+        let mut stmt = self.conn.prepare(&format!(
+            "WITH vis AS (
+                 SELECT DISTINCT p.place_id, coalesce(s.cover_id, p.id) AS rep
+                   FROM photos p LEFT JOIN stacks s ON s.id = p.stack_id
+                  WHERE p.place_id IS NOT NULL
+                    AND p.archived_at IS NULL AND p.trashed_at IS NULL
+             ), ranked AS (
+                 SELECT v.place_id, ph.id, ph.edit_version, ph.duration_ms,
+                        count(*) OVER (PARTITION BY v.place_id) AS n,
+                        row_number() OVER (PARTITION BY v.place_id
+                            ORDER BY ph.favorite DESC, ph.{DATE} DESC, ph.id DESC) AS rn
+                   FROM vis v JOIN photos ph ON ph.id = v.rep
+             )
+             SELECT pl.id, pl.name, pl.region, pl.country_code, pl.country,
+                    pl.latitude, pl.longitude,
+                    r.n, r.id, r.edit_version, r.duration_ms
+               FROM ranked r JOIN places pl ON pl.id = r.place_id
+              WHERE r.rn = 1
+              ORDER BY r.n DESC, pl.name COLLATE NOCASE, pl.region, pl.country_code"
+        ))?;
+        let cards = stmt.query_map([], |r| {
+            Ok(PlaceCard {
+                place: place_from_row(r)?,
+                photos: r.get(7)?,
+                cover: r.get(8)?,
+                cover_edit_version: r.get(9)?,
+                cover_duration_ms: r.get(10)?,
+            })
+        })?;
+        Ok(cards.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// El lugar de una foto, si lo tiene.
+    pub fn photo_place(&self, id: i64) -> Result<Option<Place>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {PLACE_COLUMNS} FROM places
+                      WHERE id = (SELECT place_id FROM photos WHERE id = ?1)"
+                ),
+                [id],
+                place_from_row,
+            )
+            .optional()?)
+    }
+
     /// Procesa la cola del paso `'lugar'`: pone coordenadas y lugar a las
     /// fotos pendientes. Se retoma donde se quedó y se puede cancelar.
     pub fn run_place_jobs(
@@ -124,6 +221,7 @@ mod tests {
     use super::*;
     use crate::jobs::JobStop;
     use crate::library::ORIGINALS_DIR;
+    use crate::timeline::View;
     use std::fs;
     use std::path::PathBuf;
 
@@ -403,5 +501,163 @@ mod tests {
         let antes = leer(&b.root);
         b.procesar();
         assert_eq!(antes, leer(&b.root));
+    }
+
+    // --- Vista, tarjetas y lugar de una foto ---
+
+    fn lugar_nuevo(b: &Bib, nombre: &str) -> i64 {
+        b.lib
+            .conn
+            .execute(
+                "INSERT INTO places (name, region, country_code, country, latitude, longitude)
+                 VALUES (?1, 'Asturias', 'ES', 'España', 43.0, -5.0)",
+                [nombre],
+            )
+            .unwrap();
+        b.lib.conn.last_insert_rowid()
+    }
+
+    /// Foto con lugar y fecha de captura `taken`.
+    fn foto_en(b: &Bib, nombre: &str, lugar: i64, taken: i64) -> i64 {
+        let id = b.foto(nombre, b"x", None);
+        b.lib
+            .conn
+            .execute(
+                "UPDATE photos SET place_id = ?2, taken_at = ?3 WHERE id = ?1",
+                params![id, lugar, taken],
+            )
+            .unwrap();
+        id
+    }
+
+    fn ids_vista(b: &Bib, lugar: i64) -> Vec<i64> {
+        b.lib
+            .view_page(View::Place(lugar), None, 100)
+            .unwrap()
+            .photos
+            .into_iter()
+            .map(|p| p.id)
+            .collect()
+    }
+
+    fn marcar(b: &Bib, id: i64, columna: &str) {
+        b.lib
+            .conn
+            .execute(
+                &format!("UPDATE photos SET {columna} = 1 WHERE id = ?1"),
+                [id],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn la_vista_del_lugar_no_enseña_archivadas_ni_papelera() {
+        let b = Bib::nueva();
+        let p = lugar_nuevo(&b, "Oviedo");
+        let otro = lugar_nuevo(&b, "Gijón");
+        let a = foto_en(&b, "a.jpg", p, 1000);
+        let c = foto_en(&b, "c.jpg", p, 3000);
+        let arch = foto_en(&b, "arch.jpg", p, 2000);
+        let pap = foto_en(&b, "pap.jpg", p, 2500);
+        foto_en(&b, "otra.jpg", otro, 4000);
+        marcar(&b, arch, "archived_at");
+        marcar(&b, pap, "trashed_at");
+        assert_eq!(ids_vista(&b, p), [c, a]);
+        let meses = b.lib.view_months(View::Place(p)).unwrap();
+        assert_eq!(meses.iter().map(|m| m.photos).sum::<u64>(), 2);
+        assert_eq!(
+            serde_json::to_string(&View::Place(7)).unwrap(),
+            r#"{"lugar":7}"#
+        );
+    }
+
+    #[test]
+    fn una_pila_cuenta_una_en_el_lugar() {
+        let mut b = Bib::nueva();
+        let p = lugar_nuevo(&b, "Oviedo");
+        let a = foto_en(&b, "a.jpg", p, 1000);
+        let c = foto_en(&b, "b.jpg", p, 2000);
+        let suelta = foto_en(&b, "c.jpg", p, 3000);
+        b.lib.stack_photos(&[a, c]).unwrap();
+        assert_eq!(ids_vista(&b, p).len(), 2);
+        let tarjetas = b.lib.places().unwrap();
+        assert_eq!(tarjetas[0].photos, 2);
+        assert!(ids_vista(&b, p).contains(&suelta));
+    }
+
+    #[test]
+    fn la_portada_es_la_favorita_mas_reciente_o_la_mas_reciente() {
+        let b = Bib::nueva();
+        let p = lugar_nuevo(&b, "Oviedo");
+        let vieja = foto_en(&b, "a.jpg", p, 1000);
+        let fav = foto_en(&b, "b.jpg", p, 2000);
+        let nueva = foto_en(&b, "c.jpg", p, 3000);
+        assert_eq!(b.lib.places().unwrap()[0].cover, nueva);
+        marcar(&b, vieja, "favorite");
+        assert_eq!(b.lib.places().unwrap()[0].cover, vieja);
+        marcar(&b, fav, "favorite");
+        assert_eq!(b.lib.places().unwrap()[0].cover, fav);
+    }
+
+    #[test]
+    fn los_lugares_van_de_mas_a_menos_fotos_y_luego_por_nombre() {
+        let b = Bib::nueva();
+        let uno = lugar_nuevo(&b, "Zamora");
+        let dos = lugar_nuevo(&b, "Avilés");
+        let tres = lugar_nuevo(&b, "Boal");
+        let vacio = lugar_nuevo(&b, "Sin fotos");
+        let solo_archivada = lugar_nuevo(&b, "Archivada");
+        foto_en(&b, "1.jpg", uno, 1);
+        foto_en(&b, "2.jpg", dos, 1);
+        foto_en(&b, "3.jpg", tres, 1);
+        foto_en(&b, "4.jpg", tres, 2);
+        let arch = foto_en(&b, "5.jpg", solo_archivada, 1);
+        marcar(&b, arch, "archived_at");
+        let nombres: Vec<_> = b
+            .lib
+            .places()
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.place.name, c.photos))
+            .collect();
+        assert_eq!(
+            nombres,
+            [
+                ("Boal".into(), 2),
+                ("Avilés".into(), 1),
+                ("Zamora".into(), 1)
+            ]
+        );
+        assert!(!nombres.iter().any(|(n, _)| n == "Sin fotos") && vacio > 0);
+    }
+
+    #[test]
+    fn explorar_trae_los_12_primeros_y_el_total() {
+        let b = Bib::nueva();
+        for i in 0..15 {
+            let p = lugar_nuevo(&b, &format!("Ciudad {i:02}"));
+            for j in 0..=i {
+                foto_en(&b, &format!("{i}-{j}.jpg"), p, 1000 + j);
+            }
+        }
+        let e = b.lib.explore(2_000_000_000).unwrap();
+        assert_eq!(e.places_total, 15);
+        assert_eq!(e.places.len(), crate::explore::EXPLORE_PLACES);
+        assert_eq!(e.places[0].place.name, "Ciudad 14");
+        assert_eq!(e.places[0].photos, 15);
+        assert_eq!(e.places[11].place.name, "Ciudad 03");
+    }
+
+    #[test]
+    fn el_lugar_de_una_foto() {
+        let b = Bib::nueva();
+        let p = lugar_nuevo(&b, "Oviedo");
+        let con = foto_en(&b, "a.jpg", p, 1);
+        let sin = b.foto("b.jpg", b"x", None);
+        let lugar = b.lib.photo_place(con).unwrap().unwrap();
+        assert_eq!((lugar.id, lugar.name.as_str()), (p, "Oviedo"));
+        assert_eq!(lugar.country_code, "ES");
+        assert_eq!(b.lib.photo_place(sin).unwrap(), None);
+        assert_eq!(b.lib.photo_place(999).unwrap(), None);
     }
 }
