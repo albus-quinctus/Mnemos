@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::{Error, Result};
-use crate::export::{ExportSize, export, inside};
+use crate::export::{ExportSize, export, export_motion, inside};
 use crate::library::{Library, ORIGINALS_DIR, PhotoMedia};
+use crate::live::MotionMedia;
 use crate::stacks::Alcance;
 use crate::timeline::DATE;
 
@@ -23,6 +24,8 @@ pub struct ExportItem {
     pub id: i64,
     pub name: String,
     pub media: PhotoMedia,
+    /// Su movimiento (spec 025), que sale con ella si se pide.
+    pub motion: Option<MotionMedia>,
 }
 
 /// Una foto que no se pudo exportar y por qué, en lenguaje claro.
@@ -81,7 +84,13 @@ impl Library {
         for id in ordered {
             if let Some(media) = self.photo_media(id)? {
                 let name = file_name(media.rel_path.as_str()).to_owned();
-                items.push(ExportItem { id, name, media });
+                let motion = self.motion_media(id)?;
+                items.push(ExportItem {
+                    id,
+                    name,
+                    media,
+                    motion,
+                });
             }
         }
         Ok(items)
@@ -92,12 +101,15 @@ impl Library {
 /// otra. Llama a `progress` antes de empezar y tras cada foto, y comprueba
 /// `cancel` entre foto y foto. Solo devuelve `Err` si no se puede empezar
 /// (destino que no existe o dentro de la biblioteca); lo demás va en el
-/// informe.
+/// informe. Con `incluir_movimiento`, cada foto con movimiento deja junto a
+/// ella su vídeo o su clip (spec 025); si eso falla por algo de esa foto, se
+/// apunta como saltado con el nombre de la foto y se sigue.
 pub fn export_many(
     root: &Path,
     items: &[ExportItem],
     dest_dir: &Path,
     size: ExportSize,
+    incluir_movimiento: bool,
     cancel: &AtomicBool,
     mut progress: impl FnMut(&BatchReport),
 ) -> Result<BatchReport> {
@@ -124,11 +136,18 @@ pub fn export_many(
             report.end = Some(BatchEnd::Cancelled);
             break;
         }
-        match export(root, &item.media, dest_dir, size) {
-            Ok(path) => {
-                report.saved += 1;
-                report.last = Some(path);
+        let result = export(root, &item.media, dest_dir, size).and_then(|path| {
+            report.saved += 1;
+            report.last = Some(path);
+            match &item.motion {
+                Some(motion) if incluir_movimiento => {
+                    export_motion(root, &item.media, motion, dest_dir).map(|_| ())
+                }
+                _ => Ok(()),
             }
+        });
+        match result {
+            Ok(()) => {}
             Err(err) => match skip_reason(root, &err) {
                 Some(reason) => report.skipped.push(Skipped {
                     name: item.name.clone(),
@@ -293,6 +312,7 @@ mod tests {
             &items,
             &s.dest,
             ExportSize::Original,
+            false,
             &AtomicBool::new(false),
             |r| avances.push(r.done),
         )
@@ -324,6 +344,7 @@ mod tests {
             &items,
             &s.dest,
             ExportSize::Reduced,
+            false,
             &AtomicBool::new(false),
             |_| {},
         )
@@ -360,6 +381,7 @@ mod tests {
             &items,
             &s.dest,
             ExportSize::Original,
+            false,
             &AtomicBool::new(false),
             |r| {
                 if r.done == 1 {
@@ -387,6 +409,7 @@ mod tests {
             &items,
             &s.dest,
             ExportSize::Original,
+            false,
             &AtomicBool::new(false),
             |r| {
                 if r.done == 1 {
@@ -415,6 +438,7 @@ mod tests {
             &items,
             &s.dest,
             ExportSize::Reduced,
+            false,
             &cancel,
             |r| {
                 if r.done == 2 {
@@ -442,6 +466,7 @@ mod tests {
             &items,
             &s.lib.root().join(ORIGINALS_DIR),
             ExportSize::Original,
+            false,
             &AtomicBool::new(false),
             |_| llamadas += 1,
         )
@@ -477,13 +502,14 @@ mod tests {
         let visor = tempfile::tempdir().unwrap();
         let una = s
             .lib
-            .export_photo(id, visor.path(), ExportSize::Original)
+            .export_photo(id, visor.path(), ExportSize::Original, false)
             .unwrap();
         let report = export_many(
             s.lib.root(),
             &s.lib.export_items(&[id]).unwrap(),
             &s.dest,
             ExportSize::Original,
+            false,
             &AtomicBool::new(false),
             |_| {},
         )

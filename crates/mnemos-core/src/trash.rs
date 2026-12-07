@@ -27,7 +27,7 @@ use crate::files::unix_secs;
 use crate::library::{Library, ORIGINALS_DIR};
 use crate::organize::{Movidas, Movimiento};
 use crate::paths::RelPath;
-use crate::stacks::{Alcance, refresh};
+use crate::stacks::{Alcance, refresh, resolver_con_movimiento_en};
 use crate::thumbnails::thumbnail_rel_path;
 
 /// Días que pasa una foto en la Papelera antes de eliminarse para siempre.
@@ -156,7 +156,8 @@ impl Library {
         mut progress: impl FnMut(usize, usize),
     ) -> Result<DeleteReport> {
         self.check_disk()?;
-        let ids = self.resolver(ids, alcance)?;
+        // El vídeo de una Live Photo se elimina con su foto (spec 025).
+        let ids = resolver_con_movimiento_en(&self.conn, ids, alcance)?;
         let photos = self.trashed_photos(&ids)?;
         let total = photos.len();
         let mut report = DeleteReport::default();
@@ -328,8 +329,8 @@ impl Library {
         Ok(photos)
     }
 
-    /// Borra la fila de una foto ya sin archivo, con su entrada de búsqueda y
-    /// rehaciendo su pila;
+    /// Borra la fila de una foto ya sin archivo, con su entrada de búsqueda,
+    /// soltando su vídeo emparejado y rehaciendo su pila;
     /// sus álbumes y etiquetas se van con ella (`ON DELETE CASCADE`). Si
     /// ninguna otra foto tiene su huella, borra también su receta y sus
     /// miniaturas, que solo eran suyas.
@@ -341,6 +342,13 @@ impl Library {
             |r| r.get(0),
         )?;
         tx.execute("DELETE FROM photo_search WHERE rowid = ?1", [photo.id])?;
+        // Su vídeo emparejado (spec 025) vuelve a ser un vídeo suelto y no se
+        // empareja solo con otra foto. `ON DELETE SET NULL` también lo
+        // soltaría, pero sin marcarlo.
+        tx.execute(
+            "UPDATE photos SET live_photo_id = NULL, live_manual = 1 WHERE live_photo_id = ?1",
+            [photo.id],
+        )?;
         tx.execute("DELETE FROM photos WHERE id = ?1", [photo.id])?;
         // La pila no puede quedarse con la portada borrada ni con una sola foto.
         if let Some(stack) = stack {
@@ -756,6 +764,102 @@ mod borrado {
         assert!(s.file("copia de a.png").exists());
         assert_eq!(s.count("SELECT count(*) FROM photos"), 2);
         assert_eq!(s.count("SELECT count(*) FROM photo_search"), 2);
+    }
+
+    #[test]
+    fn borrar_la_foto_de_una_live_photo_deja_su_video_suelto() {
+        let mut s = setup();
+        let (a, b) = (s.id("a.png"), s.id("b.png"));
+        // La b hace de vídeo emparejado de la a (spec 025).
+        s.lib
+            .conn
+            .execute(
+                "UPDATE photos SET media_kind = 'video', live_photo_id = ?1 WHERE id = ?2",
+                [a, b],
+            )
+            .unwrap();
+        // Solo la foto en la Papelera (el vídeo se emparejó después de
+        // enviarla): el vídeo, que no está en ella, se queda.
+        s.lib
+            .conn
+            .execute("UPDATE photos SET trashed_at = 1 WHERE id = ?1", [a])
+            .unwrap();
+        assert_eq!(s.delete(&[a]).deleted, [a]);
+        let (live, manual): (Option<i64>, bool) = s
+            .lib
+            .conn
+            .query_row(
+                "SELECT live_photo_id, live_manual FROM photos WHERE id = ?1",
+                [b],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((live, manual), (None, true));
+        assert!(s.file("b.png").exists());
+        // Vuelve a salir en la cuadrícula.
+        let page = s
+            .lib
+            .view_page(crate::timeline::View::Photos, None, 10)
+            .unwrap();
+        assert!(page.photos.iter().any(|p| p.id == b));
+    }
+
+    /// La b hace de vídeo emparejado de la a (spec 025).
+    fn emparejar_b_con_a(s: &Setup) -> (i64, i64) {
+        let (a, b) = (s.id("a.png"), s.id("b.png"));
+        s.lib
+            .conn
+            .execute(
+                "UPDATE photos SET media_kind = 'video', live_photo_id = ?1 WHERE id = ?2",
+                [a, b],
+            )
+            .unwrap();
+        (a, b)
+    }
+
+    #[test]
+    fn eliminar_para_siempre_se_lleva_el_video_de_la_live_photo() {
+        let mut s = setup();
+        let (a, b) = emparejar_b_con_a(&s);
+        // Con alcance «foto» también: el vídeo sigue a una sola foto.
+        s.lib.send_to_trash_in(&[a], Alcance::Foto).unwrap();
+        assert_eq!(s.lib.expand_with_motion(&[a]).unwrap(), [a, b]);
+        let report = s
+            .lib
+            .delete_permanently_in(&[a], Alcance::Foto, |_, _| {})
+            .unwrap();
+        assert_eq!(report.deleted, [a, b]);
+        assert!(!s.file("a.png").exists());
+        assert!(!s.file("b.png").exists());
+        assert!(s.file("copia de a.png").exists());
+        assert_eq!(s.count("SELECT count(*) FROM photos"), 1);
+    }
+
+    #[test]
+    fn el_vaciado_de_30_dias_se_lleva_el_video_de_la_live_photo() {
+        let mut s = setup();
+        let (a, b) = emparejar_b_con_a(&s);
+        let now = 1_800_000_000;
+        s.lib.send_to_trash(&[a]).unwrap();
+        // La foto caducó; el vídeo, en la Papelera con ella, va igual.
+        s.lib
+            .conn
+            .execute(
+                "UPDATE photos SET trashed_at = ?2 WHERE id = ?1",
+                [a, now - (TRASH_DAYS + 1) * DAY],
+            )
+            .unwrap();
+        s.lib
+            .conn
+            .execute("UPDATE photos SET trashed_at = ?2 WHERE id = ?1", [b, now])
+            .unwrap();
+        let AutoEmpty::Emptied(report) = s.lib.empty_expired_trash(now, true, |_, _| {}).unwrap()
+        else {
+            panic!("debía vaciar");
+        };
+        assert_eq!(report.deleted, [a, b]);
+        assert!(!s.file("a.png").exists());
+        assert!(!s.file("b.png").exists());
     }
 
     #[test]

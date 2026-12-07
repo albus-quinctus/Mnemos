@@ -22,6 +22,10 @@ pub struct IndexReport {
     pub unchanged: u64,
     /// Fotos registradas que ya no están en el disco. Su registro se conserva.
     pub missing: u64,
+    /// Fotos con un clip incrustado encontradas en esta pasada (spec 025).
+    pub movimiento: u64,
+    /// Live Photos emparejadas en esta pasada (spec 025).
+    pub live_photos: u64,
     pub errors: Vec<FileError>,
 }
 
@@ -93,6 +97,10 @@ impl Library {
         // Descripción, palabras clave y cámara de las fotos que aún no se han
         // leído, también las importadas antes de la spec 024.
         self.read_pending_metadata()?;
+        // Fotos con movimiento y Live Photos (spec 025), antes de las pilas.
+        let live = self.live_pending()?;
+        report.movimiento = live.incrustadas as u64;
+        report.live_photos = live.emparejadas as u64;
         // Pilas automáticas (spec 023), después de leer los metadatos.
         self.auto_stack_pending()?;
 
