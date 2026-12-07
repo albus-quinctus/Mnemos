@@ -8,8 +8,9 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use serde::Serialize;
 use walkdir::WalkDir;
 
@@ -88,6 +89,16 @@ impl Library {
 
         let mut report = ImportReport::default();
         let archivos = candidatos(&source, &root, &mut report);
+        // La importación se anota desde el principio (spec 028): solo su
+        // nombre, nunca la ruta completa del origen (regla 2).
+        self.conn.execute(
+            "INSERT INTO imports (source_name, started_at) VALUES (?1, ?2)",
+            params![source_name(&source), unix_secs(SystemTime::now())],
+        )?;
+        let origen = Origen {
+            source: &source,
+            import_id: self.conn.last_insert_rowid(),
+        };
         let total = archivos.len() as u64;
         let mut imported = HashSet::new();
         let mut sidecars = Sidecars::default();
@@ -102,7 +113,7 @@ impl Library {
                 sidecars: &mut sidecars,
                 takeout_applied: &mut takeout_applied,
             };
-            match import_file(&self.conn, &self.root, &tmp, archivo, seen) {
+            match import_file(&self.conn, &self.root, &tmp, archivo, seen, &origen) {
                 Ok(Outcome::Copied(video)) => {
                     report.copied += 1;
                     report.videos += u64::from(video);
@@ -119,6 +130,17 @@ impl Library {
                 &report,
             );
         }
+        // También si se ha cancelado. Una importación que no copió nada no
+        // deja rastro: sin fotos, no saldría en Origen.
+        if report.copied == 0 {
+            self.conn
+                .execute("DELETE FROM imports WHERE id = ?1", [origen.import_id])?;
+        } else {
+            self.conn.execute(
+                "UPDATE imports SET copied = ?2 WHERE id = ?1",
+                params![origen.import_id, report.copied as i64],
+            )?;
+        }
         // Fotos con movimiento y Live Photos (spec 025), antes de las pilas
         // para que el vídeo de una Live Photo no cuente como vídeo suelto.
         let live = self.live_pending()?;
@@ -127,6 +149,49 @@ impl Library {
         // Lo copiado se apila solo, si toca (spec 023).
         self.auto_stack_pending()?;
         Ok(report)
+    }
+}
+
+/// Nombre de la importación: el último componente de la carpeta elegida, o
+/// «Disco» si no lo tiene (la raíz de un disco).
+fn source_name(source: &Path) -> String {
+    source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Disco".to_owned())
+}
+
+/// La importación en curso y la carpeta elegida (ya canonicalizada).
+struct Origen<'a> {
+    source: &'a Path,
+    import_id: i64,
+}
+
+impl Origen<'_> {
+    /// Carpeta de `src` relativa a la carpeta elegida, con '/' ('' si está en
+    /// ella misma).
+    fn folder_of(&self, src: &Path) -> String {
+        let parent = src.parent().unwrap_or(self.source);
+        let rel = parent.strip_prefix(self.source).unwrap_or(Path::new(""));
+        rel.components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    /// Fila de `source_folders` de la carpeta de `src`, creada si hace falta.
+    fn folder_id(&self, conn: &Connection, src: &Path) -> Result<i64> {
+        let path = self.folder_of(src);
+        conn.execute(
+            "INSERT OR IGNORE INTO source_folders (import_id, path) VALUES (?1, ?2)",
+            params![self.import_id, path],
+        )?;
+        Ok(conn.query_row(
+            "SELECT id FROM source_folders WHERE import_id = ?1 AND path = ?2",
+            params![self.import_id, path],
+            |r| r.get(0),
+        )?)
     }
 }
 
@@ -179,6 +244,7 @@ fn import_file(
     tmp: &Path,
     src: &Path,
     seen: Seen,
+    origen: &Origen,
 ) -> Result<Outcome> {
     let name = src
         .file_name()
@@ -243,6 +309,12 @@ fn import_file(
         taken,
     };
     let id = insert_photo(&tx, &rel, &photo)?;
+    // Carpeta de origen (spec 028), en la misma transacción que la foto.
+    let source_folder = origen.folder_id(&tx, src)?;
+    tx.execute(
+        "UPDATE photos SET source_folder_id = ?2 WHERE id = ?1",
+        params![id, source_folder],
+    )?;
     if takeout::apply(&tx, &hash, takeout_meta.as_ref(), album.as_deref(), false)? {
         seen.takeout_applied.insert(hash.clone());
     }
@@ -1092,5 +1164,277 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(filas, vec![("video".to_owned(), None, None); 2]);
+    }
+
+    /// Importaciones anotadas: (id, nombre, copiadas).
+    fn importaciones(lib: &Library) -> Vec<(i64, String, i64)> {
+        let mut stmt = lib
+            .connection()
+            .prepare("SELECT id, source_name, copied FROM imports ORDER BY id")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// Carpeta de origen de cada foto por su nombre de archivo:
+    /// (nombre, import_id, carpeta), ordenado por nombre.
+    fn origenes(lib: &Library) -> Vec<(String, Option<i64>, Option<String>)> {
+        let mut stmt = lib
+            .connection()
+            .prepare(
+                "SELECT p.rel_path, s.import_id, s.path FROM photos p
+                 LEFT JOIN source_folders s ON s.id = p.source_folder_id",
+            )
+            .unwrap();
+        let mut filas: Vec<(String, Option<i64>, Option<String>)> = stmt
+            .query_map([], |r| {
+                let rel: String = r.get(0)?;
+                let name = rel.rsplit('/').next().unwrap().to_owned();
+                Ok((name, r.get(1)?, r.get(2)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        filas.sort();
+        filas
+    }
+
+    fn id_de(lib: &Library, name: &str) -> i64 {
+        lib.connection()
+            .query_row(
+                "SELECT id FROM photos WHERE rel_path LIKE '%/' || ?1",
+                [name],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn anota_la_importacion_y_la_carpeta_de_origen_de_cada_foto() {
+        let (_dir, mut lib, src) = setup();
+        write_png(&src.join("raiz.png"), 1, 1, b"r");
+        write_png(&src.join("DCIM/100CANON/canon.png"), 1, 1, b"c");
+        write_png(
+            &src.join("Vacaciones de verano/Cádiz y Málaga/playa.png"),
+            1,
+            1,
+            b"p",
+        );
+        write_png(
+            &src.join("Vacaciones de verano/Cádiz y Málaga/otra.png"),
+            1,
+            1,
+            b"o",
+        );
+        let antes = contenido(&src);
+        let inicio = unix_secs(SystemTime::now());
+
+        let report = lib.import_from(&src).unwrap();
+        assert_eq!(report.copied, 4);
+
+        // Una importación con el nombre de la carpeta elegida, nunca su ruta.
+        let imports = importaciones(&lib);
+        assert_eq!(imports.len(), 1);
+        let (import_id, nombre, copiadas) = imports[0].clone();
+        assert_eq!((nombre.as_str(), copiadas), ("Camara", 4));
+        let started: i64 = lib
+            .connection()
+            .query_row("SELECT started_at FROM imports", [], |r| r.get(0))
+            .unwrap();
+        assert!(started >= inicio && started <= unix_secs(SystemTime::now()));
+
+        // Las carpetas del origen, relativas a la elegida y con '/'.
+        let mut stmt = lib
+            .connection()
+            .prepare("SELECT import_id, path FROM source_folders ORDER BY path")
+            .unwrap();
+        let carpetas: Vec<(i64, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            carpetas,
+            vec![
+                (import_id, String::new()),
+                (import_id, "DCIM/100CANON".to_owned()),
+                (import_id, "Vacaciones de verano/Cádiz y Málaga".to_owned()),
+            ]
+        );
+        let viaje = Some("Vacaciones de verano/Cádiz y Málaga".to_owned());
+        assert_eq!(
+            origenes(&lib),
+            vec![
+                (
+                    "canon.png".to_owned(),
+                    Some(import_id),
+                    Some("DCIM/100CANON".to_owned())
+                ),
+                ("otra.png".to_owned(), Some(import_id), viaje.clone()),
+                ("playa.png".to_owned(), Some(import_id), viaje.clone()),
+                ("raiz.png".to_owned(), Some(import_id), Some(String::new())),
+            ]
+        );
+
+        // Ninguna ruta absoluta del origen en la base.
+        let origen = src.canonicalize().unwrap().to_string_lossy().into_owned();
+        let con_ruta: i64 = lib
+            .connection()
+            .query_row(
+                "SELECT (SELECT count(*) FROM imports WHERE instr(source_name, ?1) > 0)
+                      + (SELECT count(*) FROM source_folders WHERE instr(path, ?1) > 0)",
+                [&origen],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(con_ruta, 0);
+
+        // Detalles enseña la carpeta de origen.
+        let playa = lib
+            .photo_details(id_de(&lib, "playa.png"))
+            .unwrap()
+            .unwrap();
+        let info = playa.source_folder.unwrap();
+        assert_eq!(info.import_id, import_id);
+        assert_eq!(info.source_name, "Camara");
+        assert_eq!(info.path, "Vacaciones de verano/Cádiz y Málaga");
+        assert_eq!(info.imported_at, started);
+        let otra = lib.photo_details(id_de(&lib, "otra.png")).unwrap().unwrap();
+        assert_eq!(otra.source_folder.unwrap().id, info.id);
+
+        // El origen queda intacto.
+        assert_eq!(contenido(&src), antes);
+    }
+
+    #[test]
+    fn duplicadas_y_en_la_papelera_conservan_su_origen() {
+        let (dir, mut lib, src) = setup();
+        write_png(&src.join("Primera/a.png"), 1, 1, b"a");
+        write_png(&src.join("Primera/b.png"), 1, 1, b"b");
+        lib.import_from(&src).unwrap();
+        let primera = importaciones(&lib)[0].0;
+        lib.send_to_trash(&[id_de(&lib, "b.png")]).unwrap();
+
+        // Otro origen con las mismas dos fotos y una nueva.
+        let otro = dir.path().join("Movil");
+        write_png(&otro.join("Copias/a.png"), 1, 1, b"a");
+        write_png(&otro.join("Copias/b.png"), 1, 1, b"b");
+        write_png(&otro.join("c.png"), 1, 1, b"c");
+        let report = lib.import_from(&otro).unwrap();
+        assert_eq!(
+            (report.copied, report.duplicates, report.in_trash),
+            (1, 1, 1)
+        );
+
+        let imports = importaciones(&lib);
+        assert_eq!(imports.len(), 2);
+        let segunda = imports[1].0;
+        assert_eq!(imports[1].1, "Movil");
+        assert_eq!(imports[1].2, 1);
+        assert_eq!(
+            origenes(&lib),
+            vec![
+                (
+                    "a.png".to_owned(),
+                    Some(primera),
+                    Some("Primera".to_owned())
+                ),
+                (
+                    "b.png".to_owned(),
+                    Some(primera),
+                    Some("Primera".to_owned())
+                ),
+                ("c.png".to_owned(), Some(segunda), Some(String::new())),
+            ]
+        );
+        // La carpeta «Copias» de la segunda no se anota: no se copió nada de ella.
+        let copias: i64 = lib
+            .connection()
+            .query_row(
+                "SELECT count(*) FROM source_folders WHERE path = 'Copias'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(copias, 0);
+    }
+
+    #[test]
+    fn una_importacion_sin_fotos_nuevas_no_deja_rastro() {
+        let (dir, mut lib, src) = setup();
+        write_png(&src.join("a.png"), 1, 1, b"a");
+        lib.import_from(&src).unwrap();
+        assert_eq!(importaciones(&lib).len(), 1);
+
+        // Repetir la misma carpeta no copia nada.
+        let report = lib.import_from(&src).unwrap();
+        assert_eq!((report.copied, report.duplicates), (0, 1));
+        assert_eq!(importaciones(&lib).len(), 1);
+
+        // Una carpeta vacía, tampoco.
+        let vacia = dir.path().join("Vacia");
+        fs::create_dir_all(&vacia).unwrap();
+        lib.import_from(&vacia).unwrap();
+        assert_eq!(importaciones(&lib).len(), 1);
+        let carpetas: i64 = lib
+            .connection()
+            .query_row("SELECT count(*) FROM source_folders", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(carpetas, 1);
+    }
+
+    #[test]
+    fn al_cancelar_anota_lo_que_se_copio() {
+        let (_dir, mut lib, src) = setup();
+        write_png(&src.join("x/a.png"), 1, 1, b"a");
+        write_png(&src.join("x/b.png"), 1, 1, b"b");
+        write_png(&src.join("x/c.png"), 1, 1, b"c");
+        let antes = contenido(&src);
+        let cancelar = AtomicBool::new(false);
+        let report = lib
+            .import_from_with(&src, &cancelar, |p, _| {
+                if p.procesadas == 2 {
+                    cancelar.store(true, Ordering::Relaxed);
+                }
+            })
+            .unwrap();
+        assert!(report.cancelled);
+        assert_eq!(report.copied, 2);
+        let imports = importaciones(&lib);
+        assert_eq!(imports.len(), 1);
+        assert_eq!(imports[0].2, 2);
+        let con_origen: i64 = lib
+            .connection()
+            .query_row(
+                "SELECT count(*) FROM photos WHERE source_folder_id IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(con_origen, 2);
+        assert_eq!(contenido(&src), antes);
+    }
+
+    #[test]
+    fn cancelar_antes_de_copiar_no_deja_rastro() {
+        let (_dir, mut lib, src) = setup();
+        write_png(&src.join("a.png"), 1, 1, b"a");
+        let report = lib
+            .import_from_with(&src, &AtomicBool::new(true), |_, _| {})
+            .unwrap();
+        assert!(report.cancelled);
+        assert!(importaciones(&lib).is_empty());
+    }
+
+    #[test]
+    fn nombre_de_la_importacion() {
+        assert_eq!(source_name(Path::new("/media/usb/DCIM")), "DCIM");
+        assert_eq!(
+            source_name(Path::new("/media/Fotos de Mamá")),
+            "Fotos de Mamá"
+        );
+        assert_eq!(source_name(Path::new("/")), "Disco");
     }
 }
