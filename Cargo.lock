@@ -2039,6 +2039,7 @@ dependencies = [
 name = "mnemos-cli"
 version = "0.0.1"
 dependencies = [
+ "image",
  "mnemos-core",
  "tempfile",
 ]

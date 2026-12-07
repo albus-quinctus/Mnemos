@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use mnemos_core::duplicates::MAX_GROUPS_PAGE;
+use mnemos_core::similar::{DEFAULT_MAX_DISTANCE, MAX_DISTANCE, MAX_SIMILAR_PAGE};
 use mnemos_core::{
     BackupInfo, BackupKind, DeleteReport, FileError, ImportReport, IndexReport, Library,
     LibraryInfo, Result, ThumbnailReport, VerifyOptions, VerifyProgress, VerifyReport,
@@ -24,6 +25,9 @@ const USAGE: &str = "Uso:
                                       comprobación a medias salvo con --de-nuevo
   mnemos miniaturas <biblioteca>      Genera las miniaturas que faltan
   mnemos duplicados <biblioteca>      Lista las fotos repetidas (no borra nada)
+  mnemos parecidas <biblioteca> [--distancia N]
+                                      Lista las fotos parecidas (no borra nada). N de 0
+                                      a 16 bits; por defecto 8
   mnemos etiquetas <biblioteca>       Lista las etiquetas y cuántas fotos tienen
   mnemos papelera <biblioteca>        Lista la papelera y cuándo se elimina cada foto
   mnemos papelera vaciar <biblioteca> [--confirmar]
@@ -50,6 +54,14 @@ fn main() -> ExitCode {
             .and_then(|lib| lib.generate_thumbnails())
             .map(|r| print_thumbnails(&r)),
         ["duplicados", lib] => abrir(lib).and_then(|lib| print_duplicates(&lib)),
+        ["parecidas", lib] => similar(lib, DEFAULT_MAX_DISTANCE),
+        ["parecidas", lib, "--distancia", n] => match n.parse::<u32>() {
+            Ok(n) if n <= MAX_DISTANCE => similar(lib, n),
+            _ => {
+                eprintln!("--distancia va de 0 a {MAX_DISTANCE}");
+                return ExitCode::from(2);
+            }
+        },
         ["etiquetas", lib] => abrir(lib).and_then(|lib| print_tags(&lib)),
         ["papelera", "vaciar", lib] => empty_trash(Path::new(lib), false),
         ["papelera", "vaciar", lib, "--confirmar"] => empty_trash(Path::new(lib), true),
@@ -192,6 +204,91 @@ fn print_duplicates(lib: &Library) -> Result<bool> {
 }
 
 /// Comprueba los originales (spec 022). Solo lee: no repara nada.
+/// `mnemos parecidas`: calcula las huellas que faltan y lista los grupos.
+fn similar(root: &str, max_distance: u32) -> Result<bool> {
+    let lib = abrir(root)?;
+    let terminal = io::stderr().is_terminal();
+    let mut last: Option<Instant> = None;
+    let report = lib.compute_perceptual_hashes(&AtomicBool::new(false), |p| {
+        if !terminal
+            || p.total == 0
+            || last.is_some_and(|t| t.elapsed() < Duration::from_millis(200))
+        {
+            return;
+        }
+        last = Some(Instant::now());
+        eprint!("\rPreparando la comparación: {} de {}", p.done, p.total);
+    })?;
+    if terminal && last.is_some() {
+        eprintln!();
+    }
+    if report.failed > 0 {
+        eprintln!(
+            "{} imágenes sin miniatura legible no se comparan.",
+            report.failed
+        );
+    }
+    if report.waiting_thumbnails > 0 {
+        eprintln!(
+            "Faltan {} miniaturas; se compararán cuando estén (mnemos miniaturas).",
+            report.waiting_thumbnails
+        );
+    }
+    let mut cursor = None;
+    let mut first = true;
+    loop {
+        let page = lib.similar_groups(cursor.as_ref(), MAX_SIMILAR_PAGE, max_distance)?;
+        if first {
+            first = false;
+            if page.summary.groups == 0 {
+                println!("No hay fotos parecidas.");
+                return Ok(true);
+            }
+            println!("Grupos:  {}", page.summary.groups);
+            println!("Fotos:   {}", page.summary.photos);
+        }
+        for g in &page.groups {
+            println!();
+            println!("{} fotos parecidas", g.photos.len());
+            for p in &g.photos {
+                let size = match (p.width, p.height) {
+                    (Some(w), Some(h)) => format!("{w} × {h}"),
+                    _ => "? × ?".to_owned(),
+                };
+                let mut notes = Vec::new();
+                if p.favorite {
+                    notes.push("favorita");
+                }
+                if p.archived {
+                    notes.push("archivada");
+                }
+                if p.in_stack {
+                    notes.push("en pila");
+                }
+                if !p.exists {
+                    notes.push("desaparecida");
+                }
+                let notes = if notes.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", notes.join(", "))
+                };
+                println!(
+                    "  {} · {} · {}{}",
+                    p.rel_path,
+                    size,
+                    human_bytes(p.size_bytes),
+                    notes
+                );
+            }
+        }
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => return Ok(true),
+        }
+    }
+}
+
 fn verify(root: &str, restart: bool) -> Result<bool> {
     let mut lib = abrir(root)?;
     match lib.verify_status()? {
