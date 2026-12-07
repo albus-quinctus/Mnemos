@@ -48,7 +48,7 @@ fn select() -> String {
     let cover = "SELECT coalesce((SELECT cover_id FROM stacks s WHERE s.id = p2.stack_id), p2.id)
               FROM album_photos ap2
                 JOIN photos p2 ON p2.id = ap2.photo_id
-            WHERE ap2.album_id = a.id AND p2.trashed_at IS NULL
+            WHERE ap2.album_id = a.id AND p2.trashed_at IS NULL AND p2.live_photo_id IS NULL
             ORDER BY p2.taken_local DESC, p2.id DESC
             LIMIT 1";
     format!(
@@ -60,7 +60,8 @@ fn select() -> String {
            (SELECT edit_version FROM photos WHERE id = ({cover}))
     FROM albums a
          LEFT JOIN album_photos ap ON ap.album_id = a.id
-         LEFT JOIN photos p ON p.id = ap.photo_id AND p.trashed_at IS NULL"
+         LEFT JOIN photos p ON p.id = ap.photo_id AND p.trashed_at IS NULL
+             AND p.live_photo_id IS NULL"
     )
 }
 

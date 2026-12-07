@@ -57,12 +57,15 @@ export function importadasEl(dia: string, hoy = new Date()): string {
 
 export const COLECCIONES: Record<Coleccion, { nombre: string; icono: NombreIcono }> = {
   videos: { nombre: "Vídeos", icono: "video" },
+  // El icono propio de movimiento llega con la interfaz de la spec 025.
+  movimiento: { nombre: "Con movimiento", icono: "video" },
   capturas: { nombre: "Capturas de pantalla", icono: "captura" },
   panoramicas: { nombre: "Panorámicas", icono: "panoramica" },
   editadas: { nombre: "Editadas", icono: "editar" },
   raw: { nombre: "RAW", icono: "raw" },
   recientes: { nombre: "Añadidas recientemente", icono: "reciente" },
   con_problemas: { nombre: "Con problemas", icono: "aviso" },
+  grandes: { nombre: "Archivos grandes", icono: "grandes" },
 };
 
 /** La colección de una vista, o `null` si no es una colección. */

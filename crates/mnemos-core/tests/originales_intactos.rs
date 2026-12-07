@@ -31,6 +31,16 @@
 //! portada, «Guardar como copia», las acciones sobre pilas (con alcance de
 //! pila y de foto), deshacer y exportar no tocan los originales, y ningún
 //! archivo cambia de sitio ni de nombre.
+//!
+//! Spec 026, tarea 11: procesar la cola de lugares (coordenadas del EXIF y
+//! del vídeo, ciudad más cercana) y consultar lugares, Explorar, la vista del
+//! lugar y la búsqueda solo cambia la base de datos: ningún original cambia y
+//! no aparece ningún archivo nuevo, ni en `Originales/` ni junto a ellos.
+//!
+//! Spec 027, tarea 9: calcular las huellas perceptuales (también cancelado y
+//! retomado, y de una foto editada sin miniatura del original), buscar
+//! parecidas y «No son parecidas» con su deshacer no tocan los originales, y
+//! dentro de `.mnemos/` solo cambian la base, `copias/` y `tmp/`.
 
 #![cfg(test)]
 
@@ -42,8 +52,8 @@ use std::time::SystemTime;
 
 use mnemos_core::export_many::export_many;
 use mnemos_core::{
-    Alcance, BackupKind, Error, ExportSize, Library, Scope, SearchFilters, SearchQuery,
-    TimelineCursor, VerifyOptions, View, list_backups, restore_backup,
+    Alcance, BackupKind, Error, ExportSize, JobStep, JobStop, Library, Scope, SearchFilters,
+    SearchQuery, TimelineCursor, VerifyOptions, View, list_backups, restore_backup,
 };
 use mnemos_imaging::recipe::Geometry;
 
@@ -351,10 +361,10 @@ fn los_videos_no_se_tocan() {
     // Exportar en tamaño original (el reducido se rechaza).
     let destino = tempfile::tempdir().unwrap();
     for &id in &ids {
-        lib.export_photo(id, destino.path(), mnemos_core::ExportSize::Original)
+        lib.export_photo(id, destino.path(), mnemos_core::ExportSize::Original, false)
             .unwrap();
         assert!(
-            lib.export_photo(id, destino.path(), mnemos_core::ExportSize::Reduced)
+            lib.export_photo(id, destino.path(), mnemos_core::ExportSize::Reduced, false)
                 .is_err()
         );
     }
@@ -812,6 +822,7 @@ fn las_pilas_no_tocan_los_originales() {
             &items,
             &carpeta,
             ExportSize::Original,
+            false,
             &nada,
             |_| {},
         )
@@ -991,5 +1002,180 @@ fn copias_y_restaurar_no_tocan_los_originales() {
         estado_de_datos(raiz.path()),
         datos_antes,
         "ha cambiado algo de `.mnemos/` fuera de la base, `copias/` y `tmp/`"
+    );
+}
+
+/// JPEG mínimo con solo el IFD de GPS (norte y oeste/este según el signo).
+fn jpeg_con_gps(lat: f64, lon: f64) -> Vec<u8> {
+    fn dms(v: f64) -> Vec<u8> {
+        let v = v.abs();
+        let g = v.trunc();
+        let m = ((v - g) * 60.0).trunc();
+        let s = ((v - g) * 60.0 - m) * 60.0;
+        [(g as u32, 1u32), (m as u32, 1), ((s * 1000.0) as u32, 1000)]
+            .iter()
+            .flat_map(|(n, d)| [n.to_le_bytes(), d.to_le_bytes()].concat())
+            .collect()
+    }
+    let entrada = |tag: u16, ty: u16, count: u32, v: [u8; 4]| {
+        let mut e = tag.to_le_bytes().to_vec();
+        e.extend(ty.to_le_bytes());
+        e.extend(count.to_le_bytes());
+        e.extend(v);
+        e
+    };
+    let refer = |c: u8| [c, 0, 0, 0];
+    let mut tiff = b"II*\0".to_vec();
+    tiff.extend(8u32.to_le_bytes());
+    tiff.extend(1u16.to_le_bytes());
+    tiff.extend(entrada(0x8825, 4, 1, 26u32.to_le_bytes()));
+    tiff.extend(0u32.to_le_bytes());
+    tiff.extend(4u16.to_le_bytes());
+    tiff.extend(entrada(1, 2, 2, refer(if lat < 0.0 { b'S' } else { b'N' })));
+    tiff.extend(entrada(2, 5, 3, 80u32.to_le_bytes()));
+    tiff.extend(entrada(3, 2, 2, refer(if lon < 0.0 { b'W' } else { b'E' })));
+    tiff.extend(entrada(4, 5, 3, 104u32.to_le_bytes()));
+    tiff.extend(0u32.to_le_bytes());
+    tiff.extend(dms(lat));
+    tiff.extend(dms(lon));
+    let mut app1 = b"Exif\0\0".to_vec();
+    app1.extend(tiff);
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    out.extend(((app1.len() + 2) as u16).to_be_bytes());
+    out.extend(app1);
+    out.extend([0xFF, 0xD9]);
+    out
+}
+
+#[test]
+fn los_lugares_no_tocan_los_originales() {
+    // Fotos de `tests/fixtures`, los dos vídeos (el .mov trae ubicación) y un
+    // JPEG con GPS EXIF (Oviedo).
+    let origen = tempfile::tempdir().unwrap();
+    for entrada in fs::read_dir(FIXTURES).unwrap() {
+        let ruta = entrada.unwrap().path();
+        let ext = ruta.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if ["jpg", "mp4", "mov"].contains(&ext) {
+            fs::copy(&ruta, origen.path().join(ruta.file_name().unwrap())).unwrap();
+        }
+    }
+    fs::write(
+        origen.path().join("oviedo-gps.jpg"),
+        jpeg_con_gps(43.3614, -5.8494),
+    )
+    .unwrap();
+    let raiz = tempfile::tempdir().unwrap();
+    let mut lib = Library::create(raiz.path()).unwrap();
+    lib.import_from(origen.path()).unwrap();
+    let total = lib.view_page(View::Photos, None, 100).unwrap().photos.len();
+    assert!(total >= 5, "hacen falta fotos y vídeos de prueba");
+
+    let antes = estado(raiz.path());
+    assert!(antes.len() >= 5);
+
+    // La cola trae todas las fotos; se procesa entera.
+    assert_eq!(
+        lib.job_status(JobStep::Place).unwrap().pending,
+        total as u64
+    );
+    let run = lib.run_place_jobs(&AtomicBool::new(false), |_| {}).unwrap();
+    assert_eq!(
+        (run.done, run.failed, run.stop),
+        (total as u64, 0, JobStop::Finished)
+    );
+    assert_eq!(lib.job_status(JobStep::Place).unwrap().pending, 0);
+    // Una segunda pasada con la cola vacía tampoco toca nada.
+    lib.run_place_jobs(&AtomicBool::new(false), |_| {}).unwrap();
+
+    // Consultas: lugares, Explorar, vista del lugar y búsqueda.
+    let lugares = lib.places().unwrap();
+    let oviedo = lugares
+        .iter()
+        .find(|l| l.place.name == "Oviedo")
+        .expect("la foto con GPS tiene lugar");
+    assert!(lib.photo_place(oviedo.cover).unwrap().is_some());
+    let explorar = lib.explore(1_794_830_400).unwrap();
+    assert!(!explorar.places.is_empty());
+    let vista = lib
+        .view_page(View::Place(oviedo.place.id), None, 100)
+        .unwrap();
+    assert_eq!(vista.photos.len() as u64, oviedo.photos);
+    lib.view_months(View::Place(oviedo.place.id)).unwrap();
+    let busqueda = SearchQuery::parse("oviedo");
+    assert_eq!(
+        lib.search_page(&busqueda, None, 100).unwrap().photos.len() as u64,
+        oviedo.photos
+    );
+    lib.search_months(&busqueda).unwrap();
+
+    drop(lib);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "procesar o consultar los lugares ha cambiado un original, ha creado un archivo o ha movido otro"
+    );
+}
+
+#[test]
+fn las_parecidas_no_tocan_los_originales() {
+    let (_origen, raiz, mut lib, fotos) = biblioteca();
+    let ids: Vec<i64> = fotos.iter().map(|f| f.0).collect();
+    lib.generate_thumbnails().unwrap();
+    // Una foto editada: si falta la miniatura de su original, la huella se
+    // hace en memoria leyendo el original.
+    let giro = Geometry {
+        rotate: 90,
+        ..Geometry::default()
+    };
+    lib.save_edit(ids[0], giro).unwrap();
+    lib.generate_thumbnails().unwrap();
+    let hash: String = lib
+        .connection()
+        .query_row(
+            "SELECT content_hash FROM photos WHERE id = ?1",
+            [ids[0]],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let miniatura = lib.thumbnail_path(&hash);
+    if miniatura.is_file() {
+        fs::remove_file(&miniatura).unwrap();
+    }
+    let antes = estado(raiz.path());
+    let datos_antes = estado_de_datos(raiz.path());
+
+    // Cancelado tras la primera y retomado.
+    let cancelar = AtomicBool::new(false);
+    lib.compute_perceptual_hashes(&cancelar, |p| {
+        if p.done == 1 {
+            cancelar.store(true, Ordering::Relaxed);
+        }
+    })
+    .unwrap();
+    let informe = lib
+        .compute_perceptual_hashes(&AtomicBool::new(false), |_| {})
+        .unwrap();
+    assert!(!informe.cancelled);
+    let s = lib.perceptual_status().unwrap();
+    assert_eq!(s.pending, 0);
+    assert_eq!(s.hashed + s.failed, s.total);
+    assert!(!miniatura.is_file(), "la huella no debe guardar miniaturas");
+
+    for distancia in [0, 8, 16] {
+        lib.similar_groups(None, 100, distancia).unwrap();
+    }
+    let deshacer = lib.dismiss_similar(&[], &ids).unwrap();
+    lib.restore_similar(&deshacer).unwrap();
+
+    drop(lib);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "Parecidas ha cambiado un original"
+    );
+    assert_eq!(
+        estado_de_datos(raiz.path()),
+        datos_antes,
+        "Parecidas ha cambiado algo de .mnemos/ fuera de la base"
     );
 }

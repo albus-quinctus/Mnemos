@@ -142,6 +142,8 @@ pub fn descargar_varias(
         texto.clone(),
         ExportSize::Original,
         alcance,
+        // Descargar lleva solo la foto (spec 025).
+        None,
         app,
         estado,
         exportacion,

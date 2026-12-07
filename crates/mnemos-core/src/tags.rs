@@ -72,10 +72,11 @@ impl Library {
             "SELECT t.id, t.name,
                     (SELECT count(DISTINCT coalesce(-p.stack_id, p.id))
                        FROM photo_tags pt JOIN photos p ON p.id = pt.photo_id
-                      WHERE pt.tag_id = t.id AND p.trashed_at IS NULL),
+                      WHERE pt.tag_id = t.id AND p.trashed_at IS NULL
+                        AND p.live_photo_id IS NULL),
                     (SELECT coalesce((SELECT cover_id FROM stacks s WHERE s.id = p.stack_id), p.id)
                        FROM photo_tags pt JOIN photos p ON p.id = pt.photo_id
-                      WHERE pt.tag_id = t.id AND p.trashed_at IS NULL
+                      WHERE pt.tag_id = t.id AND p.trashed_at IS NULL AND p.live_photo_id IS NULL
                       ORDER BY {DATE} DESC, p.id DESC LIMIT 1) AS cover
                FROM tags t {condition}
               ORDER BY t.name COLLATE NOCASE, t.id"

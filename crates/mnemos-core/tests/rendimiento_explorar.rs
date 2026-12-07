@@ -30,7 +30,7 @@ fn explorar_con_10_000_fotos() {
         conn.execute_batch("BEGIN").unwrap();
         for i in 1..=FOTOS {
             // Repartidas a lo largo de 15 años; algunas capturas, panorámicas,
-            // vídeos, RAW, editadas, favoritas y archivadas.
+            // vídeos, RAW, editadas, favoritas, archivadas y archivos grandes.
             let taken = HOY - (i * 473_053) % (15 * 365 * DIA);
             let rel = match i % 50 {
                 0 => format!("Originales/x/Screenshot_{i}.png"),
@@ -47,7 +47,7 @@ fn explorar_con_10_000_fotos() {
                 "INSERT INTO photos (id, rel_path, size_bytes, modified_at, taken_at, imported_at,
                                      width, height, media_kind, edit_version, favorite,
                                      archived_at)
-                 VALUES (?1, ?2, 1, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 VALUES (?1, ?2, ?11, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     i,
                     rel,
@@ -59,6 +59,7 @@ fn explorar_con_10_000_fotos() {
                     (i % 61 == 0).then_some(1),
                     i % 13 == 0,
                     (i % 113 == 0).then_some(HOY),
+                    if i % 7 == 0 { 50 << 20 } else { 1 << 20 },
                 ],
             )
             .unwrap();
@@ -114,7 +115,7 @@ fn explorar_con_10_000_fotos() {
         e.places_total,
         e.tags.len()
     );
-    assert_eq!(e.collections.len(), 6);
+    assert_eq!(e.collections.len(), 7);
     assert!(!e.memories.is_empty());
     assert_eq!(e.places.len(), 12);
     assert!(e.places_total > 12);

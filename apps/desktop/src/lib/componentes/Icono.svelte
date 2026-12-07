@@ -43,6 +43,7 @@
     panoramica: "M3 7c6-2 12-2 18 0v10c-6-2-12-2-18 0z",
     raw: "M4 6h16v12H4zM8 10v4M8 10h2a1 1 0 0 1 0 2H8m2 0 1 2M14 10l1.5 4 1.5-4",
     reciente: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v4l3 2",
+    grandes: "M3 14h18v6H3zM3 14l3-9h12l3 9M17 17h.01",
     // Panel de filtros (spec 024).
     filtros: "M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4",
     calendario: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",

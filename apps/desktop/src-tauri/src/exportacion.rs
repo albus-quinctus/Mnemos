@@ -98,13 +98,17 @@ fn mayuscula(texto: &str) -> String {
 }
 
 /// Empieza a exportar `ids` a `carpeta` en segundo plano. Solo puede haber
-/// una exportación de varias a la vez; la del visor va aparte.
+/// una exportación de varias a la vez; la del visor va aparte. Con
+/// `incluir_movimiento`, cada foto con movimiento lleva su vídeo o su clip al
+/// lado (spec 025).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Un comando de Tauri recibe cada argumento suelto.
 pub fn exportar_varias(
     ids: Vec<i64>,
     carpeta: String,
     tamano: ExportSize,
     alcance: Option<Alcance>,
+    incluir_movimiento: Option<bool>,
     app: AppHandle,
     estado: State<'_, OpenLibrary>,
     exportacion: State<'_, Exportacion>,
@@ -124,16 +128,26 @@ pub fn exportar_varias(
         *activa = Some(Arc::clone(&cancelar));
     }
     let carpeta = PathBuf::from(carpeta);
+    // Sin el argumento, solo las fotos, como antes de la spec 025.
+    let movimiento = incluir_movimiento.unwrap_or(false);
     let emisor = app.clone();
     std::thread::spawn(move || {
         let mut ultimo: Option<Instant> = None;
-        let resultado = export_many(&root, &items, &carpeta, tamano, &cancelar, |informe| {
-            if ultimo.is_some_and(|t| t.elapsed() < INTERVALO) {
-                return;
-            }
-            ultimo = Some(Instant::now());
-            let _ = emisor.emit("exportacion", EventoExportacion::de(informe, &carpeta));
-        });
+        let resultado = export_many(
+            &root,
+            &items,
+            &carpeta,
+            tamano,
+            movimiento,
+            &cancelar,
+            |informe| {
+                if ultimo.is_some_and(|t| t.elapsed() < INTERVALO) {
+                    return;
+                }
+                ultimo = Some(Instant::now());
+                let _ = emisor.emit("exportacion", EventoExportacion::de(informe, &carpeta));
+            },
+        );
         let evento = match resultado {
             Ok(informe) => EventoExportacion::de(&informe, &carpeta),
             Err(e) => EventoExportacion::fallida(items.len(), &carpeta, e.to_string()),

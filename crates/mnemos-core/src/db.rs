@@ -41,6 +41,15 @@ const MIGRATIONS: &[&str] = &[
     // Lugares y cola de trabajos por foto (spec 026). Va después de la 0017;
     // las migraciones 0020 y siguientes de otras specs irán detrás.
     include_str!("migrations/0021_lugares.sql"),
+    // Live Photos y fotos con movimiento (spec 025). Va después de la 0021,
+    // que se fusionó antes.
+    include_str!("migrations/0020_movimiento.sql"),
+    // Duplicados parecidos (spec 027). Va después de la 0020, que se fusionó
+    // antes.
+    include_str!("migrations/0022_parecidas.sql"),
+    // Carpetas, importaciones y archivos grandes (spec 028). Va después de la
+    // 0022, que se fusionó antes.
+    include_str!("migrations/0023_carpetas.sql"),
 ];
 
 /// Versión de esquema que entiende esta versión de MNEMOS.
@@ -145,6 +154,9 @@ mod tests {
             "stacks",
             "places",
             "photo_jobs",
+            "folders",
+            "imports",
+            "source_folders",
         ] {
             let n: i64 = conn
                 .query_row(
@@ -807,8 +819,8 @@ mod tests {
             .iter()
             .position(|m| m.contains("Comprobar biblioteca (spec 022)"))
             .unwrap();
-        // Va justo antes de la 0021 (lugares), que cierra la lista.
-        assert_eq!(antes, MIGRATIONS.len() - 2);
+        // Una base en la versión anterior recibe este paso y los que vengan
+        // detrás.
         {
             let mut conn = Connection::open(&path).unwrap();
             for (i, sql) in MIGRATIONS[..antes].iter().enumerate() {
@@ -818,7 +830,7 @@ mod tests {
                     .unwrap();
                 tx.commit().unwrap();
             }
-            assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION - 2);
+            assert_eq!(schema_version(&conn).unwrap(), antes as u32);
             conn.execute_batch(
                 "INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at, content_hash)
                  VALUES (1, 'Originales/a.jpg', 10, 5, 1, 'aa'), (2, 'Originales/b.jpg', 20, 6, 2, 'bb');",
@@ -907,5 +919,129 @@ mod tests {
             fila("mano.jpg"),
             (Some(local(1_600_000_000)), None, Some(local(1_721_014_200)))
         );
+    }
+
+    #[test]
+    fn la_migracion_de_movimiento_deja_todo_pendiente() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mnemos.db");
+        let antes = MIGRATIONS
+            .iter()
+            .position(|m| m.contains("Live Photos y fotos con movimiento (spec 025)"))
+            .unwrap();
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            for (i, sql) in MIGRATIONS[..antes].iter().enumerate() {
+                let tx = conn.transaction().unwrap();
+                tx.execute_batch(sql).unwrap();
+                tx.pragma_update(None, "user_version", i as u32 + 1)
+                    .unwrap();
+                tx.commit().unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at)
+                 VALUES (1, 'Originales/a.jpg', 1, 1, 1);
+                 INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at, media_kind)
+                 VALUES (2, 'Originales/a.mov', 1, 1, 1, 'video');",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        type Fila = (Option<i64>, Option<i64>, Option<String>, Option<i64>, i64);
+        let filas: Vec<Fila> = conn
+            .prepare(
+                "SELECT live_photo_id, motion_length, live_content_id, live_auto_at, live_manual
+                 FROM photos ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(filas, vec![(None, None, None, None, 0); 2]);
+        // `live_manual` solo admite 0 y 1.
+        assert!(
+            conn.execute("UPDATE photos SET live_manual = 2", [])
+                .is_err()
+        );
+        // Borrar la foto deja el vídeo suelto.
+        conn.execute("UPDATE photos SET live_photo_id = 1 WHERE id = 2", [])
+            .unwrap();
+        conn.execute("DELETE FROM photos WHERE id = 1", []).unwrap();
+        let foto: Option<i64> = conn
+            .query_row("SELECT live_photo_id FROM photos WHERE id = 2", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(foto, None);
+    }
+
+    #[test]
+    fn la_migracion_de_carpetas_rellena_y_sigue_las_rutas() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mnemos.db");
+        let antes = MIGRATIONS
+            .iter()
+            .position(|m| m.contains("Carpetas, importaciones y archivos grandes (spec 028)"))
+            .unwrap();
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            for (i, sql) in MIGRATIONS[..antes].iter().enumerate() {
+                let tx = conn.transaction().unwrap();
+                tx.execute_batch(sql).unwrap();
+                tx.pragma_update(None, "user_version", i as u32 + 1)
+                    .unwrap();
+                tx.commit().unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO photos (rel_path, size_bytes, modified_at, imported_at)
+                 VALUES ('Originales/2024/07/a.jpg', 1, 1, 1),
+                        ('Originales/2024/07/b.jpg', 1, 1, 1),
+                        ('Originales/2023/01/c d é.jpg', 1, 1, 1),
+                        ('suelta.jpg', 1, 1, 1);",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        let carpeta = |rel: &str| -> String {
+            conn.query_row(
+                "SELECT f.path FROM photos p JOIN folders f ON f.id = p.folder_id
+                  WHERE p.rel_path = ?1",
+                [rel],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(carpeta("Originales/2024/07/a.jpg"), "Originales/2024/07");
+        assert_eq!(carpeta("Originales/2024/07/b.jpg"), "Originales/2024/07");
+        assert_eq!(
+            carpeta("Originales/2023/01/c d é.jpg"),
+            "Originales/2023/01"
+        );
+        assert_eq!(carpeta("suelta.jpg"), "");
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM folders", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 3);
+
+        // Una foto nueva y una que cambia de carpeta siguen solas.
+        conn.execute(
+            "INSERT INTO photos (rel_path, size_bytes, modified_at, imported_at)
+             VALUES ('Originales/2025/12/n.jpg', 1, 1, 1)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(carpeta("Originales/2025/12/n.jpg"), "Originales/2025/12");
+        conn.execute(
+            "UPDATE photos SET rel_path = 'Originales/2023/01/a.jpg'
+              WHERE rel_path = 'Originales/2024/07/a.jpg'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(carpeta("Originales/2023/01/a.jpg"), "Originales/2023/01");
     }
 }
