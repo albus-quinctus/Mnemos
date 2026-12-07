@@ -17,6 +17,7 @@ mod metadatos;
 mod movimiento;
 mod organizacion;
 mod papelera;
+mod parecidas;
 mod pilas;
 mod portatil;
 mod videos;
@@ -747,6 +748,7 @@ pub fn run() {
         .manage(exportacion::Exportacion::default())
         .manage(comprobar::Comprobacion::default())
         .manage(lugares::Lugares::default())
+        .manage(parecidas::Parecidas::default())
         .plugin(tauri_plugin_dialog::init())
         // Solo desde Rust (spec 020): ningún permiso suyo en `capabilities/`.
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -805,6 +807,12 @@ pub fn run() {
             duplicados::duplicados_resumen,
             duplicados::duplicados_grupos,
             duplicados::copias_identicas,
+            parecidas::parecidas_estado,
+            parecidas::parecidas_calcular,
+            parecidas::parecidas_cancelar,
+            parecidas::parecidas_grupos,
+            parecidas::parecidas_descartar,
+            parecidas::parecidas_restaurar,
             organizacion::vista_meses,
             organizacion::vista_fotos,
             organizacion::marcar_favoritos,
