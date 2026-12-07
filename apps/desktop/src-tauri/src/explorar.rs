@@ -66,7 +66,8 @@ mod tests {
                 "cover_duration_ms",
                 "cover_edit_version",
                 "last_import",
-                "photos"
+                "photos",
+                "total_bytes"
             ]
         );
         assert_eq!(json["collections"][0]["collection"], "videos");

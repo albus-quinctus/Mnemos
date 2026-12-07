@@ -1,12 +1,13 @@
 //! Colecciones automáticas de la pantalla Explorar (spec 021): vídeos,
-//! capturas de pantalla, panorámicas, editadas, RAW y añadidas recientemente.
+//! capturas de pantalla, panorámicas, editadas, RAW, añadidas recientemente
+//! y archivos grandes (spec 028).
 //!
 //! Son vistas calculadas con columnas que ya existen: no guardan nada ni
 //! tocan archivos. Igual que Fotos, dejan fuera las archivadas y la Papelera.
 
 use serde::{Deserialize, Serialize};
 
-use crate::timeline::{DATE, Filter};
+use crate::timeline::{DATE, Filter, Sections};
 
 /// Una colección automática de Explorar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -35,17 +36,27 @@ pub enum Collection {
     /// Explorar, se abre desde Ajustes.
     #[serde(rename = "con_problemas")]
     Problems,
+    /// Fotos y vídeos de [`LARGE_FILE_BYTES`] o más (spec 028), del más
+    /// grande al más pequeño y sin la regla de pilas: cada archivo sale por
+    /// separado. En esta colección, `GridPhoto::date` (y el cursor) es el
+    /// tamaño en bytes, y `month` y `day` son el tramo de tamaño.
+    #[serde(rename = "grandes")]
+    Large,
 }
+
+/// Tamaño mínimo de un archivo de la colección «Archivos grandes»: 10 MiB.
+pub const LARGE_FILE_BYTES: u64 = 10 * 1024 * 1024;
 
 impl Collection {
     /// Todas, en el orden de la fila «Colecciones».
-    pub const ALL: [Collection; 6] = [
+    pub const ALL: [Collection; 7] = [
         Collection::Videos,
         Collection::Screenshots,
         Collection::Panoramas,
         Collection::Edited,
         Collection::Raw,
         Collection::Recent,
+        Collection::Large,
     ];
 }
 
@@ -74,23 +85,32 @@ const FILE_NAME: &str = "replace(rel_path, rtrim(rel_path, replace(rel_path, '/'
 const BASE: &str = " AND archived_at IS NULL AND trashed_at IS NULL";
 
 impl Collection {
+    /// Condición de la colección sin la regla de pilas: la aplica
+    /// `View::filter` (salvo en [`Collection::Large`]).
     pub(crate) fn filter(self) -> Filter {
         let condition = match self {
             Collection::Recent => {
                 return Filter {
                     sql: BASE.to_owned(),
-                    params: Vec::new(),
                     order: "imported_at",
-                    ascending: false,
+                    ..Filter::default()
                 };
             }
             // Salen también las archivadas: un original dañado importa igual.
             Collection::Problems => {
                 return Filter {
                     sql: " AND trashed_at IS NULL AND verify_problem IS NOT NULL".to_owned(),
-                    params: Vec::new(),
-                    order: DATE,
-                    ascending: false,
+                    ..Filter::default()
+                };
+            }
+            // El umbral va en el SQL, sin parámetro, para que SQLite recorra
+            // el índice `photos_size` desde el principio.
+            Collection::Large => {
+                return Filter {
+                    sql: format!("{BASE} AND size_bytes >= {LARGE_FILE_BYTES}"),
+                    order: "size_bytes",
+                    sections: Sections::Size,
+                    ..Filter::default()
                 };
             }
             Collection::Videos => "media_kind = 'video'".to_owned(),
@@ -121,9 +141,8 @@ impl Collection {
         };
         Filter {
             sql: format!("{BASE} AND {condition}"),
-            params: Vec::new(),
             order: DATE,
-            ascending: false,
+            ..Filter::default()
         }
     }
 }
@@ -488,5 +507,198 @@ mod tests {
             serde_json::to_string(&View::Collection(Collection::Recent)).unwrap(),
             r#"{"coleccion":"recientes"}"#
         );
+    }
+
+    // --- Archivos grandes (spec 028) ---
+
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * MIB;
+
+    /// Una biblioteca con un archivo por tamaño, en ese orden de ids
+    /// (1, 2, ...), todos con la misma fecha.
+    fn con_tamanos(tamanos: &[u64]) -> (tempfile::TempDir, Library) {
+        let (dir, lib) = library(&[]);
+        for (i, t) in tamanos.iter().enumerate() {
+            lib.conn
+                .execute(
+                    "INSERT INTO photos (rel_path, size_bytes, modified_at, imported_at)
+                     VALUES (?1, ?2, ?3, 0)",
+                    params![format!("Originales/{}.jpg", i + 1), t, OCT_2026],
+                )
+                .unwrap();
+        }
+        (dir, lib)
+    }
+
+    const GRANDES: View = View::Collection(Collection::Large);
+
+    fn ids_grandes(lib: &Library) -> Vec<i64> {
+        lib.view_page(GRANDES, None, 100)
+            .unwrap()
+            .photos
+            .into_iter()
+            .map(|p| p.id)
+            .collect()
+    }
+
+    #[test]
+    fn grandes_desde_10_mib_justos() {
+        let (_d, lib) = con_tamanos(&[LARGE_FILE_BYTES - 1, LARGE_FILE_BYTES, 1, 3 * GIB]);
+        assert_eq!(ids_grandes(&lib), [4, 2]);
+        let pagina = lib.view_page(GRANDES, None, 100).unwrap();
+        let tamanos: Vec<u64> = pagina.photos.iter().map(|p| p.size_bytes).collect();
+        assert_eq!(tamanos, [3 * GIB, LARGE_FILE_BYTES]);
+        // En esta colección, `date` es el tamaño.
+        assert_eq!(pagina.photos[0].date, (3 * GIB) as i64);
+        assert_eq!(LARGE_FILE_BYTES, 10_485_760);
+        assert_eq!(Collection::ALL.last(), Some(&Collection::Large));
+    }
+
+    #[test]
+    fn grandes_sin_archivadas_ni_papelera() {
+        let (_d, lib) = con_tamanos(&[20 * MIB, 30 * MIB, 40 * MIB]);
+        lib.conn
+            .execute("UPDATE photos SET archived_at = 1 WHERE id = 2", [])
+            .unwrap();
+        lib.conn
+            .execute("UPDATE photos SET trashed_at = 1 WHERE id = 3", [])
+            .unwrap();
+        assert_eq!(ids_grandes(&lib), [1]);
+        let meses = lib.view_months(GRANDES).unwrap();
+        assert_eq!(meses.iter().map(|m| m.photos).sum::<u64>(), 1);
+        let scope = crate::selection::Scope::View(GRANDES);
+        assert_eq!(lib.select_all(scope).unwrap(), [1]);
+    }
+
+    #[test]
+    fn grandes_saca_todos_los_miembros_de_una_pila() {
+        let (_d, mut lib) = con_tamanos(&[50 * MIB, 40 * MIB, 30 * MIB, MIB]);
+        lib.stack_photos(&[1, 2, 3, 4]).unwrap();
+        // Tres miembros de 10 MiB o más, aunque dos estén escondidos; el
+        // pequeño no sale.
+        assert_eq!(ids_grandes(&lib), [1, 2, 3]);
+        let meses = lib.view_months(GRANDES).unwrap();
+        assert_eq!(meses.iter().map(|m| m.photos).sum::<u64>(), 3);
+        let scope = crate::selection::Scope::View(GRANDES);
+        assert_eq!(lib.select_all(scope).unwrap(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn grandes_paginan_por_tamano_e_id_sin_repetir_ni_saltar() {
+        // Tamaños repetidos: a igual tamaño, el id más alto primero.
+        let tamanos = [
+            20 * MIB,
+            GIB,
+            20 * MIB,
+            200 * MIB,
+            20 * MIB,
+            GIB,
+            15 * MIB,
+            200 * MIB,
+            MIB,
+        ];
+        let (_d, lib) = con_tamanos(&tamanos);
+        let mut vistos = Vec::new();
+        let mut cursor = None;
+        let mut paginas = 0;
+        loop {
+            let pagina = lib.view_page(GRANDES, cursor, 2).unwrap();
+            assert!(pagina.photos.len() <= 2);
+            vistos.extend(pagina.photos.iter().map(|p| p.id));
+            paginas += 1;
+            match pagina.next {
+                Some(next) => {
+                    let ultima = pagina.photos.last().unwrap();
+                    assert_eq!(next.date, ultima.size_bytes as i64);
+                    cursor = Some(next);
+                }
+                None => break,
+            }
+        }
+        assert_eq!(vistos, [6, 2, 8, 4, 5, 3, 1, 7]);
+        assert_eq!(paginas, 4);
+        assert_eq!(ids_grandes(&lib), vistos);
+    }
+
+    #[test]
+    fn grandes_van_por_tramos_de_tamano() {
+        let (_d, lib) = con_tamanos(&[
+            2 * GIB,
+            GIB,
+            GIB - 1,
+            100 * MIB,
+            100 * MIB - 1,
+            LARGE_FILE_BYTES,
+        ]);
+        let meses: Vec<(String, u64)> = lib
+            .view_months(GRANDES)
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.month, m.photos))
+            .collect();
+        assert_eq!(
+            meses,
+            [("t3".into(), 2), ("t2".into(), 2), ("t1".into(), 2)]
+        );
+        let pagina = lib.view_page(GRANDES, None, 100).unwrap();
+        let tramos: Vec<(&str, &str)> = pagina
+            .photos
+            .iter()
+            .map(|p| (p.month.as_str(), p.day.as_str()))
+            .collect();
+        assert_eq!(
+            tramos,
+            [
+                ("t3", "t3"),
+                ("t3", "t3"),
+                ("t2", "t2"),
+                ("t2", "t2"),
+                ("t1", "t1"),
+                ("t1", "t1"),
+            ]
+        );
+        // Seleccionar «todo el día» es seleccionar el tramo.
+        let scope = crate::selection::Scope::View(GRANDES);
+        assert_eq!(lib.select_day(scope, "t2").unwrap(), [3, 4]);
+        // Y el rango de `Mayús` + clic va por tamaño e id.
+        let cursor = |p: &crate::timeline::GridPhoto| crate::timeline::TimelineCursor {
+            date: p.date,
+            id: p.id,
+        };
+        assert_eq!(
+            lib.select_range(scope, cursor(&pagina.photos[4]), cursor(&pagina.photos[1]))
+                .unwrap(),
+            [2, 3, 4, 5]
+        );
+    }
+
+    #[test]
+    fn grandes_solo_con_los_tramos_que_tienen_fotos() {
+        let (_d, lib) = con_tamanos(&[20 * MIB, 5 * GIB, 30 * MIB]);
+        let meses: Vec<(String, u64)> = lib
+            .view_months(GRANDES)
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.month, m.photos))
+            .collect();
+        assert_eq!(meses, [("t3".into(), 1), ("t1".into(), 2)]);
+    }
+
+    #[test]
+    fn las_demas_vistas_siguen_por_meses_y_llevan_el_tamano() {
+        let (_d, lib) = con_tamanos(&[20 * MIB]);
+        let foto = &lib.view_page(View::Photos, None, 10).unwrap().photos[0];
+        assert_eq!(foto.month, "2026-10");
+        assert_eq!(foto.size_bytes, 20 * MIB);
+    }
+
+    #[test]
+    fn grandes_se_serializa_como_coleccion() {
+        assert_eq!(
+            serde_json::to_string(&GRANDES).unwrap(),
+            r#"{"coleccion":"grandes"}"#
+        );
+        let v: View = serde_json::from_str(r#"{"coleccion":"grandes"}"#).unwrap();
+        assert_eq!(v, GRANDES);
     }
 }
