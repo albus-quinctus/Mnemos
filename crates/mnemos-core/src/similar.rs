@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
@@ -289,6 +289,12 @@ pub struct SimilarPage {
     pub summary: SimilarSummary,
     pub groups: Vec<SimilarGroup>,
     pub next: Option<SimilarCursor>,
+}
+
+/// Parejas marcadas con «No son parecidas», para deshacer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimilarUndo {
+    pub pairs: Vec<(String, String)>,
 }
 
 /// Índice por trozos de la huella: si dos huellas se diferencian en `max`
@@ -581,6 +587,77 @@ impl Library {
             out.push((g.into_iter().map(|i| hashes[i].clone()).collect(), photos));
         }
         Ok(out)
+    }
+
+    /// «No son parecidas»: marca las parejas entre las fotos `selected` y las
+    /// demás de `group`. Si `selected` cubre todo el grupo (o está vacía),
+    /// marca todas las parejas del grupo. Las copias exactas de un mismo
+    /// contenido no forman pareja. Devuelve lo que hay que borrar para
+    /// deshacer.
+    pub fn dismiss_similar(&mut self, selected: &[i64], group: &[i64]) -> Result<SimilarUndo> {
+        let tx = self.conn.transaction()?;
+        let hashes_of = |ids: &[i64]| -> Result<HashSet<String>> {
+            let mut stmt = tx.prepare_cached("SELECT content_hash FROM photos WHERE id = ?1")?;
+            let mut out = HashSet::new();
+            for &id in ids {
+                let h: Option<String> = stmt
+                    .query_row([id], |r| r.get(0))
+                    .optional()?
+                    .ok_or(Error::PhotoNotFound(id))?;
+                out.extend(h);
+            }
+            Ok(out)
+        };
+        let all = hashes_of(group)?;
+        let sel = hashes_of(selected)?;
+        let sel = if sel.is_empty() { all.clone() } else { sel };
+        let rest: HashSet<&String> = all.iter().filter(|h| !sel.contains(*h)).collect();
+        let mut pairs = Vec::new();
+        for a in &sel {
+            let others: Vec<&String> = if rest.is_empty() {
+                sel.iter().filter(|b| *b != a).collect()
+            } else {
+                rest.iter().copied().collect()
+            };
+            for b in others {
+                let pair = if a < b {
+                    (a.clone(), b.clone())
+                } else {
+                    (b.clone(), a.clone())
+                };
+                pairs.push(pair);
+            }
+        }
+        pairs.sort();
+        pairs.dedup();
+        let mut undo = SimilarUndo::default();
+        {
+            let mut insert = tx.prepare(
+                "INSERT OR IGNORE INTO similar_dismissed (hash_a, hash_b, dismissed_at)
+                 VALUES (?1, ?2, unixepoch())",
+            )?;
+            for (a, b) in pairs {
+                if insert.execute(params![a, b])? > 0 {
+                    undo.pairs.push((a, b));
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(undo)
+    }
+
+    /// Deshace un «No son parecidas».
+    pub fn restore_similar(&mut self, undo: &SimilarUndo) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut delete =
+                tx.prepare("DELETE FROM similar_dismissed WHERE hash_a = ?1 AND hash_b = ?2")?;
+            for (a, b) in &undo.pairs {
+                delete.execute(params![a, b])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 }
 
@@ -974,5 +1051,48 @@ pub(crate) mod tests {
         assert_eq!(page.summary.groups, 1000);
         assert!(!page.groups.is_empty());
         assert!(ms < 1000, "{ms} ms");
+    }
+
+    // --- «No son parecidas» (tarea 4) ---
+
+    #[test]
+    fn no_son_parecidas_quita_el_grupo_y_se_deshace() {
+        let (dir, mut lib) = library();
+        foto_con_huella(&lib, 1, "aa", 0xF0F0, 1);
+        foto_con_huella(&lib, 2, "bb", 0xF0F1, 2);
+        foto_con_huella(&lib, 3, "cc", 0xF0F3, 3);
+        let undo = lib.dismiss_similar(&[], &[1, 2, 3]).unwrap();
+        assert_eq!(undo.pairs.len(), 3);
+        assert!(grupos(&lib).is_empty());
+        // Sobrevive a reabrir la biblioteca.
+        drop(lib);
+        let mut lib = Library::open(dir.path()).unwrap();
+        assert!(grupos(&lib).is_empty());
+        lib.restore_similar(&undo).unwrap();
+        assert_eq!(grupos(&lib), [vec![1, 2, 3]]);
+    }
+
+    #[test]
+    fn no_son_parecidas_con_seleccion_solo_saca_esas() {
+        let (_dir, mut lib) = library();
+        foto_con_huella(&lib, 1, "aa", 0xF0F0, 1);
+        foto_con_huella(&lib, 2, "bb", 0xF0F1, 2);
+        foto_con_huella(&lib, 3, "cc", 0xF0F3, 3);
+        foto_con_huella(&lib, 4, "cc", 0xF0F3, 4);
+        let undo = lib.dismiss_similar(&[3], &[1, 2, 3, 4]).unwrap();
+        // cc con aa y con bb; las dos copias de cc no son pareja.
+        assert_eq!(undo.pairs.len(), 2);
+        assert_eq!(grupos(&lib), [vec![1, 2]]);
+        // Repetirlo no añade nada que deshacer.
+        assert!(
+            lib.dismiss_similar(&[3], &[1, 2, 3, 4])
+                .unwrap()
+                .pairs
+                .is_empty()
+        );
+        assert!(matches!(
+            lib.dismiss_similar(&[99], &[1, 99]),
+            Err(Error::PhotoNotFound(99))
+        ));
     }
 }
