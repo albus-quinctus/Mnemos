@@ -63,22 +63,25 @@ impl Default for Filter {
 
 impl Filter {
     /// Una tarjeta por pila: solo las portadas y las fotos sueltas (spec 023).
-    /// Para Fotos, Archivo y Papelera, donde cada foto va con su pila.
+    /// Para Fotos, Archivo y Papelera, donde cada foto va con su pila. Sin
+    /// los vídeos de las Live Photos, que van con su foto (spec 025).
     pub(crate) fn covers(mut self) -> Self {
-        self.sql.push_str(" AND stack_hidden = 0");
+        self.sql
+            .push_str(" AND stack_hidden = 0 AND live_photo_id IS NULL");
         self
     }
 
     /// Una tarjeta por pila con alguna foto que cumpla la condición: sale la
     /// portada de cada pila (o la foto suelta) si cumple cualquier miembro. La
     /// condición previa se evalúa sobre las fotos (`m`), así que sus columnas
-    /// van sin nombre de tabla y sus parámetros aparecen una sola vez.
+    /// van sin nombre de tabla y sus parámetros aparecen una sola vez. Como
+    /// en [`Filter::covers`], sin los vídeos de las Live Photos.
     pub(crate) fn cards(mut self) -> Self {
         // El `+` delante de `id` evita que SQLite parta de la lista y busque
         // cada foto por su id: así la consulta sigue el índice de la vista y
         // conserva el orden sin ordenar aparte.
         self.sql = format!(
-            " AND stack_hidden = 0 AND +id IN (SELECT coalesce(\
+            " AND stack_hidden = 0 AND live_photo_id IS NULL AND +id IN (SELECT coalesce(\
              (SELECT cover_id FROM stacks s WHERE s.id = m.stack_id), m.id) \
              FROM photos m WHERE 1 {})",
             self.sql
@@ -170,7 +173,7 @@ impl View {
             }
             View::Stack(stack) => {
                 return Filter {
-                    sql: " AND stack_id = ?".to_owned(),
+                    sql: " AND stack_id = ? AND live_photo_id IS NULL".to_owned(),
                     params: vec![Value::from(stack)],
                     order: DATE,
                     ascending: true,
@@ -328,7 +331,7 @@ impl Library {
             return Ok(empty());
         };
         let rest = Filter {
-            sql: " AND stack_id = ? AND stack_hidden = 1".to_owned(),
+            sql: " AND stack_id = ? AND stack_hidden = 1 AND live_photo_id IS NULL".to_owned(),
             params: vec![Value::from(stack)],
             order: DATE,
             ascending: true,
@@ -339,7 +342,8 @@ impl Library {
             Some(_) => self.page_where(&rest, None, limit),
             None => {
                 let first = Filter {
-                    sql: " AND stack_id = ? AND stack_hidden = 0".to_owned(),
+                    sql: " AND stack_id = ? AND stack_hidden = 0 AND live_photo_id IS NULL"
+                        .to_owned(),
                     params: vec![Value::from(stack)],
                     order: DATE,
                     ascending: true,

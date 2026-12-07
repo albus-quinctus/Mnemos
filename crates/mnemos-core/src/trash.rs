@@ -328,8 +328,8 @@ impl Library {
         Ok(photos)
     }
 
-    /// Borra la fila de una foto ya sin archivo, con su entrada de búsqueda y
-    /// rehaciendo su pila;
+    /// Borra la fila de una foto ya sin archivo, con su entrada de búsqueda,
+    /// soltando su vídeo emparejado y rehaciendo su pila;
     /// sus álbumes y etiquetas se van con ella (`ON DELETE CASCADE`). Si
     /// ninguna otra foto tiene su huella, borra también su receta y sus
     /// miniaturas, que solo eran suyas.
@@ -341,6 +341,13 @@ impl Library {
             |r| r.get(0),
         )?;
         tx.execute("DELETE FROM photo_search WHERE rowid = ?1", [photo.id])?;
+        // Su vídeo emparejado (spec 025) vuelve a ser un vídeo suelto y no se
+        // empareja solo con otra foto. `ON DELETE SET NULL` también lo
+        // soltaría, pero sin marcarlo.
+        tx.execute(
+            "UPDATE photos SET live_photo_id = NULL, live_manual = 1 WHERE live_photo_id = ?1",
+            [photo.id],
+        )?;
         tx.execute("DELETE FROM photos WHERE id = ?1", [photo.id])?;
         // La pila no puede quedarse con la portada borrada ni con una sola foto.
         if let Some(stack) = stack {
@@ -756,6 +763,39 @@ mod borrado {
         assert!(s.file("copia de a.png").exists());
         assert_eq!(s.count("SELECT count(*) FROM photos"), 2);
         assert_eq!(s.count("SELECT count(*) FROM photo_search"), 2);
+    }
+
+    #[test]
+    fn borrar_la_foto_de_una_live_photo_deja_su_video_suelto() {
+        let mut s = setup();
+        let (a, b) = (s.id("a.png"), s.id("b.png"));
+        // La b hace de vídeo emparejado de la a (spec 025).
+        s.lib
+            .conn
+            .execute(
+                "UPDATE photos SET media_kind = 'video', live_photo_id = ?1 WHERE id = ?2",
+                [a, b],
+            )
+            .unwrap();
+        s.lib.send_to_trash(&[a]).unwrap();
+        assert_eq!(s.delete(&[a]).deleted, [a]);
+        let (live, manual): (Option<i64>, bool) = s
+            .lib
+            .conn
+            .query_row(
+                "SELECT live_photo_id, live_manual FROM photos WHERE id = ?1",
+                [b],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((live, manual), (None, true));
+        assert!(s.file("b.png").exists());
+        // Vuelve a salir en la cuadrícula.
+        let page = s
+            .lib
+            .view_page(crate::timeline::View::Photos, None, 10)
+            .unwrap();
+        assert!(page.photos.iter().any(|p| p.id == b));
     }
 
     #[test]
