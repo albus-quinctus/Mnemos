@@ -26,6 +26,7 @@ pub mod library;
 mod metadata;
 mod organize;
 pub mod paths;
+pub mod places;
 pub mod search;
 pub mod selection;
 pub mod stacks;
