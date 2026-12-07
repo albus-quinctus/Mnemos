@@ -16,6 +16,11 @@
 //! sirven **por trozos** (`Range`, respuesta 206): WebKit y AVFoundation no
 //! reproducen ni dejan saltar sin eso, y un vídeo de varios GB no cabe en
 //! memoria.
+//!
+//! El clip incrustado de una foto con movimiento (spec 025) se pide con
+//! `mnemos://localhost/movimiento/<id>` y se sirve igual, por trozos, pero
+//! solo con los bytes del clip dentro del archivo de la foto: los rangos
+//! cuentan desde el principio del clip y nunca se lee fuera de él.
 
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -34,6 +39,8 @@ pub enum Kind {
     Original,
     /// El vídeo tal cual, por trozos (spec 019).
     Video,
+    /// El clip incrustado de una foto con movimiento, por trozos (spec 025).
+    Motion,
 }
 
 /// Lee `/miniatura/<id>` o `/foto/<id>`. La barra puede llegar codificada
@@ -49,6 +56,7 @@ pub fn parse(path: &str) -> Option<(Kind, i64)> {
         "foto" => Kind::Photo,
         "original" => Kind::Original,
         "video" => Kind::Video,
+        "movimiento" => Kind::Motion,
         _ => return None,
     };
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
@@ -77,7 +85,7 @@ pub fn respond(
             Kind::Thumbnail => "m",
             Kind::Photo => "f",
             Kind::Original => "o",
-            Kind::Video => "v",
+            Kind::Video | Kind::Motion => "v",
         };
         match version {
             Some(v) => format!("\"{prefix}-e{v}-{h}\""),
@@ -98,8 +106,10 @@ pub fn respond(
                 Err(_) => status(StatusCode::NOT_FOUND),
             }
         }
-        // Se atiende con `respond_video`, que necesita la cabecera `Range`.
+        // Se atienden con `respond_video` y `respond_clip`, que necesitan la
+        // cabecera `Range`.
         Kind::Video => respond_video(&media.rel_path.to_path(root), None),
+        Kind::Motion => status(StatusCode::NOT_FOUND),
         Kind::Photo | Kind::Original => {
             let path = media.rel_path.to_path(root);
             if let Some(edit) = edit {
@@ -139,12 +149,59 @@ pub fn respond_video(path: &Path, range: Option<&str>) -> Response<Vec<u8>> {
     let Some(mime) = video_mime(path) else {
         return status(StatusCode::NOT_FOUND);
     };
-    let Ok(mut file) = File::open(path) else {
+    let Ok(file) = File::open(path) else {
         return status(StatusCode::NOT_FOUND);
     };
     let Ok(total) = file.metadata().map(|m| m.len()) else {
         return status(StatusCode::NOT_FOUND);
     };
+    respond_window(file, mime, 0, total, range)
+}
+
+/// Como [`respond_video`], para el clip incrustado de una foto con
+/// movimiento (spec 025): los `length` bytes que empiezan en `offset` dentro
+/// del archivo `path`, como si fueran un vídeo aparte. Los rangos cuentan
+/// desde el principio del clip.
+pub fn respond_clip(
+    path: &Path,
+    offset: u64,
+    length: u64,
+    range: Option<&str>,
+) -> Response<Vec<u8>> {
+    let Ok(mut file) = File::open(path) else {
+        return status(StatusCode::NOT_FOUND);
+    };
+    let Ok(size) = file.metadata().map(|m| m.len()) else {
+        return status(StatusCode::NOT_FOUND);
+    };
+    // El archivo ha cambiado desde que se examinó: el clip ya no cabe.
+    if length == 0 || offset.checked_add(length).is_none_or(|end| end > size) {
+        return status(StatusCode::NOT_FOUND);
+    }
+    let mut head = [0u8; 12];
+    let quicktime = length >= 12
+        && file.seek(SeekFrom::Start(offset)).is_ok()
+        && file.read_exact(&mut head).is_ok()
+        && &head[4..8] == b"ftyp"
+        && &head[8..12] == b"qt  ";
+    let mime = if quicktime {
+        "video/quicktime"
+    } else {
+        "video/mp4"
+    };
+    respond_window(file, mime, offset, length, range)
+}
+
+/// Sirve el trozo que pide `range` de los `total` bytes de `file` que
+/// empiezan en `base`. Sin `Range`, una ventana pequeña sale entera y una
+/// grande, su primer trozo. Nunca lee fuera de la ventana.
+fn respond_window(
+    mut file: File,
+    mime: &'static str,
+    base: u64,
+    total: u64,
+    range: Option<&str>,
+) -> Response<Vec<u8>> {
     let wanted = match range {
         Some(range) => match parse_range(range, total) {
             Some(r) => Some(r),
@@ -164,7 +221,10 @@ pub fn respond_video(path: &Path, range: Option<&str>) -> Response<Vec<u8>> {
         return status(StatusCode::INTERNAL_SERVER_ERROR);
     };
     let mut body = vec![0u8; if total == 0 { 0 } else { len }];
-    if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut body).is_err() {
+    let Some(from) = base.checked_add(start) else {
+        return status(StatusCode::RANGE_NOT_SATISFIABLE);
+    };
+    if file.seek(SeekFrom::Start(from)).is_err() || file.read_exact(&mut body).is_err() {
         // El disco se ha quitado o el archivo ha cambiado a mitad.
         return status(StatusCode::NOT_FOUND);
     }
@@ -201,7 +261,7 @@ fn video_mime(path: &Path) -> Option<&'static str> {
     }
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
-        "mp4" | "m4v" => "video/mp4",
+        "mp4" | "m4v" | "mp" => "video/mp4",
         "mov" => "video/quicktime",
         "3gp" => "video/3gpp",
         "3g2" => "video/3gpp2",
@@ -286,6 +346,8 @@ mod tests {
         assert_eq!(parse("/foto%2F7"), Some((Kind::Photo, 7)));
         assert_eq!(parse("/original/7"), Some((Kind::Original, 7)));
         assert_eq!(parse("/video/3"), Some((Kind::Video, 3)));
+        assert_eq!(parse("/movimiento/5"), Some((Kind::Motion, 5)));
+        assert_eq!(parse("/movimiento%2F5"), Some((Kind::Motion, 5)));
         for bad in [
             "/",
             "/foto/",
@@ -543,5 +605,81 @@ mod tests {
         assert_eq!(respond_video(&foto, None).status(), StatusCode::NOT_FOUND);
         fs::remove_file(&path).unwrap();
         assert_eq!(respond_video(&path, None).status(), StatusCode::NOT_FOUND);
+    }
+
+    /// Foto falsa: 1000 bytes de «foto», el clip de `clip` bytes y 500 bytes
+    /// detrás que no son del clip.
+    fn motion_file(
+        clip: usize,
+        brand: &[u8; 4],
+    ) -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("PXL_1.MP.jpg");
+        let mut data = vec![0xAAu8; 1000];
+        let mut video: Vec<u8> = (0..clip).map(|i| (i % 251) as u8).collect();
+        video[4..8].copy_from_slice(b"ftyp");
+        video[8..12].copy_from_slice(brand);
+        data.extend(&video);
+        data.extend(vec![0xBBu8; 500]);
+        fs::write(&path, &data).unwrap();
+        (dir, path, video)
+    }
+
+    #[test]
+    fn sirve_el_trozo_del_clip_que_se_pide() {
+        let (_dir, path, clip) = motion_file(10_000, b"mp42");
+        let r = respond_clip(&path, 1000, 10_000, Some("bytes=100-199"));
+        assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(r.body(), &clip[100..200]);
+        assert_eq!(header_of(&r, header::CONTENT_RANGE), "bytes 100-199/10000");
+        assert_eq!(header_of(&r, header::CONTENT_TYPE), "video/mp4");
+        assert_eq!(header_of(&r, header::ACCEPT_RANGES), "bytes");
+        assert_eq!(header_of(&r, header::ACCESS_CONTROL_ALLOW_ORIGIN), "*");
+        // Los últimos bytes son los del clip, no los de detrás.
+        let r = respond_clip(&path, 1000, 10_000, Some("bytes=-10"));
+        assert_eq!(r.body(), &clip[9990..]);
+        assert_eq!(
+            header_of(&r, header::CONTENT_RANGE),
+            "bytes 9990-9999/10000"
+        );
+        let r = respond_clip(&path, 1000, 10_000, Some("bytes=0-99999"));
+        assert_eq!(r.body(), &clip);
+        // Sin Range, el clip entero.
+        let r = respond_clip(&path, 1000, 10_000, None);
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.body(), &clip);
+    }
+
+    #[test]
+    fn el_clip_nunca_se_sale_de_su_ventana() {
+        let (_dir, path, _) = motion_file(1000, b"mp42");
+        for bad in ["bytes=1000-", "bytes=1200-1300", "bytes=500-100"] {
+            let r = respond_clip(&path, 1000, 1000, Some(bad));
+            assert_eq!(r.status(), StatusCode::RANGE_NOT_SATISFIABLE, "{bad}");
+            assert_eq!(header_of(&r, header::CONTENT_RANGE), "bytes */1000");
+        }
+        // Un clip que ya no cabe en el archivo (cambió fuera de la app).
+        let r = respond_clip(&path, 1000, 5000, None);
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            respond_clip(&path, 1000, 0, None).status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            respond_clip(&path, u64::MAX, 10, None).status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn un_clip_grande_sale_por_trozos_y_quicktime_con_su_tipo() {
+        let (_dir, path, clip) = motion_file(VIDEO_CHUNK as usize + 10, b"qt  ");
+        let total = VIDEO_CHUNK + 10;
+        let r = respond_clip(&path, 1000, total, None);
+        assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(r.body().len() as u64, VIDEO_CHUNK);
+        assert_eq!(header_of(&r, header::CONTENT_TYPE), "video/quicktime");
+        let r = respond_clip(&path, 1000, total, Some(&format!("bytes={VIDEO_CHUNK}-")));
+        assert_eq!(r.body(), &clip[VIDEO_CHUNK as usize..]);
     }
 }
