@@ -72,8 +72,9 @@ pub struct CollectionCard {
 }
 
 /// Fotos que cuentan para Recuerdos: con fecha de captura, sin archivadas ni
-/// Papelera.
-const MEMORY_BASE: &str = "taken_at IS NOT NULL AND archived_at IS NULL AND trashed_at IS NULL";
+/// Papelera ni los vídeos de las Live Photos (spec 025).
+const MEMORY_BASE: &str = "taken_at IS NOT NULL AND archived_at IS NULL AND trashed_at IS NULL \
+                           AND live_photo_id IS NULL";
 
 impl Library {
     /// Las filas de Explorar para el instante `hoy` (segundos Unix). Los días
