@@ -103,6 +103,7 @@ fn folders(conn: &Connection) -> Result<BTreeMap<String, Vec<Row>>> {
                 p.metadata_at IS NOT NULL, p.camera
          FROM photos p LEFT JOIN stacks s ON s.id = p.stack_id
          WHERE p.media_kind = 'foto' AND p.trashed_at IS NULL AND p.stack_manual = 0
+           AND p.live_photo_id IS NULL
          ORDER BY p.rel_path",
     )?;
     let mut rows = stmt.query([])?;

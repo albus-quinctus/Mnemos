@@ -121,6 +121,12 @@ fn print_index(r: &IndexReport) -> bool {
     println!("Actualizadas:  {}", r.updated);
     println!("Sin cambios:   {}", r.unchanged);
     println!("Desaparecidas: {}", r.missing);
+    if r.movimiento > 0 || r.live_photos > 0 {
+        println!(
+            "{} fotos con movimiento, {} Live Photos emparejadas",
+            r.movimiento, r.live_photos
+        );
+    }
     print_errors(&r.errors)
 }
 
@@ -129,6 +135,12 @@ fn print_import(r: &ImportReport) -> bool {
     println!("Duplicadas: {}", r.duplicates);
     if r.in_trash > 0 {
         println!("Ya estaban en la papelera: {}", r.in_trash);
+    }
+    if r.movimiento > 0 || r.live_photos > 0 {
+        println!(
+            "{} fotos con movimiento, {} Live Photos emparejadas",
+            r.movimiento, r.live_photos
+        );
     }
     print_errors(&r.errors)
 }
