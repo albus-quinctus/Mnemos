@@ -64,7 +64,10 @@ pub use paths::RelPath;
 pub use places::{Place, PlaceCard};
 pub use search::{DateFilter, SearchQuery};
 pub use selection::Scope;
-pub use similar::{PerceptualProgress, PerceptualReport, PerceptualStatus};
+pub use similar::{
+    PerceptualProgress, PerceptualReport, PerceptualStatus, SimilarCursor, SimilarGroup,
+    SimilarPage, SimilarPhoto, SimilarSummary,
+};
 pub use stacks::{Alcance, StackKind, StackUndo};
 pub use tags::{MAX_TAG_NAME, Tag, TagUsage};
 pub use thumbnails::{ThumbnailEvent, ThumbnailJob, ThumbnailQueue, ThumbnailReport};
