@@ -64,6 +64,7 @@ export const COLECCIONES: Record<Coleccion, { nombre: string; icono: NombreIcono
   raw: { nombre: "RAW", icono: "raw" },
   recientes: { nombre: "Añadidas recientemente", icono: "reciente" },
   con_problemas: { nombre: "Con problemas", icono: "aviso" },
+  grandes: { nombre: "Archivos grandes", icono: "grandes" },
 };
 
 /** La colección de una vista, o `null` si no es una colección. */

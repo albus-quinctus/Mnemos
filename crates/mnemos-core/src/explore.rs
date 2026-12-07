@@ -12,6 +12,7 @@ use crate::error::Result;
 use crate::library::Library;
 use crate::places::PlaceCard;
 use crate::tags::Tag;
+use crate::timeline::View;
 
 /// Etiquetas como máximo en la fila «Tus etiquetas».
 pub const EXPLORE_TAGS: usize = 10;
@@ -62,13 +63,16 @@ pub struct Memory {
 pub struct CollectionCard {
     pub collection: Collection,
     pub photos: u64,
-    /// La más reciente de la colección, en su mismo orden.
+    /// La primera de la colección en su mismo orden: la más reciente o, en
+    /// «Archivos grandes», el archivo más grande.
     pub cover: i64,
     pub cover_edit_version: Option<u32>,
     /// Duración de la portada si es un vídeo, para la etiqueta de la tarjeta.
     pub cover_duration_ms: Option<u64>,
     /// Solo en «Añadidas recientemente»: cuándo fue la última importación.
     pub last_import: Option<i64>,
+    /// Solo en «Archivos grandes»: la suma de sus tamaños en bytes.
+    pub total_bytes: Option<u64>,
 }
 
 /// Fotos que cuentan para Recuerdos: con fecha de captura, sin archivadas ni
@@ -160,11 +164,23 @@ impl Library {
     fn collection_cards(&self) -> Result<Vec<CollectionCard>> {
         let mut cards = Vec::new();
         for collection in Collection::ALL {
-            let filter = collection.filter().cards();
-            let photos: u64 = self.conn.query_row(
-                &format!("SELECT count(*) FROM photos WHERE 1 {}", filter.sql),
+            // Con la regla de pilas de la colección, como en su cuadrícula.
+            let filter = View::Collection(collection).filter();
+            // La suma de tamaños solo hace falta en «Archivos grandes»: en las
+            // demás, el recuento puede salir del índice sin leer las filas.
+            let large = collection == Collection::Large;
+            let bytes_sql = if large {
+                "coalesce(sum(size_bytes), 0)"
+            } else {
+                "0"
+            };
+            let (photos, bytes): (u64, u64) = self.conn.query_row(
+                &format!(
+                    "SELECT count(*), {bytes_sql} FROM photos WHERE 1 {}",
+                    filter.sql
+                ),
                 params_from_iter(&filter.params),
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
             if photos == 0 {
                 continue;
@@ -192,6 +208,7 @@ impl Library {
                 cover_edit_version,
                 cover_duration_ms,
                 last_import: (collection == Collection::Recent).then_some(date),
+                total_bytes: large.then_some(bytes),
             });
         }
         Ok(cards)
@@ -201,7 +218,6 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timeline::View;
     use rusqlite::params;
 
     fn biblioteca() -> (tempfile::TempDir, Library) {
@@ -553,5 +569,57 @@ mod tests {
             .view_page(View::Collection(Collection::Recent), None, 100)
             .unwrap();
         assert_eq!(vista.photos.len(), 2);
+    }
+
+    #[test]
+    fn archivos_grandes_lleva_el_total_y_la_portada_mas_grande() {
+        let (_d, mut lib) = biblioteca();
+        let mib = 1024 * 1024;
+        let tamanos = [12 * mib, 900 * mib, 3 * mib, 40 * mib, 50 * mib];
+        for (i, t) in tamanos.iter().enumerate() {
+            let id = foto(&lib, &format!("Originales/{i}.jpg"), "2025-11-13 09:00");
+            lib.conn
+                .execute(
+                    "UPDATE photos SET size_bytes = ?1 WHERE id = ?2",
+                    params![t, id],
+                )
+                .unwrap();
+        }
+        // El de 40 MiB es un miembro escondido de una pila: cuenta igual.
+        lib.stack_photos(&[4, 5]).unwrap();
+        lib.set_stack_cover(5).unwrap();
+        // Uno archivado no cuenta.
+        lib.conn
+            .execute("UPDATE photos SET archived_at = 1 WHERE id = 1", [])
+            .unwrap();
+        let e = lib.explore(local(&lib, "2026-11-16 12:00")).unwrap();
+        let grandes = e
+            .collections
+            .iter()
+            .find(|c| c.collection == Collection::Large)
+            .unwrap();
+        assert_eq!(grandes.photos, 3);
+        assert_eq!(grandes.total_bytes, Some(990 * mib));
+        assert_eq!(grandes.cover, 2);
+        assert_eq!(e.collections.last().unwrap().collection, Collection::Large);
+        // Solo «Archivos grandes» lleva el total.
+        assert!(
+            e.collections
+                .iter()
+                .filter(|c| c.collection != Collection::Large)
+                .all(|c| c.total_bytes.is_none())
+        );
+    }
+
+    #[test]
+    fn sin_archivos_grandes_no_hay_tarjeta() {
+        let (_d, lib) = biblioteca();
+        foto(&lib, "Originales/a.jpg", "2025-11-13 09:00");
+        let e = lib.explore(local(&lib, "2026-11-16 12:00")).unwrap();
+        assert!(
+            e.collections
+                .iter()
+                .all(|c| c.collection != Collection::Large)
+        );
     }
 }

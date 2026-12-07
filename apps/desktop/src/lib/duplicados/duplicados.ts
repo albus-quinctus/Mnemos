@@ -40,6 +40,7 @@ export function fotosDelGrupo(g: GrupoDuplicado): FotoCuadricula[] {
       media_kind: c.media_kind,
       verify_problem: null,
       duration_ms: c.duration_ms,
+      size_bytes: c.size_bytes,
       stack: null,
     };
   });
