@@ -18,6 +18,7 @@ pub mod export;
 pub mod export_many;
 mod files;
 pub mod filters;
+pub mod folders;
 pub mod geodata;
 pub mod import;
 pub mod index;
@@ -53,6 +54,7 @@ pub use export::ExportSize;
 pub use filters::{
     CameraOption, FilterOptions, GroupOption, KindFilter, LensOption, SearchFilters,
 };
+pub use folders::{FolderKind, FolderNode, ImportInfo};
 pub use import::{ImportReport, Progreso};
 pub use index::{FileError, IndexReport};
 pub use jobs::{JobProgress, JobRun, JobStatus, JobStep, JobStop, MAX_ATTEMPTS};
