@@ -76,7 +76,7 @@ describe("álbumes desde la barra de selección", () => {
   it("«Nuevo álbum…» crea el álbum con la selección", async () => {
     marcar(4, 5);
     expect(await crearAlbumConSeleccion("Ruta del Cares")).toBeNull();
-    expect(crearAlbum).toHaveBeenCalledWith("Ruta del Cares", [4, 5]);
+    expect(crearAlbum).toHaveBeenCalledWith("Ruta del Cares", [4, 5], undefined);
     expect(avisos.actual?.texto).toBe("2 fotos añadidas a «Ruta del Cares»");
   });
 

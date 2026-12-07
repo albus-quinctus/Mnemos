@@ -22,16 +22,18 @@ pub fn album(id: i64, estado: State<'_, OpenLibrary>) -> Result<Album, String> {
 }
 
 /// Crea un álbum y le añade las fotos `ids` (vacío si no hay ninguna).
-/// Devuelve el álbum ya con sus fotos.
+/// Sin `alcance` una pila entra entera. Devuelve el álbum ya con sus fotos.
 #[tauri::command]
 pub fn crear_album(
     nombre: String,
     ids: Vec<i64>,
+    alcance: Option<Alcance>,
     estado: State<'_, OpenLibrary>,
 ) -> Result<Album, String> {
+    let alcance = alcance.unwrap_or_default();
     with_library_mut(&estado, |lib| {
         let id = lib.create_album(&nombre)?;
-        lib.add_to_album(id, &ids)?;
+        lib.add_to_album_in(id, &ids, alcance)?;
         lib.album(id)?.ok_or(Error::AlbumNotFound(id))
     })
 }

@@ -267,7 +267,7 @@ export function anadirSeleccionAAlbum(album: number, nombre: string) {
  */
 export async function crearAlbumConSeleccion(nombre: string): Promise<string | null> {
   try {
-    const album = await crearAlbum(nombre, [...seleccion.ids]);
+    const album = await crearAlbum(nombre, [...seleccion.ids], alcanceDeLaSeleccion());
     avisarAnadidas(album.photos, album.id, album.name);
     return null;
   } catch (e) {
