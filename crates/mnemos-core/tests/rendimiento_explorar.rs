@@ -65,6 +65,23 @@ fn explorar_con_10_000_fotos() {
         }
         conn.execute_batch("COMMIT").unwrap();
     }
+    // 300 lugares con fotos repartidas de forma desigual (spec 026).
+    {
+        let conn = lib.connection();
+        for p in 1..=300 {
+            conn.execute(
+                "INSERT INTO places (id, name, region, country_code, country, latitude, longitude)
+                 VALUES (?1, ?2, 'Región', 'ES', 'España', 40.0, -3.0)",
+                params![p, format!("Ciudad {p:03}")],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "UPDATE photos SET place_id = 1 + (id * id) % 300 WHERE id % 10 != 0",
+            [],
+        )
+        .unwrap();
+    }
     for t in 0..50 {
         let tag = lib.create_tag(&format!("Etiqueta {t}")).unwrap();
         let ids: Vec<i64> = (1..=FOTOS).filter(|i| i % 50 == t).collect();
@@ -83,16 +100,23 @@ fn explorar_con_10_000_fotos() {
         println!("{c:?}: {:?}", inicio.elapsed());
     }
     let inicio = Instant::now();
+    lib.places().unwrap();
+    println!("places: {:?}", inicio.elapsed());
+    let inicio = Instant::now();
     let e = lib.explore(HOY).unwrap();
     let t = inicio.elapsed();
     println!(
-        "explore: {:.1} ms ({} recuerdos, {} colecciones, {} etiquetas)",
+        "explore: {:.1} ms ({} recuerdos, {} colecciones, {} lugares de {}, {} etiquetas)",
         t.as_secs_f64() * 1000.0,
         e.memories.len(),
         e.collections.len(),
+        e.places.len(),
+        e.places_total,
         e.tags.len()
     );
     assert_eq!(e.collections.len(), 6);
     assert!(!e.memories.is_empty());
+    assert_eq!(e.places.len(), 12);
+    assert!(e.places_total > 12);
     assert!(t < Duration::from_millis(100), "{t:?}");
 }
