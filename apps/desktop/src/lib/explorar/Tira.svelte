@@ -4,7 +4,12 @@
   import type { Snippet } from "svelte";
   import Icono from "$lib/componentes/Icono.svelte";
 
-  let { titulo, nota, children }: { titulo: string; nota?: string; children: Snippet } = $props();
+  let {
+    titulo,
+    nota,
+    aviso,
+    children,
+  }: { titulo: string; nota?: string; aviso?: string; children: Snippet } = $props();
 
   let lista = $state<HTMLUListElement>();
   let izquierda = $state(false);
@@ -34,6 +39,7 @@
     <h2>{titulo}</h2>
     {#if nota}<span class="nota">{nota}</span>{/if}
   </div>
+  {#if aviso}<p class="aviso" role="status">{aviso}</p>{/if}
   <div class="envoltura">
     <ul bind:this={lista} onscroll={medir}>
       {@render children()}
@@ -68,6 +74,12 @@
     margin: 0;
     font-size: 1.1rem;
     font-weight: 600;
+  }
+
+  .aviso {
+    margin: -0.55rem 0 0.8rem;
+    color: var(--texto-suave);
+    font-size: 0.9rem;
   }
 
   .nota {
