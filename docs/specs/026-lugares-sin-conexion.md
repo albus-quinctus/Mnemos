@@ -29,10 +29,11 @@ pendientes por foto** que se retoma donde se quedó. La reutilizarán la spec 02
 - Solo se leen los archivos; nada se escribe en ellos.
 
 ### Lista de ciudades
-- Ciudades de GeoNames con más de 1000 habitantes o capitales de división
-  administrativa (unas 172 000), con país y región. Licencia **CC BY 4.0**,
+- Ciudades de GeoNames con más de 1000 habitantes (unas 130 000), con país,
+  región y habitantes, sin barrios (tipo `PPLX`) ni lugares abandonados o
+  históricos. Licencia **CC BY 4.0**,
   compatible con GPL; se cita en Ajustes y en `docs/terceros.md`.
-- Va dentro de la app, comprimida (unos 3 MB): funciona sin conexión y no
+- Va dentro de la app, comprimida (unos 2,5 MB): funciona sin conexión y no
   ocupa sitio en la biblioteca.
 - Los **países** se muestran en español («España», «Italia», «Reino Unido»),
   con una tabla de códigos ISO 3166 → nombre (de `i18n-iso-countries`, MIT).
@@ -44,7 +45,11 @@ pendientes por foto** que se retoma donde se quedó. La reutilizarán la spec 02
 
 ### Asignar lugar
 - Lugar de una foto: la ciudad de la lista más cercana a sus coordenadas
-  (distancia sobre la esfera). Si la más cercana está a más de **50 km**
+  (distancia sobre la esfera), dando ventaja a las grandes: la distancia se
+  divide por un peso que sube con los habitantes (1 hasta 1000, 2 con 10 000,
+  3 con 100 000, unos 4,4 con dos millones). Así una foto del centro de Roma
+  queda en «Rome» y no en el Vaticano, cuyo punto está más cerca, y una foto
+  de Lugones sigue siendo de Lugones y no de Oviedo. Si la más cercana está a más de **50 km**
   (mar abierto, desierto), la foto se queda sin lugar pero conserva sus
   coordenadas.
 - En la biblioteca solo se guardan los lugares que tienen alguna foto
@@ -133,12 +138,14 @@ pendientes por foto** que se retoma donde se quedó. La reutilizarán la spec 02
 
 ## Diseño técnico
 - **Datos**: `crates/mnemos-core/data/lugares.tsv.gz` (nombre, latitud y
-  longitud con 4 decimales, país, región) y `paises-es.tsv`, incluidos con
+  longitud con 4 decimales, país, región, habitantes con dos cifras), sacado
+  de los paquetes npm `all-the-cities` (ciudades, tipo y habitantes) y
+  `cities.json` (nombres de regiones), los dos derivados de GeoNames, y `paises-es.tsv`, incluidos con
   `include_bytes!`. Se descomprimen con `flate2` (MIT o Apache-2.0, ya en el
   árbol de dependencias) la primera vez que hacen falta.
 - **Búsqueda del más cercano**: en memoria, rejilla de 1° × 1° y búsqueda en
   las celdas vecinas con distancia haversine. Sin dependencias nuevas y sin
-  ocupar la base de la biblioteca (un R*Tree con 172 000 ciudades añadiría
+  ocupar la base de la biblioteca (un R*Tree con 130 000 ciudades añadiría
   unos 15 MB a cada biblioteca).
 - **Migración 0021** (`0021_lugares.sql`): tabla `places`, columna
   `photos.place_id` (`ON DELETE SET NULL`) con índice, tabla `photo_jobs`
