@@ -44,8 +44,11 @@ const MIGRATIONS: &[&str] = &[
     // Live Photos y fotos con movimiento (spec 025). Va después de la 0021,
     // que se fusionó antes.
     include_str!("migrations/0020_movimiento.sql"),
+    // Duplicados parecidos (spec 027). Va después de la 0020, que se fusionó
+    // antes.
+    include_str!("migrations/0022_parecidas.sql"),
     // Carpetas, importaciones y archivos grandes (spec 028). Va después de la
-    // 0020, que se fusionó antes.
+    // 0022, que se fusionó antes.
     include_str!("migrations/0023_carpetas.sql"),
 ];
 
@@ -816,6 +819,8 @@ mod tests {
             .iter()
             .position(|m| m.contains("Comprobar biblioteca (spec 022)"))
             .unwrap();
+        // Una base en la versión anterior recibe este paso y los que vengan
+        // detrás.
         {
             let mut conn = Connection::open(&path).unwrap();
             for (i, sql) in MIGRATIONS[..antes].iter().enumerate() {
