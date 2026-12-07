@@ -31,6 +31,11 @@
 //! portada, «Guardar como copia», las acciones sobre pilas (con alcance de
 //! pila y de foto), deshacer y exportar no tocan los originales, y ningún
 //! archivo cambia de sitio ni de nombre.
+//!
+//! Spec 027, tarea 9: calcular las huellas perceptuales (también cancelado y
+//! retomado, y de una foto editada sin miniatura del original), buscar
+//! parecidas y «No son parecidas» con su deshacer no tocan los originales, y
+//! dentro de `.mnemos/` solo cambian la base, `copias/` y `tmp/`.
 
 #![cfg(test)]
 
@@ -991,5 +996,69 @@ fn copias_y_restaurar_no_tocan_los_originales() {
         estado_de_datos(raiz.path()),
         datos_antes,
         "ha cambiado algo de `.mnemos/` fuera de la base, `copias/` y `tmp/`"
+    );
+}
+
+#[test]
+fn las_parecidas_no_tocan_los_originales() {
+    let (_origen, raiz, mut lib, fotos) = biblioteca();
+    let ids: Vec<i64> = fotos.iter().map(|f| f.0).collect();
+    lib.generate_thumbnails().unwrap();
+    // Una foto editada: si falta la miniatura de su original, la huella se
+    // hace en memoria leyendo el original.
+    let giro = Geometry {
+        rotate: 90,
+        ..Geometry::default()
+    };
+    lib.save_edit(ids[0], giro).unwrap();
+    lib.generate_thumbnails().unwrap();
+    let hash: String = lib
+        .connection()
+        .query_row(
+            "SELECT content_hash FROM photos WHERE id = ?1",
+            [ids[0]],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let miniatura = lib.thumbnail_path(&hash);
+    if miniatura.is_file() {
+        fs::remove_file(&miniatura).unwrap();
+    }
+    let antes = estado(raiz.path());
+    let datos_antes = estado_de_datos(raiz.path());
+
+    // Cancelado tras la primera y retomado.
+    let cancelar = AtomicBool::new(false);
+    lib.compute_perceptual_hashes(&cancelar, |p| {
+        if p.done == 1 {
+            cancelar.store(true, Ordering::Relaxed);
+        }
+    })
+    .unwrap();
+    let informe = lib
+        .compute_perceptual_hashes(&AtomicBool::new(false), |_| {})
+        .unwrap();
+    assert!(!informe.cancelled);
+    let s = lib.perceptual_status().unwrap();
+    assert_eq!(s.pending, 0);
+    assert_eq!(s.hashed + s.failed, s.total);
+    assert!(!miniatura.is_file(), "la huella no debe guardar miniaturas");
+
+    for distancia in [0, 8, 16] {
+        lib.similar_groups(None, 100, distancia).unwrap();
+    }
+    let deshacer = lib.dismiss_similar(&[], &ids).unwrap();
+    lib.restore_similar(&deshacer).unwrap();
+
+    drop(lib);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "Parecidas ha cambiado un original"
+    );
+    assert_eq!(
+        estado_de_datos(raiz.path()),
+        datos_antes,
+        "Parecidas ha cambiado algo de .mnemos/ fuera de la base"
     );
 }
