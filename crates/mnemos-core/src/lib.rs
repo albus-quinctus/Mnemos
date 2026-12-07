@@ -32,6 +32,7 @@ pub mod places;
 pub mod search;
 pub mod selection;
 pub mod similar;
+pub mod slideshow;
 pub mod stacks;
 pub mod tags;
 mod taken;
@@ -70,6 +71,7 @@ pub use similar::{
     PerceptualProgress, PerceptualReport, PerceptualStatus, SimilarCursor, SimilarGroup,
     SimilarPage, SimilarPhoto, SimilarSummary, SimilarUndo,
 };
+pub use slideshow::{MAX_SLIDES, Slide};
 pub use stacks::{Alcance, StackKind, StackUndo};
 pub use tags::{MAX_TAG_NAME, Tag, TagUsage};
 pub use thumbnails::{ThumbnailEvent, ThumbnailJob, ThumbnailQueue, ThumbnailReport};
