@@ -59,7 +59,7 @@ pub use search::{DateFilter, SearchQuery};
 pub use selection::Scope;
 pub use similar::{
     PerceptualProgress, PerceptualReport, PerceptualStatus, SimilarCursor, SimilarGroup,
-    SimilarPage, SimilarPhoto, SimilarSummary,
+    SimilarPage, SimilarPhoto, SimilarSummary, SimilarUndo,
 };
 pub use stacks::{Alcance, StackKind, StackUndo};
 pub use tags::{MAX_TAG_NAME, Tag, TagUsage};
