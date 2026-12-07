@@ -5,12 +5,14 @@
 //! para el panel de información, y define las recetas de edición no
 //! destructiva (spec 009). De los vídeos lee lo que dice su contenedor
 //! (spec 019). Lee la descripción y las palabras clave del
-//! XMP sin escribir nunca en los archivos (spec 024). Calcula la huella
+//! XMP sin escribir nunca en los archivos (spec 024). Encuentra el vídeo
+//! incrustado de las fotos con movimiento (spec 025). Calcula la huella
 //! perceptual que encuentra fotos parecidas (spec 027).
 
 mod camera;
 mod capture;
 mod copy;
+mod motion;
 mod perceptual;
 mod raw;
 pub mod recipe;
@@ -21,6 +23,7 @@ mod xmp;
 pub use camera::{CameraInfo, camera_info};
 pub use capture::{CaptureTime, capture_time};
 pub use copy::{COPY_QUALITY, CopyFormat, EditedCopy, edited_copy};
+pub use motion::{MotionClip, motion_clip, video_info_at};
 pub use perceptual::{
     FLAT_RANGE, PerceptualHash, hamming, perceptual_hash, perceptual_hash_bytes,
     perceptual_hash_file,
