@@ -1,7 +1,7 @@
 //! Lista de ciudades incluida en la aplicación (spec 026) y búsqueda de la
 //! ciudad más cercana a unas coordenadas, sin conexión.
 //!
-//! Los datos (GeoNames vía `cities.json`, CC BY 4.0; ver `docs/terceros.md`)
+//! Los datos (GeoNames vía `all-the-cities` y `cities.json`, CC BY 4.0; ver `docs/terceros.md`)
 //! van comprimidos dentro del ejecutable y se descomprimen la primera vez que
 //! se necesitan. Se indexan en una rejilla de celdas de 1° x 1°: para cada
 //! consulta solo se miran las celdas que pueden tener algo a 50 km o menos.
@@ -37,6 +37,8 @@ pub struct City {
     pub country: &'static str,
     pub latitude: f64,
     pub longitude: f64,
+    /// Habitantes según GeoNames, redondeados a dos cifras (0 si no consta).
+    pub population: u32,
 }
 
 struct Datos {
@@ -99,6 +101,7 @@ fn cargar() -> Datos {
         ) else {
             continue;
         };
+        let population = campos.next().and_then(|p| p.parse().ok()).unwrap_or(0);
         let (Ok(latitude), Ok(longitude)) = (lat.parse::<f64>(), lon.parse::<f64>()) else {
             continue;
         };
@@ -113,6 +116,7 @@ fn cargar() -> Datos {
             country: internar(&mut internas, country),
             latitude,
             longitude,
+            population,
         });
     }
     ciudades.shrink_to_fit();
@@ -167,8 +171,22 @@ fn media_anchura(lat_min: f64, lat_max: f64) -> Option<usize> {
     (2 * celdas + 1 < COLUMNAS).then_some(celdas)
 }
 
-/// La ciudad más cercana a las coordenadas y su distancia en kilómetros, solo
-/// si está a `MAX_PLACE_KM` o menos. Devuelve `None` si no hay ninguna tan
+/// Ventaja de una ciudad por su tamaño: 1 hasta 1000 habitantes, 2 con
+/// 10 000, 3 con 100 000, unos 4,4 con dos millones. Se divide la distancia
+/// entre ella para que una foto del centro de Roma quede en «Rome» y no en el
+/// Vaticano o en el pueblo de al lado, cuyo punto en la lista está más cerca.
+fn peso(population: u32) -> f64 {
+    (f64::from(population.max(1)).log10() - 2.0).max(1.0)
+}
+
+/// Puntuación de una ciudad a `km` kilómetros: menor es mejor.
+fn puntuacion(km: f64, ciudad: &City) -> f64 {
+    km / peso(ciudad.population)
+}
+
+/// La ciudad que corresponde a las coordenadas y su distancia real en
+/// kilómetros, entre las que están a `MAX_PLACE_KM` o menos: la más cercana
+/// dando ventaja a las grandes (distancia dividida por [`peso`]). Devuelve `None` si no hay ninguna tan
 /// cerca o si las coordenadas no son válidas (NaN, fuera de rango).
 pub fn nearest_city(lat: f64, lon: f64) -> Option<(&'static City, f64)> {
     if !coordenadas_validas(lat, lon) {
@@ -185,14 +203,15 @@ pub fn nearest_city(lat: f64, lon: f64) -> Option<(&'static City, f64)> {
     let lat_max = f_fin as f64 + 1.0 - 90.0;
     let ancho = media_anchura(lat_min, lat_max);
 
-    let mut mejor: Option<(&'static City, f64)> = None;
+    let mut mejor: Option<(&'static City, f64, f64)> = None;
     let mut mirar = |f: usize, c: usize| {
         let k = f * COLUMNAS + c;
         for &i in &d.indices[d.inicios[k] as usize..d.inicios[k + 1] as usize] {
             let ciudad = &d.ciudades[i as usize];
             let km = distancia_km(lat, lon, ciudad.latitude, ciudad.longitude);
-            if km <= MAX_PLACE_KM && mejor.is_none_or(|(_, m)| km < m) {
-                mejor = Some((ciudad, km));
+            let p = puntuacion(km, ciudad);
+            if km <= MAX_PLACE_KM && mejor.is_none_or(|(_, _, m)| p < m) {
+                mejor = Some((ciudad, km, p));
             }
         }
     };
@@ -207,7 +226,7 @@ pub fn nearest_city(lat: f64, lon: f64) -> Option<(&'static City, f64)> {
             }
         }
     }
-    mejor
+    mejor.map(|(c, km, _)| (c, km))
 }
 
 /// Número de ciudades cargadas.
@@ -310,6 +329,19 @@ mod tests {
     }
 
     #[test]
+    fn las_grandes_ganan_a_los_vecinos_pequenos() {
+        // Piazza Navona: el punto de «Vatican City» está más cerca que el de «Rome».
+        assert_eq!(&*cerca(41.8986, 12.4768).name, "Rome");
+        // Plaza de San Pedro: sí es el Vaticano.
+        assert_eq!(cerca(41.9022, 12.4568).country_code, "VA");
+        // Centro de Madrid y de Oviedo, con municipios pequeños alrededor.
+        assert_eq!(&*cerca(40.4200, -3.7050).name, "Madrid");
+        assert_eq!(&*cerca(43.3614, -5.8494).name, "Oviedo");
+        // En Lugones (pueblo junto a Oviedo) gana Lugones.
+        assert_eq!(&*cerca(43.4027, -5.8122).name, "Lugones");
+    }
+
+    #[test]
     fn respeta_el_limite() {
         let (c, km) = nearest_city(43.3603, -5.8448).unwrap();
         assert!(km <= MAX_PLACE_KM);
@@ -342,7 +374,7 @@ mod tests {
                 .iter()
                 .map(|c| (c, distancia_km(lat, lon, c.latitude, c.longitude)))
                 .filter(|(_, km)| *km <= MAX_PLACE_KM)
-                .min_by(|a, b| a.1.total_cmp(&b.1));
+                .min_by(|a, b| puntuacion(a.1, a.0).total_cmp(&puntuacion(b.1, b.0)));
             let obtenido = nearest_city(lat, lon);
             assert_eq!(
                 esperado.map(|(c, _)| std::ptr::from_ref(c)),
@@ -369,7 +401,7 @@ mod tests {
 
     #[test]
     fn la_lista_esta_completa() {
-        assert!(city_count() > 170_000);
+        assert!(city_count() > 125_000);
     }
 
     /// Mide la primera carga: `cargo test -p mnemos-core --release geodata -- --ignored --nocapture`.
