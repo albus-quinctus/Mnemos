@@ -279,6 +279,18 @@ pub(crate) fn resolver_en(conn: &Connection, ids: &[i64], alcance: Alcance) -> R
     }
 }
 
+/// Como [`resolver_en`], y además los vídeos emparejados (spec 025) de las
+/// fotos que salen: lo que tocan archivar, desarchivar, enviar a la
+/// Papelera, restaurar y eliminar para siempre. Favoritos, álbumes y
+/// etiquetas usan [`resolver_en`] (el vídeo no se ve en ninguna vista).
+pub(crate) fn resolver_con_movimiento_en(
+    conn: &Connection,
+    ids: &[i64],
+    alcance: Alcance,
+) -> Result<Vec<i64>> {
+    crate::live::with_companions(conn, resolver_en(conn, ids, alcance)?)
+}
+
 /// Saca de sus pilas las fotos `moved` (que acaban de cambiar de sitio solas,
 /// spec 023) y devuelve cómo estaban todas las fotos de esas pilas. Si
 /// `moved` cubre una pila entera, la pila se mueve intacta y no se toca. Cada

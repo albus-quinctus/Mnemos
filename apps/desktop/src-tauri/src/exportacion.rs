@@ -127,13 +127,21 @@ pub fn exportar_varias(
     let emisor = app.clone();
     std::thread::spawn(move || {
         let mut ultimo: Option<Instant> = None;
-        let resultado = export_many(&root, &items, &carpeta, tamano, &cancelar, |informe| {
-            if ultimo.is_some_and(|t| t.elapsed() < INTERVALO) {
-                return;
-            }
-            ultimo = Some(Instant::now());
-            let _ = emisor.emit("exportacion", EventoExportacion::de(informe, &carpeta));
-        });
+        let resultado = export_many(
+            &root,
+            &items,
+            &carpeta,
+            tamano,
+            false,
+            &cancelar,
+            |informe| {
+                if ultimo.is_some_and(|t| t.elapsed() < INTERVALO) {
+                    return;
+                }
+                ultimo = Some(Instant::now());
+                let _ = emisor.emit("exportacion", EventoExportacion::de(informe, &carpeta));
+            },
+        );
         let evento = match resultado {
             Ok(informe) => EventoExportacion::de(&informe, &carpeta),
             Err(e) => EventoExportacion::fallida(items.len(), &carpeta, e.to_string()),
