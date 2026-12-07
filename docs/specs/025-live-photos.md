@@ -42,8 +42,8 @@ código de otros proyectos.
   salir solo: va **con su foto**.
 
 Si una foto tiene las dos cosas (el `.MP.jpg` de Takeout con su `.MP`), se
-emparejan igual y para reproducir se usa el clip incrustado, que ya está en el
-mismo archivo.
+emparejan igual: para reproducir se usa el clip incrustado, que ya está en el
+mismo archivo, y al exportar se copia el archivo `.MP` emparejado.
 
 ### Detectar el clip incrustado
 Se hace al importar (el archivo ya se está leyendo), con `mnemos index` y una
@@ -150,7 +150,7 @@ El vídeo emparejado **acompaña a su foto** en lo que la cambia de sitio:
 | Editar, fecha a mano, Copiar, Descargar | Solo la foto |
 
 ### Exportar
-- El diálogo de exportar (una foto, spec 008, y varias, spec 017) gana la
+- El menú de exportar (una foto, spec 008, y varias, spec 017) gana la
   casilla **Incluir el movimiento**, marcada por defecto y recordada mientras
   la app está abierta. Solo sale si alguna foto a exportar tiene movimiento.
 - Marcada: la foto se exporta como siempre y, junto a ella, el vídeo:
@@ -246,8 +246,9 @@ CREATE INDEX photos_live_content ON photos (live_content_id)
   (duración y códecs para Detalles) y `abrir_movimiento_fuera`; las acciones
   por lotes no cambian de firma (el compañero lo añade el núcleo);
   `exportar` y `exportar_varias` ganan `incluir_movimiento`.
-- Pasada pendiente al abrir la biblioteca, en segundo plano, después de la de
-  pilas.
+- Pasada pendiente al abrir la biblioteca, en segundo plano, antes de la de
+  pilas (el mismo orden que al importar); al acabar avisa con el evento
+  `movimiento`.
 
 ## Casos límite
 - **Disco desconectado** durante la detección o el emparejado: lo no hecho se
