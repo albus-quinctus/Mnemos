@@ -11,6 +11,7 @@ mod etiquetas;
 mod explorar;
 mod exportacion;
 mod filtros;
+mod lugares;
 mod media;
 mod metadatos;
 mod movimiento;
@@ -124,12 +125,14 @@ fn adoptar(
 ) -> Result<LibraryInfo, String> {
     let info = lib.info().map_err(|e| e.to_string())?;
     let root = lib.root().to_path_buf();
-    // Primero se para la cola anterior, para no mezclar bibliotecas.
+    // Primero se paran las colas anteriores, para no mezclar bibliotecas.
     lock(&miniaturas.0).take();
+    lugares::cancelar(app);
     *lock(&estado.0) = Some(lib);
     start_thumbnails(app, &root, miniaturas)?;
     pilas::agrupar_al_abrir(app, &root);
     metadatos::leer_metadatos_pendientes(app, &root);
+    lugares::procesar_lugares(app, &root);
     recordar(app, &root);
     Ok(info)
 }
@@ -588,6 +591,7 @@ fn importar(
         *activa = Some(Arc::clone(&cancelar));
     }
     let emisor = app.clone();
+    let root_lugares = root.clone();
     std::thread::spawn(move || {
         let resultado = ejecutar_importacion(&emisor, &root, Path::new(&origen), &cancelar);
         let evento = match resultado {
@@ -596,6 +600,8 @@ fn importar(
         };
         let _ = emisor.emit("importacion", evento);
         lock(&emisor.state::<Importacion>().0).take();
+        // Las fotos nuevas pueden traer coordenadas.
+        lugares::procesar_lugares(&emisor, &root_lugares);
     });
     Ok(())
 }
@@ -740,6 +746,7 @@ pub fn run() {
         .manage(papelera::Borrado::default())
         .manage(exportacion::Exportacion::default())
         .manage(comprobar::Comprobacion::default())
+        .manage(lugares::Lugares::default())
         .plugin(tauri_plugin_dialog::init())
         // Solo desde Rust (spec 020): ningún permiso suyo en `capabilities/`.
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -829,6 +836,9 @@ pub fn run() {
             etiquetas::etiquetas_de_foto,
             etiquetas::uso_etiquetas,
             explorar::explorar,
+            lugares::lugares,
+            lugares::lugar_de_foto,
+            lugares::estado_trabajos,
             pilas::apilar,
             pilas::desapilar,
             pilas::usar_como_portada,
@@ -838,8 +848,13 @@ pub fn run() {
             pilas::recuento_pila,
             filtros::opciones_filtros
         ])
-        .run(tauri::generate_context!())
-        .expect("no se pudo iniciar MNEMOS");
+        .build(tauri::generate_context!())
+        .expect("no se pudo iniciar MNEMOS")
+        .run(|app, evento| {
+            if let tauri::RunEvent::Exit = evento {
+                lugares::cancelar(app);
+            }
+        });
 }
 
 #[cfg(test)]
