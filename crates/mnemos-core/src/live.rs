@@ -3,13 +3,18 @@
 //! Apple de fotos y vídeos cortos.
 //!
 //! Cada fila se examina una sola vez (`live_auto_at`), como en las pilas
-//! (spec 023). Los originales solo se leen: nada de esto escribe en la
-//! biblioteca fuera de la base de datos.
+//! (spec 023). Las filas recién examinadas buscan pareja (foto y vídeo de una
+//! Live Photo) también entre las ya examinadas: por el identificador de Apple
+//! en cualquier carpeta o por el nombre y la hora en la misma carpeta. Lo
+//! que el usuario separa (`live_manual`) no se vuelve a unir. Los originales
+//! solo se leen: nada de esto escribe en la biblioteca fuera de la base de
+//! datos.
 
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::SystemTime;
 
-use rusqlite::{Connection, params};
-use serde::Serialize;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 use crate::files::unix_secs;
@@ -26,6 +31,10 @@ const MOTION_EXTENSIONS: &[&str] = &["jpg", "jpeg", "jpe", "jfif", "heic", "heif
 
 /// Duración máxima del vídeo de una Live Photo, en milisegundos.
 pub(crate) const LIVE_MAX_MS: i64 = 10_000;
+
+/// Diferencia máxima entre las fechas de captura de una foto y su vídeo
+/// emparejados por el nombre (regla 2).
+const LIVE_MAX_SECS: i64 = 3;
 
 /// Resultado de una pasada de [`Library::live_pending`].
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -61,6 +70,17 @@ pub struct LiveBadge {
     pub video_id: Option<i64>,
 }
 
+/// Lo necesario para deshacer [`Library::unlink_live`]: cómo estaban la foto
+/// y su vídeo. La interfaz lo guarda tal cual y lo devuelve a
+/// [`Library::restore_live`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveUndo {
+    photo_id: i64,
+    photo_manual: bool,
+    /// El vídeo emparejado que se separó, con su `live_manual` de antes.
+    video: Option<(i64, bool)>,
+}
+
 /// Una fila pendiente de examinar.
 struct Pending {
     id: i64,
@@ -87,14 +107,93 @@ impl Library {
         let now = unix_secs(SystemTime::now());
         for chunk in pending.chunks(BATCH) {
             let tx = self.conn.transaction()?;
+            let mut fresh = Vec::new();
             for row in chunk {
                 if examine(&tx, &self.root, row, now, &mut report)? {
                     report.examinadas += 1;
+                    fresh.push(row.id);
                 }
             }
+            // El emparejado va en la misma transacción que la detección: un
+            // lote confirmado queda examinado y emparejado a la vez.
+            report.emparejadas += pair(&tx, &fresh)?;
             tx.commit()?;
         }
         Ok(report)
+    }
+
+    /// Separa una foto de su movimiento (spec 025). Con vídeo emparejado, el
+    /// vídeo vuelve a ser un vídeo suelto y las dos filas quedan con
+    /// `live_manual = 1`; con clip incrustado, la foto deja de enseñarse con
+    /// movimiento. El archivo no cambia. `photo_id` puede ser también el del
+    /// vídeo emparejado. Una foto sin movimiento no cambia.
+    pub fn unlink_live(&mut self, photo_id: i64) -> Result<LiveUndo> {
+        let tx = self.conn.transaction()?;
+        // Si es el vídeo, se separa de su foto.
+        let photo_id: i64 = tx
+            .query_row(
+                "SELECT coalesce(live_photo_id, id) FROM photos WHERE id = ?1",
+                [photo_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(photo_id);
+        let photo: Option<(bool, bool)> = tx
+            .query_row(
+                "SELECT live_manual, motion_length IS NOT NULL FROM photos WHERE id = ?1",
+                [photo_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((photo_manual, embedded)) = photo else {
+            return Ok(LiveUndo::default());
+        };
+        let video: Option<(i64, bool)> = tx
+            .query_row(
+                "SELECT id, live_manual FROM photos WHERE live_photo_id = ?1 ORDER BY id LIMIT 1",
+                [photo_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if video.is_none() && !(embedded && !photo_manual) {
+            return Ok(LiveUndo::default());
+        }
+        tx.execute(
+            "UPDATE photos SET live_photo_id = NULL, live_manual = 1 WHERE live_photo_id = ?1",
+            [photo_id],
+        )?;
+        tx.execute(
+            "UPDATE photos SET live_manual = 1 WHERE id = ?1",
+            [photo_id],
+        )?;
+        tx.commit()?;
+        Ok(LiveUndo {
+            photo_id,
+            photo_manual,
+            video,
+        })
+    }
+
+    /// Deshace [`Library::unlink_live`]: vuelve a unir la foto y su vídeo y
+    /// deja `live_manual` como estaba.
+    pub fn restore_live(&mut self, undo: &LiveUndo) -> Result<()> {
+        if undo.photo_id == 0 {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE photos SET live_manual = ?2 WHERE id = ?1",
+            params![undo.photo_id, undo.photo_manual],
+        )?;
+        if let Some((video, manual)) = undo.video {
+            tx.execute(
+                "UPDATE photos SET live_photo_id = ?2, live_manual = ?3
+                 WHERE id = ?1 AND EXISTS (SELECT 1 FROM photos WHERE id = ?2)",
+                params![video, undo.photo_id, manual],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 }
 
@@ -164,6 +263,217 @@ fn examine(
         ],
     )?;
     Ok(true)
+}
+
+/// Lo que las reglas de emparejado necesitan de cada fila.
+#[derive(Debug)]
+struct Candidate {
+    id: i64,
+    /// Carpeta de la ruta relativa.
+    dir: String,
+    /// Nombre entero del archivo, en minúsculas.
+    name: String,
+    /// Nombre sin la última extensión, en minúsculas.
+    stem: String,
+    video: bool,
+    taken: Option<i64>,
+    duration_ms: Option<i64>,
+    archived: bool,
+    content_id: Option<String>,
+    /// Ya tiene pareja: un vídeo emparejado o una foto con vídeo.
+    paired: bool,
+}
+
+/// Columnas de [`Candidate`]. Solo filas examinadas, fuera de la Papelera y
+/// que el usuario no separó; de las fotos, solo JPEG y HEIC (se mira la
+/// extensión en [`candidate`]). Un vídeo que el usuario metió en una pila
+/// (spec 023) no se empareja: esconderlo dejaría la pila coja.
+const CANDIDATE_SQL: &str = "SELECT id, rel_path, media_kind = 'video', taken_at, duration_ms,
+            archived_at IS NOT NULL, live_content_id,
+            live_photo_id IS NOT NULL
+              OR id IN (SELECT live_photo_id FROM photos WHERE live_photo_id IS NOT NULL)
+       FROM photos
+      WHERE live_auto_at IS NOT NULL AND trashed_at IS NULL AND live_manual = 0
+        AND (media_kind = 'foto' OR stack_id IS NULL)";
+
+fn candidate(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Candidate>> {
+    let rel: String = r.get(1)?;
+    let (dir, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
+    let name = name.to_lowercase();
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
+    let video: bool = r.get(2)?;
+    if !video && !MOTION_EXTENSIONS.contains(&ext) {
+        return Ok(None);
+    }
+    Ok(Some(Candidate {
+        id: r.get(0)?,
+        dir: dir.to_owned(),
+        stem: stem.to_owned(),
+        name: name.clone(),
+        video,
+        taken: r.get(3)?,
+        duration_ms: r.get(4)?,
+        archived: r.get(5)?,
+        content_id: r.get(6)?,
+        paired: r.get(7)?,
+    }))
+}
+
+/// Empareja las filas `fresh`, recién examinadas, con sus fotos o vídeos,
+/// también entre las ya examinadas: primero por el identificador de Apple
+/// (regla 1) y después por el nombre y la hora en la misma carpeta
+/// (regla 2). Devuelve cuántas parejas ha hecho.
+fn pair(conn: &Connection, fresh: &[i64]) -> Result<usize> {
+    if fresh.is_empty() {
+        return Ok(0);
+    }
+    let fresh: HashSet<i64> = fresh.iter().copied().collect();
+    let mut rows = candidates(conn, &fresh)?;
+    let mut made = 0;
+
+    // Regla 1: el mismo identificador de Apple, en cualquier carpeta.
+    let mut by_id: BTreeMap<&str, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    for (i, row) in rows.iter().enumerate() {
+        if let Some(cid) = &row.content_id {
+            let group = by_id.entry(cid.as_str()).or_default();
+            if row.video {
+                group.1.push(i);
+            } else {
+                group.0.push(i);
+            }
+        }
+    }
+    let mut pairs = Vec::new();
+    for (photos, videos) in by_id.into_values() {
+        pairs.extend(matches(&rows, &photos, &videos, &fresh, |_, _| true));
+    }
+    made += link(conn, &mut rows, &pairs)?;
+
+    // Regla 2: misma carpeta, mismo nombre (o `x.MP.jpg` con `x.MP`) y, si
+    // se sabe, hora cercana y vídeo corto.
+    let mut by_dir: BTreeMap<&str, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    for (i, row) in rows.iter().enumerate() {
+        let group = by_dir.entry(row.dir.as_str()).or_default();
+        if row.video {
+            group.1.push(i);
+        } else {
+            group.0.push(i);
+        }
+    }
+    let mut pairs = Vec::new();
+    for (photos, videos) in by_dir.into_values() {
+        pairs.extend(matches(&rows, &photos, &videos, &fresh, |p, v| {
+            let named = p.stem == v.stem || p.stem == v.name;
+            // Dos identificadores de Apple distintos: no son pareja aunque se
+            // llamen igual.
+            let same_id = match (&p.content_id, &v.content_id) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            };
+            let close = match (p.taken, v.taken) {
+                (Some(a), Some(b)) => (a - b).abs() <= LIVE_MAX_SECS,
+                _ => true,
+            };
+            let short = v.duration_ms.is_none_or(|ms| ms <= LIVE_MAX_MS);
+            named && same_id && close && short
+        }));
+    }
+    made += link(conn, &mut rows, &pairs)?;
+    Ok(made)
+}
+
+/// Parejas de foto y vídeo de un grupo que cumplen `rule`: cada foto con el
+/// primer vídeo libre que la cumpla. Al menos una de las dos tiene que estar
+/// recién examinada, y las dos en el mismo sitio (archivadas o no).
+fn matches(
+    rows: &[Candidate],
+    photos: &[usize],
+    videos: &[usize],
+    fresh: &HashSet<i64>,
+    rule: impl Fn(&Candidate, &Candidate) -> bool,
+) -> Vec<(usize, usize)> {
+    let mut taken = HashSet::new();
+    let mut out = Vec::new();
+    for &p in photos {
+        let photo = &rows[p];
+        if photo.paired {
+            continue;
+        }
+        let found = videos.iter().copied().find(|&v| {
+            let video = &rows[v];
+            !video.paired
+                && !taken.contains(&v)
+                && (fresh.contains(&photo.id) || fresh.contains(&video.id))
+                && photo.archived == video.archived
+                && rule(photo, video)
+        });
+        if let Some(v) = found {
+            taken.insert(v);
+            out.push((p, v));
+        }
+    }
+    out
+}
+
+/// Guarda las parejas: el vídeo pasa a ir con su foto.
+fn link(conn: &Connection, rows: &mut [Candidate], pairs: &[(usize, usize)]) -> Result<usize> {
+    let mut stmt = conn.prepare_cached("UPDATE photos SET live_photo_id = ?2 WHERE id = ?1")?;
+    for &(p, v) in pairs {
+        stmt.execute(params![rows[v].id, rows[p].id])?;
+        rows[p].paired = true;
+        rows[v].paired = true;
+    }
+    Ok(pairs.len())
+}
+
+/// Las filas que pueden emparejarse con alguna de `fresh`: las de sus
+/// carpetas y las que comparten su identificador de Apple, ordenadas por id.
+fn candidates(conn: &Connection, fresh: &HashSet<i64>) -> Result<Vec<Candidate>> {
+    let mut dirs = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    {
+        let mut stmt =
+            conn.prepare_cached("SELECT rel_path, live_content_id FROM photos WHERE id = ?1")?;
+        for &id in fresh {
+            let (rel, cid): (String, Option<String>) =
+                stmt.query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let dir = rel.rsplit_once('/').map_or("", |(d, _)| d).to_owned();
+            dirs.insert(dir);
+            ids.extend(cid);
+        }
+    }
+    let mut found: BTreeMap<i64, Candidate> = BTreeMap::new();
+    // Las rutas de una carpeta van seguidas en el índice de `rel_path`: de
+    // `dir/` a `dir0` (`0` va justo después de `/`). Las de las subcarpetas
+    // se descartan después.
+    let mut by_dir = conn.prepare_cached(&format!(
+        "{CANDIDATE_SQL} AND rel_path > ?1 AND rel_path < ?2"
+    ))?;
+    let mut at_root =
+        conn.prepare_cached(&format!("{CANDIDATE_SQL} AND instr(rel_path, '/') = 0"))?;
+    for dir in &dirs {
+        let rows = if dir.is_empty() {
+            at_root.query_map([], candidate)?
+        } else {
+            by_dir.query_map(params![format!("{dir}/"), format!("{dir}0")], candidate)?
+        };
+        for row in rows {
+            if let Some(row) = row?
+                && row.dir == *dir
+            {
+                found.insert(row.id, row);
+            }
+        }
+    }
+    let mut by_id = conn.prepare_cached(&format!("{CANDIDATE_SQL} AND live_content_id = ?1"))?;
+    for cid in &ids {
+        for row in by_id.query_map([cid], candidate)? {
+            if let Some(row) = row? {
+                found.insert(row.id, row);
+            }
+        }
+    }
+    Ok(found.into_values().collect())
 }
 
 #[cfg(test)]
@@ -434,5 +744,553 @@ pub(crate) mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(kinds, ["foto", "video"]);
+    }
+
+    // --- Emparejado (regla 1 y regla 2) ---
+
+    const T: i64 = 1_700_000_000;
+
+    /// Registra una fila ya examinada, sin archivo, con lo que miran las
+    /// reglas de emparejado.
+    fn fila(
+        lib: &Library,
+        rel: &str,
+        video: bool,
+        taken: Option<i64>,
+        duration_ms: Option<i64>,
+        content_id: Option<&str>,
+    ) -> i64 {
+        lib.conn
+            .execute(
+                "INSERT INTO photos (rel_path, size_bytes, modified_at, imported_at, media_kind,
+                                     taken_at, taken_local, duration_ms, live_content_id,
+                                     live_auto_at)
+                 VALUES (?1, 1, coalesce(?3, 1), 0, ?2, ?3, coalesce(?3, 1), ?4, ?5, 1)",
+                params![
+                    rel,
+                    if video { "video" } else { "foto" },
+                    taken,
+                    duration_ms,
+                    content_id
+                ],
+            )
+            .unwrap();
+        lib.conn.last_insert_rowid()
+    }
+
+    fn pareja(lib: &Library, video: i64) -> Option<i64> {
+        lib.conn
+            .query_row(
+                "SELECT live_photo_id FROM photos WHERE id = ?1",
+                [video],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn manual(lib: &Library, id: i64) -> bool {
+        lib.conn
+            .query_row("SELECT live_manual FROM photos WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    }
+
+    fn emparejar(lib: &Library, ids: &[i64]) -> usize {
+        pair(&lib.conn, ids).unwrap()
+    }
+
+    fn ids(lib: &Library, view: View) -> Vec<i64> {
+        let mut ids: Vec<i64> = lib
+            .view_page(view, None, 100)
+            .unwrap()
+            .photos
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    #[test]
+    fn empareja_heic_con_mov_por_el_nombre() {
+        let (_dir, lib) = library();
+        let foto = fila(
+            &lib,
+            "Originales/a/IMG_1234.HEIC",
+            false,
+            Some(T),
+            None,
+            None,
+        );
+        let video = fila(
+            &lib,
+            "Originales/a/IMG_1234.MOV",
+            true,
+            Some(T + 1),
+            Some(2500),
+            None,
+        );
+        assert_eq!(emparejar(&lib, &[foto, video]), 1);
+        assert_eq!(pareja(&lib, video), Some(foto));
+    }
+
+    #[test]
+    fn empareja_jpg_con_mp4_sin_distinguir_mayusculas() {
+        let (_dir, lib) = library();
+        let foto = fila(&lib, "Originales/a/img_1.jpg", false, None, None, None);
+        let video = fila(&lib, "Originales/a/IMG_1.Mp4", true, Some(T), None, None);
+        // Solo el vídeo está recién examinado: busca entre los ya examinados.
+        assert_eq!(emparejar(&lib, &[video]), 1);
+        assert_eq!(pareja(&lib, video), Some(foto));
+    }
+
+    #[test]
+    fn empareja_los_mp_de_pixel() {
+        let (_dir, lib) = library();
+        let foto = fila(
+            &lib,
+            "Originales/a/PXL_20230101.MP.jpg",
+            false,
+            Some(T),
+            None,
+            None,
+        );
+        let video = fila(
+            &lib,
+            "Originales/a/PXL_20230101.MP",
+            true,
+            Some(T),
+            Some(1500),
+            None,
+        );
+        assert_eq!(emparejar(&lib, &[foto]), 1);
+        assert_eq!(pareja(&lib, video), Some(foto));
+    }
+
+    #[test]
+    fn no_empareja_un_video_largo_ni_fechas_lejanas() {
+        let (_dir, lib) = library();
+        let foto = fila(&lib, "Originales/a/IMG_1.JPG", false, Some(T), None, None);
+        let largo = fila(
+            &lib,
+            "Originales/a/IMG_1.MOV",
+            true,
+            Some(T),
+            Some(60_000),
+            None,
+        );
+        let foto2 = fila(&lib, "Originales/a/IMG_2.JPG", false, Some(T), None, None);
+        let otro_dia = fila(
+            &lib,
+            "Originales/a/IMG_2.MOV",
+            true,
+            Some(T + 86_400),
+            Some(2000),
+            None,
+        );
+        let foto3 = fila(&lib, "Originales/a/IMG_3.JPG", false, Some(T), None, None);
+        let cerca = fila(
+            &lib,
+            "Originales/a/IMG_3.MOV",
+            true,
+            Some(T + 4),
+            Some(2000),
+            None,
+        );
+        assert_eq!(
+            emparejar(&lib, &[foto, largo, foto2, otro_dia, foto3, cerca]),
+            0
+        );
+        assert_eq!(pareja(&lib, largo), None);
+        assert_eq!(pareja(&lib, otro_dia), None);
+        assert_eq!(pareja(&lib, cerca), None);
+    }
+
+    #[test]
+    fn el_identificador_de_apple_empareja_en_cualquier_carpeta() {
+        let (_dir, lib) = library();
+        let foto = fila(
+            &lib,
+            "Originales/2023/01/IMG_9.HEIC",
+            false,
+            Some(T),
+            None,
+            Some("A1"),
+        );
+        // Otro mes, otro nombre y otra hora: vale igual.
+        let video = fila(
+            &lib,
+            "Originales/2023/02/clip.mov",
+            true,
+            Some(T + 100),
+            None,
+            Some("A1"),
+        );
+        // Sin identificador, la misma pareja repartida no se junta.
+        let foto2 = fila(
+            &lib,
+            "Originales/2023/01/IMG_8.HEIC",
+            false,
+            Some(T),
+            None,
+            None,
+        );
+        let video2 = fila(
+            &lib,
+            "Originales/2023/02/IMG_8.MOV",
+            true,
+            Some(T),
+            None,
+            None,
+        );
+        assert_eq!(emparejar(&lib, &[foto, video, foto2, video2]), 1);
+        assert_eq!(pareja(&lib, video), Some(foto));
+        assert_eq!(pareja(&lib, video2), None);
+    }
+
+    #[test]
+    fn identificadores_distintos_no_se_emparejan_por_el_nombre() {
+        let (_dir, lib) = library();
+        let foto = fila(
+            &lib,
+            "Originales/a/IMG_1.HEIC",
+            false,
+            Some(T),
+            None,
+            Some("A"),
+        );
+        let video = fila(
+            &lib,
+            "Originales/a/IMG_1.MOV",
+            true,
+            Some(T),
+            None,
+            Some("B"),
+        );
+        assert_eq!(emparejar(&lib, &[foto, video]), 0);
+    }
+
+    #[test]
+    fn los_nombres_con_1_no_se_emparejan_con_el_original() {
+        let (_dir, lib) = library();
+        let foto = fila(
+            &lib,
+            "Originales/a/IMG_1 (1).HEIC",
+            false,
+            Some(T),
+            None,
+            None,
+        );
+        let video = fila(&lib, "Originales/a/IMG_1.MOV", true, Some(T), None, None);
+        let foto2 = fila(&lib, "Originales/a/IMG_2.HEIC", false, Some(T), None, None);
+        let video2 = fila(
+            &lib,
+            "Originales/a/IMG_2 (1).MOV",
+            true,
+            Some(T),
+            None,
+            None,
+        );
+        assert_eq!(emparejar(&lib, &[foto, video, foto2, video2]), 0);
+    }
+
+    #[test]
+    fn no_empareja_archivadas_papelera_ni_separadas() {
+        let (_dir, lib) = library();
+        let foto = fila(&lib, "Originales/a/IMG_1.HEIC", false, Some(T), None, None);
+        let video = fila(&lib, "Originales/a/IMG_1.MOV", true, Some(T), None, None);
+        let foto2 = fila(&lib, "Originales/a/IMG_2.HEIC", false, Some(T), None, None);
+        let video2 = fila(&lib, "Originales/a/IMG_2.MOV", true, Some(T), None, None);
+        let foto3 = fila(&lib, "Originales/a/IMG_3.HEIC", false, Some(T), None, None);
+        let video3 = fila(&lib, "Originales/a/IMG_3.MOV", true, Some(T), None, None);
+        let foto4 = fila(
+            &lib,
+            "Originales/a/IMG_4.HEIC",
+            false,
+            Some(T),
+            None,
+            Some("X"),
+        );
+        let video4 = fila(
+            &lib,
+            "Originales/b/otro.mov",
+            true,
+            Some(T),
+            None,
+            Some("X"),
+        );
+        lib.conn
+            .execute_batch(&format!(
+                "UPDATE photos SET archived_at = 1 WHERE id IN ({video}, {video4});
+                 UPDATE photos SET trashed_at = 1 WHERE id = {foto2};
+                 UPDATE photos SET live_manual = 1 WHERE id = {video3};"
+            ))
+            .unwrap();
+        let todas = [foto, video, foto2, video2, foto3, video3, foto4, video4];
+        assert_eq!(emparejar(&lib, &todas), 0);
+
+        // Las dos archivadas sí.
+        lib.conn
+            .execute("UPDATE photos SET archived_at = 1 WHERE id = ?1", [foto])
+            .unwrap();
+        assert_eq!(emparejar(&lib, &todas), 1);
+        assert_eq!(pareja(&lib, video), Some(foto));
+    }
+
+    #[test]
+    fn una_foto_no_se_queda_con_dos_videos() {
+        let (_dir, lib) = library();
+        let foto = fila(
+            &lib,
+            "Originales/a/IMG_1.HEIC",
+            false,
+            Some(T),
+            None,
+            Some("A"),
+        );
+        let por_nombre = fila(&lib, "Originales/a/IMG_1.MOV", true, Some(T), None, None);
+        let por_id = fila(
+            &lib,
+            "Originales/b/IMG_1.MOV",
+            true,
+            Some(T),
+            None,
+            Some("A"),
+        );
+        assert_eq!(emparejar(&lib, &[foto, por_nombre, por_id]), 1);
+        // Gana la regla 1.
+        assert_eq!(pareja(&lib, por_id), Some(foto));
+        assert_eq!(pareja(&lib, por_nombre), None);
+
+        // Un vídeo ya emparejado tampoco cambia de foto.
+        let otra = fila(
+            &lib,
+            "Originales/b/IMG_1.HEIC",
+            false,
+            Some(T),
+            None,
+            Some("A"),
+        );
+        assert_eq!(emparejar(&lib, &[otra]), 0);
+        assert_eq!(pareja(&lib, por_id), Some(foto));
+    }
+
+    #[test]
+    fn la_pasada_empareja_y_un_video_que_llega_despues_tambien() {
+        let (_dir, mut lib) = library();
+        let foto = add(&lib, "Originales/2024/IMG_1.JPG", Some(b"no"), false);
+        let video = add(&lib, "Originales/2024/IMG_1.MOV", Some(b"no"), true);
+        let suelta = add(&lib, "Originales/2024/IMG_2.JPG", Some(b"no"), false);
+        assert_eq!(lib.live_pending().unwrap().emparejadas, 1);
+        assert_eq!(pareja(&lib, video), Some(foto));
+
+        let tarde = add(&lib, "Originales/2024/img_2.mov", Some(b"no"), true);
+        assert_eq!(lib.live_pending().unwrap().emparejadas, 1);
+        assert_eq!(pareja(&lib, tarde), Some(suelta));
+
+        let page = lib.view_page(View::Photos, None, 10).unwrap();
+        let badge = page.photos.iter().find(|p| p.id == foto).unwrap().live;
+        assert_eq!(
+            badge,
+            Some(LiveBadge {
+                kind: LiveKind::Paired,
+                video_id: Some(video),
+            })
+        );
+    }
+
+    #[test]
+    fn el_video_emparejado_no_sale_en_ninguna_vista() {
+        use crate::collections::Collection;
+        use crate::search::SearchQuery;
+        use crate::selection::Scope;
+
+        let (_dir, mut lib) = library();
+        // Hace dos años, para que salga en Recuerdos.
+        let hoy = T + 2 * 365 * 86_400;
+        let foto = fila(&lib, "Originales/a/IMG_1.HEIC", false, Some(T), None, None);
+        let video = fila(
+            &lib,
+            "Originales/a/IMG_1.MOV",
+            true,
+            Some(T),
+            Some(2500),
+            None,
+        );
+        let suelto = fila(
+            &lib,
+            "Originales/a/otro.mp4",
+            true,
+            Some(T),
+            Some(30_000),
+            None,
+        );
+        assert_eq!(emparejar(&lib, &[foto, video, suelto]), 1);
+        lib.conn
+            .execute_batch(
+                "UPDATE photos SET favorite = 1, camera = 'iPhone';
+                 INSERT INTO photo_search (rowid, rel_path, tags)
+                 SELECT id, rel_path, '' FROM photos;",
+            )
+            .unwrap();
+        let album = lib.create_album("viaje").unwrap();
+        lib.add_to_album(album, &[foto, video]).unwrap();
+        let tag = lib.create_tag("mar").unwrap();
+        lib.add_tag(&[foto, video], tag.id).unwrap();
+
+        assert_eq!(ids(&lib, View::Photos), [foto, suelto]);
+        assert_eq!(ids(&lib, View::Favorites), [foto, suelto]);
+        assert_eq!(ids(&lib, View::Album(album)), [foto]);
+        assert_eq!(ids(&lib, View::Tag(tag.id)), [foto]);
+        assert_eq!(ids(&lib, View::Collection(Collection::Videos)), [suelto]);
+        assert_eq!(ids(&lib, View::Collection(Collection::Motion)), [foto]);
+        assert_eq!(
+            ids(&lib, View::Collection(Collection::Recent)),
+            [foto, suelto]
+        );
+        let rango = View::Range {
+            desde: T - 86_400,
+            hasta: T + 86_400,
+        };
+        assert_eq!(ids(&lib, rango), [foto, suelto]);
+        let total =
+            |months: Vec<crate::timeline::Month>| -> u64 { months.iter().map(|m| m.photos).sum() };
+        assert_eq!(total(lib.view_months(View::Photos).unwrap()), 2);
+        assert_eq!(total(lib.view_months(View::Album(album)).unwrap()), 1);
+
+        // Búsqueda y selección.
+        let query = SearchQuery::parse("img");
+        let found: Vec<i64> = lib
+            .search_page(&query, None, 10)
+            .unwrap()
+            .photos
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(found, [foto]);
+        assert_eq!(total(lib.search_months(&query).unwrap()), 1);
+        let mut all = lib.select_all(Scope::View(View::Photos)).unwrap();
+        all.sort_unstable();
+        assert_eq!(all, [foto, suelto]);
+
+        // Recuentos de álbumes, etiquetas, filtros y Explorar.
+        assert_eq!(lib.albums().unwrap()[0].photos, 1);
+        assert_eq!(lib.tags().unwrap()[0].photos, 1);
+        let options = lib.filter_options().unwrap();
+        assert_eq!(options.cameras[0].photos, 2);
+        assert_eq!(options.albums[0].photos, 1);
+        assert_eq!(options.tags[0].photos, 1);
+        let explore = lib.explore(hoy).unwrap();
+        let card = |c: Collection| {
+            explore
+                .collections
+                .iter()
+                .find(|card| card.collection == c)
+                .map(|card| card.photos)
+        };
+        assert_eq!(card(Collection::Videos), Some(1));
+        assert_eq!(card(Collection::Motion), Some(1));
+        assert_eq!(explore.memories.len(), 1);
+        assert_eq!(explore.memories[0].photos, 2);
+
+        // Archivo y Papelera.
+        lib.conn
+            .execute_batch(&format!(
+                "UPDATE photos SET archived_at = 1 WHERE id IN ({foto}, {video})"
+            ))
+            .unwrap();
+        assert_eq!(ids(&lib, View::Archive), [foto]);
+        lib.conn
+            .execute_batch(&format!(
+                "UPDATE photos SET trashed_at = 1 WHERE id IN ({foto}, {video})"
+            ))
+            .unwrap();
+        assert_eq!(ids(&lib, View::Trash), [foto]);
+    }
+
+    #[test]
+    fn separar_y_deshacer_una_live_photo() {
+        let (_dir, mut lib) = library();
+        let foto = add(&lib, "Originales/IMG_1.HEIC", Some(b"no"), false);
+        let video = add(&lib, "Originales/IMG_1.MOV", Some(b"no"), true);
+        lib.live_pending().unwrap();
+        assert_eq!(pareja(&lib, video), Some(foto));
+
+        let undo = lib.unlink_live(foto).unwrap();
+        assert_eq!(pareja(&lib, video), None);
+        assert!(manual(&lib, foto) && manual(&lib, video));
+        assert_eq!(ids(&lib, View::Photos), [foto, video]);
+
+        lib.restore_live(&undo).unwrap();
+        assert_eq!(pareja(&lib, video), Some(foto));
+        assert!(!manual(&lib, foto) && !manual(&lib, video));
+        assert_eq!(ids(&lib, View::Photos), [foto]);
+
+        // Desde el vídeo también, y una pasada nueva no vuelve a unirlas.
+        lib.unlink_live(video).unwrap();
+        assert_eq!(pareja(&lib, video), None);
+        lib.conn
+            .execute("UPDATE photos SET live_auto_at = NULL", [])
+            .unwrap();
+        assert_eq!(lib.live_pending().unwrap().emparejadas, 0);
+        assert_eq!(pareja(&lib, video), None);
+    }
+
+    #[test]
+    fn separar_y_deshacer_una_foto_con_movimiento() {
+        let (_dir, mut lib) = library();
+        let (bytes, ..) = motion_photo();
+        let pixel = add(&lib, "Originales/PXL_1.MP.jpg", Some(&bytes), false);
+        let normal = add(&lib, "Originales/normal.jpg", Some(b"no"), false);
+        lib.live_pending().unwrap();
+        let badge = |lib: &Library| {
+            let page = lib.view_page(View::Photos, None, 10).unwrap();
+            page.photos.iter().find(|p| p.id == pixel).unwrap().live
+        };
+        assert!(badge(&lib).is_some());
+
+        let undo = lib.unlink_live(pixel).unwrap();
+        assert!(manual(&lib, pixel));
+        assert_eq!(badge(&lib), None);
+        // El archivo no cambia.
+        assert_eq!(
+            fs::read(lib.root.join("Originales/PXL_1.MP.jpg")).unwrap(),
+            bytes
+        );
+        lib.restore_live(&undo).unwrap();
+        assert!(!manual(&lib, pixel));
+        assert!(badge(&lib).is_some());
+
+        // Una foto sin movimiento no cambia.
+        assert_eq!(lib.unlink_live(normal).unwrap(), LiveUndo::default());
+        assert!(!manual(&lib, normal));
+    }
+
+    #[test]
+    fn la_coleccion_con_movimiento() {
+        use crate::collections::Collection;
+
+        let (_dir, mut lib) = library();
+        let (bytes, ..) = motion_photo();
+        let incrustada = add(&lib, "Originales/PXL_1.MP.jpg", Some(&bytes), false);
+        let separada = add(&lib, "Originales/PXL_2.MP.jpg", Some(&bytes), false);
+        let foto = add(&lib, "Originales/IMG_1.HEIC", Some(b"no"), false);
+        let video = add(&lib, "Originales/IMG_1.MOV", Some(b"no"), true);
+        let normal = add(&lib, "Originales/normal.jpg", Some(b"no"), false);
+        let suelto = add(&lib, "Originales/otro.mov", Some(b"no"), true);
+        lib.live_pending().unwrap();
+        lib.unlink_live(separada).unwrap();
+        assert_eq!(pareja(&lib, video), Some(foto));
+        let _ = (normal, suelto);
+        assert_eq!(
+            ids(&lib, View::Collection(Collection::Motion)),
+            [incrustada, foto]
+        );
+        assert_eq!(Collection::ALL[1], Collection::Motion);
+        assert_eq!(
+            serde_json::to_string(&Collection::Motion).unwrap(),
+            r#""movimiento""#
+        );
     }
 }

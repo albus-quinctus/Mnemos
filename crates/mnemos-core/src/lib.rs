@@ -57,7 +57,7 @@ pub use import::{ImportReport, Progreso};
 pub use index::{FileError, IndexReport};
 pub use jobs::{JobProgress, JobRun, JobStatus, JobStep, JobStop, MAX_ATTEMPTS};
 pub use library::{Library, LibraryInfo, MediaEdit, PhotoDetails, PhotoMedia};
-pub use live::{LiveBadge, LiveKind, LiveReport};
+pub use live::{LiveBadge, LiveKind, LiveReport, LiveUndo};
 pub use organize::{Movidas, Movimiento};
 pub use paths::RelPath;
 pub use places::{Place, PlaceCard};
