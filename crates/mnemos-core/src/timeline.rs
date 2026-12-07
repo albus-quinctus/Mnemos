@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::collections::Collection;
 use crate::error::Result;
 use crate::library::Library;
+use crate::live::{LiveBadge, LiveKind};
 use crate::stacks::StackKind;
 
 /// Fotos por página como máximo, pida lo que pida la interfaz.
@@ -243,6 +244,9 @@ pub struct GridPhoto {
     /// Lo que encontró la última comprobación de la biblioteca (spec 022):
     /// `"danada"`, `"falta"` o `None`.
     pub verify_problem: Option<String>,
+    /// La foto se mueve (spec 025): lleva un clip incrustado o un vídeo
+    /// emparejado. `None` en las demás y en las que el usuario separó.
+    pub live: Option<LiveBadge>,
 }
 
 /// La pila a la que representa una tarjeta: su número, cuántas fotos tiene y
@@ -407,7 +411,9 @@ impl Library {
                     stack_id,
                     (SELECT count(*) FROM photos p WHERE p.stack_id = photos.stack_id),
                     (SELECT kind FROM stacks s WHERE s.id = photos.stack_id),
-                    verify_problem
+                    verify_problem,
+                    motion_length IS NOT NULL AND live_manual = 0,
+                    (SELECT v.id FROM photos v WHERE v.live_photo_id = photos.id LIMIT 1)
              FROM photos
              WHERE ({order}, id) {cmp} (?, ?) {}
              ORDER BY {order} {dir}, id {dir}
@@ -442,6 +448,14 @@ impl Library {
                     }
                     None => None,
                 };
+                let embedded: bool = r.get(19)?;
+                let video_id: Option<i64> = r.get(20)?;
+                let live = match (embedded, video_id) {
+                    (true, _) => Some(LiveKind::Embedded),
+                    (false, Some(_)) => Some(LiveKind::Paired),
+                    (false, None) => None,
+                }
+                .map(|kind| LiveBadge { kind, video_id });
                 let photo = GridPhoto {
                     id: r.get(0)?,
                     name: rel_path.rsplit('/').next().unwrap_or_default().to_owned(),
@@ -458,6 +472,7 @@ impl Library {
                     duration_ms: r.get(13)?,
                     stack,
                     verify_problem: r.get(18)?,
+                    live,
                 };
                 Ok((photo, hash.filter(|_| edit_version.is_some())))
             })?
