@@ -18,6 +18,7 @@ pub mod export;
 pub mod export_many;
 mod files;
 pub mod filters;
+pub mod folders;
 pub mod import;
 pub mod index;
 pub mod library;
@@ -49,6 +50,7 @@ pub use export::ExportSize;
 pub use filters::{
     CameraOption, FilterOptions, GroupOption, KindFilter, LensOption, SearchFilters,
 };
+pub use folders::{FolderKind, FolderNode, ImportInfo};
 pub use import::{ImportReport, Progreso};
 pub use index::{FileError, IndexReport};
 pub use library::{Library, LibraryInfo, MediaEdit, PhotoDetails, PhotoMedia, SourceFolderInfo};

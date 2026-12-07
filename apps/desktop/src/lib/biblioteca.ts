@@ -69,7 +69,9 @@ export type Vista =
   | { album: number }
   | { coleccion: Coleccion }
   | { rango: { desde: number; hasta: number } }
-  | { pila: number };
+  | { pila: number }
+  | { carpeta: number } // carpeta de Originales/ (spec 028)
+  | { carpeta_origen: number }; // carpeta del origen de una importación
 
 /** Colecciones automáticas de Explorar (spec 021). */
 export type Coleccion =
