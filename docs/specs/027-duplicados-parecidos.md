@@ -190,4 +190,4 @@ código 0 haya o no parecidas.
   #201 → #205 → #206 → #207 (fusionar en ese orden).
 - Tarea 7: capturas en `capturas/027-*.png`, esperando aprobación. La
   pestaña ya está maquetada en la rama `feature/027-pestana-parecidas`.
-- Tarea 8 espera la aprobación de las capturas.
+- Tarea 8: PR en borrador #209, espera la aprobación de las capturas.
