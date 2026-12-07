@@ -181,7 +181,7 @@ impl Library {
             .conn
             .prepare(
                 "SELECT camera, count(*) AS n FROM photos
-                 WHERE camera IS NOT NULL AND trashed_at IS NULL
+                 WHERE camera IS NOT NULL AND trashed_at IS NULL AND live_photo_id IS NULL
                  GROUP BY camera ORDER BY n DESC, camera",
             )?
             .query_map([], |r| {
@@ -195,7 +195,7 @@ impl Library {
             .conn
             .prepare(
                 "SELECT camera, lens, count(*) AS n FROM photos
-                 WHERE lens IS NOT NULL AND trashed_at IS NULL
+                 WHERE lens IS NOT NULL AND trashed_at IS NULL AND live_photo_id IS NULL
                  GROUP BY camera, lens ORDER BY n DESC, lens, camera",
             )?
             .query_map([], |r| {
@@ -210,12 +210,14 @@ impl Library {
             "SELECT a.id, a.name, count(DISTINCT coalesce(-p.stack_id, p.id)) FROM albums a
              LEFT JOIN album_photos ap ON ap.album_id = a.id
              LEFT JOIN photos p ON p.id = ap.photo_id AND p.trashed_at IS NULL
+                 AND p.live_photo_id IS NULL
              GROUP BY a.id ORDER BY a.name COLLATE NOCASE, a.id",
         )?;
         let tags = self.group_options(
             "SELECT t.id, t.name, count(DISTINCT coalesce(-p.stack_id, p.id)) FROM tags t
              LEFT JOIN photo_tags pt ON pt.tag_id = t.id
              LEFT JOIN photos p ON p.id = pt.photo_id AND p.trashed_at IS NULL
+                 AND p.live_photo_id IS NULL
              GROUP BY t.id ORDER BY t.name COLLATE NOCASE, t.id",
         )?;
         Ok(FilterOptions {

@@ -356,10 +356,10 @@ fn los_videos_no_se_tocan() {
     // Exportar en tamaño original (el reducido se rechaza).
     let destino = tempfile::tempdir().unwrap();
     for &id in &ids {
-        lib.export_photo(id, destino.path(), mnemos_core::ExportSize::Original)
+        lib.export_photo(id, destino.path(), mnemos_core::ExportSize::Original, false)
             .unwrap();
         assert!(
-            lib.export_photo(id, destino.path(), mnemos_core::ExportSize::Reduced)
+            lib.export_photo(id, destino.path(), mnemos_core::ExportSize::Reduced, false)
                 .is_err()
         );
     }
@@ -817,6 +817,7 @@ fn las_pilas_no_tocan_los_originales() {
             &items,
             &carpeta,
             ExportSize::Original,
+            false,
             &nada,
             |_| {},
         )

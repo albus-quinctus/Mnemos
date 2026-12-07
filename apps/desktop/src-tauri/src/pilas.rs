@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mnemos_core::{Library, Movidas, StackUndo};
+use mnemos_core::{Library, LiveReport, Movidas, StackUndo};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -57,26 +57,45 @@ pub fn deshacer_movidas(movidas: Movidas, estado: State<'_, OpenLibrary>) -> Res
     with_library_mut(&estado, |lib| lib.deshacer_movidas(&movidas))
 }
 
-/// Cuántas fotos toca una acción con alcance `pila` sobre `ids`: las fotos
-/// recibidas con todas las de sus pilas. La interfaz lo usa para avisos como
-/// «Se eliminarán N fotos para siempre».
+/// Cuántos archivos toca una acción con alcance `pila` sobre `ids`: las
+/// fotos recibidas con todas las de sus pilas y los vídeos de sus Live Photos
+/// (spec 025). La interfaz lo usa para avisos como «Se eliminarán N fotos
+/// para siempre».
 #[tauri::command]
 pub fn recuento_pila(ids: Vec<i64>, estado: State<'_, OpenLibrary>) -> Result<usize, String> {
-    with_library(&estado, |lib| Ok(lib.expand_stacks(&ids)?.len()))
+    with_library(&estado, |lib| Ok(lib.expand_with_motion(&ids)?.len()))
 }
 
-/// Agrupa en segundo plano las fotos pendientes de examinar. No retiene la
-/// biblioteca abierta. Emite `pilas` al terminar si ha agrupado algo.
+/// Examina en segundo plano las fotos pendientes: primero el movimiento
+/// (spec 025, clips incrustados y Live Photos) y luego las pilas, el mismo
+/// orden que la importación. No retiene la biblioteca abierta. Emite
+/// `movimiento` (con el [`LiveReport`]) si ha encontrado fotos con movimiento
+/// o parejas, y `pilas` si ha agrupado algo.
 pub fn agrupar_al_abrir(app: &AppHandle, root: &Path) {
     let emisor = app.clone();
     let root: PathBuf = root.to_owned();
-    std::thread::spawn(move || match agrupar_pendientes(&root) {
-        Ok(0) => {}
-        Ok(agrupadas) => {
-            let _ = emisor.emit("pilas", EventoPilas { agrupadas });
+    std::thread::spawn(move || {
+        match movimiento_pendiente(&root) {
+            Ok(informe) if informe.incrustadas + informe.emparejadas > 0 => {
+                let _ = emisor.emit("movimiento", informe);
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("no se pudieron examinar las fotos con movimiento: {e}"),
         }
-        Err(e) => eprintln!("no se pudieron agrupar las fotos en pilas: {e}"),
+        match agrupar_pendientes(&root) {
+            Ok(0) => {}
+            Ok(agrupadas) => {
+                let _ = emisor.emit("pilas", EventoPilas { agrupadas });
+            }
+            Err(e) => eprintln!("no se pudieron agrupar las fotos en pilas: {e}"),
+        }
     });
+}
+
+/// Abre su propia conexión y busca los clips y las parejas pendientes.
+fn movimiento_pendiente(root: &Path) -> Result<LiveReport, String> {
+    let mut lib = Library::open(root).map_err(|e| e.to_string())?;
+    lib.live_pending().map_err(|e| e.to_string())
 }
 
 /// Abre su propia conexión y aplica la agrupación automática.
@@ -122,6 +141,28 @@ mod tests {
         assert_eq!(lib.stack_members(pila.id).unwrap().len(), 2);
         // Una segunda pasada no encuentra nada que hacer.
         assert_eq!(agrupar_pendientes(dir.path()).unwrap(), 0);
+    }
+
+    #[test]
+    fn la_pasada_de_movimiento_examina_lo_pendiente_con_su_conexion() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        let jpeg = include_bytes!("../../../../tests/fixtures/fecha-exif.jpg");
+        std::fs::write(dir.path().join("Originales/a.jpg"), jpeg).unwrap();
+        lib.connection()
+            .execute(
+                "INSERT INTO photos (rel_path, size_bytes, modified_at, imported_at)
+                 VALUES ('Originales/a.jpg', 1, 1, 0)",
+                [],
+            )
+            .unwrap();
+        drop(lib);
+        let informe = movimiento_pendiente(dir.path()).unwrap();
+        assert_eq!((informe.examinadas, informe.incrustadas), (1, 0));
+        // Ya examinada: la segunda pasada no hace nada.
+        assert_eq!(movimiento_pendiente(dir.path()).unwrap().examinadas, 0);
+        let json = serde_json::to_value(&informe).unwrap();
+        assert_eq!(json["emparejadas"], 0);
     }
 
     #[test]

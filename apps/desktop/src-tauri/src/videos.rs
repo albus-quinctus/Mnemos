@@ -94,7 +94,7 @@ fn sin_entorno_de_la_appimage(orden: &mut Command, var: impl Fn(&str) -> Option<
 }
 
 /// La orden de cada sistema para abrir un archivo con su programa.
-fn orden_abrir(ruta: &Path) -> Command {
+pub(crate) fn orden_abrir(ruta: &Path) -> Command {
     if cfg!(target_os = "windows") {
         // `start` es de `cmd`; el primer argumento entre comillas es el título.
         let mut orden = Command::new("cmd");
