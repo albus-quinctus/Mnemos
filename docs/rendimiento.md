@@ -198,3 +198,5 @@ Spec 023, tarea 5. 10 000 filas con 1 000 pilas de 2 a 4 fotos (2 999 fotos apil
 
 Explorar es lo más lento: con `Filter::cards()` en las colecciones pasó de 31–58 ms a unos 40–90 ms (`rendimiento_explorar`, que no tiene pilas), porque cada recuento y cada portada evalúan la subconsulta de tarjetas sobre toda la tabla. Sigue por debajo de 100 ms, pero es la medida con menos margen.
 
+
+Con `live_photo_id IS NULL` en todas las vistas y la colección «Con movimiento» (spec 025, tarea 5, 2026-12-07, una pasada en release): `rendimiento_pilas` da 0,1–3,8 ms en meses y primera página de cada vista, 15 ms la búsqueda «img», 17–21 ms álbumes, etiquetas y filtros y 65 ms Explorar; `rendimiento_explorar`, 84 ms (la colección nueva, 4 ms). Todo sigue por debajo de 100 ms.

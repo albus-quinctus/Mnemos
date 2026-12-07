@@ -1,5 +1,5 @@
 //! Colecciones automáticas de la pantalla Explorar (spec 021): vídeos,
-//! capturas de pantalla, panorámicas, editadas, RAW y añadidas recientemente.
+//! fotos con movimiento, capturas de pantalla, panorámicas, editadas, RAW y añadidas recientemente.
 //!
 //! Son vistas calculadas con columnas que ya existen: no guardan nada ni
 //! tocan archivos. Igual que Fotos, dejan fuera las archivadas y la Papelera.
@@ -14,6 +14,10 @@ pub enum Collection {
     /// `media_kind = 'video'` (spec 019).
     #[serde(rename = "videos")]
     Videos,
+    /// Fotos con movimiento (spec 025): con el clip incrustado (si el
+    /// usuario no lo separó) o con un vídeo emparejado.
+    #[serde(rename = "movimiento")]
+    Motion,
     /// Por el nombre del archivo: ver [`SCREENSHOT_PATTERNS`].
     #[serde(rename = "capturas")]
     Screenshots,
@@ -39,8 +43,9 @@ pub enum Collection {
 
 impl Collection {
     /// Todas, en el orden de la fila «Colecciones».
-    pub const ALL: [Collection; 6] = [
+    pub const ALL: [Collection; 7] = [
         Collection::Videos,
+        Collection::Motion,
         Collection::Screenshots,
         Collection::Panoramas,
         Collection::Edited,
@@ -94,6 +99,12 @@ impl Collection {
                 };
             }
             Collection::Videos => "media_kind = 'video'".to_owned(),
+            // Sin correlación con la fila: así vale también dentro de
+            // `Filter::cards`, y la subconsulta sigue el índice `photos_live`.
+            Collection::Motion => "media_kind = 'foto' AND \
+                 ((motion_length IS NOT NULL AND live_manual = 0) \
+                 OR id IN (SELECT live_photo_id FROM photos WHERE live_photo_id IS NOT NULL))"
+                .to_owned(),
             Collection::Screenshots => {
                 // Sacar el nombre del archivo en SQL es caro: primero se
                 // descartan las rutas que no contienen ningún patrón (un

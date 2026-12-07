@@ -23,6 +23,14 @@ export interface FotoCuadricula {
   duration_ms: number | null; // duración de un vídeo, si se conoce
   stack: InsigniaPila | null; // pila a la que representa la tarjeta (spec 023)
   verify_problem: "danada" | "falta" | null; // lo que encontró la última comprobación (spec 022)
+  live?: InsigniaMovimiento | null; // la foto se mueve (spec 025)
+}
+
+// Movimiento de una tarjeta (spec 025): clip incrustado o vídeo emparejado.
+// Refleja `mnemos_core::LiveBadge`.
+export interface InsigniaMovimiento {
+  kind: "incrustada" | "emparejada";
+  video_id: number | null;
 }
 
 // De dónde salió una pila (spec 023).
@@ -76,6 +84,7 @@ export type Vista =
 /** Colecciones automáticas de Explorar (spec 021). */
 export type Coleccion =
   | "videos"
+  | "movimiento" // fotos con movimiento (spec 025)
   | "capturas"
   | "panoramicas"
   | "editadas"

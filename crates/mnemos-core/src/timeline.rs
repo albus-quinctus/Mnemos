@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::collections::Collection;
 use crate::error::Result;
 use crate::library::Library;
+use crate::live::{LiveBadge, LiveKind};
 use crate::stacks::StackKind;
 
 /// Fotos por página como máximo, pida lo que pida la interfaz.
@@ -62,22 +63,25 @@ impl Default for Filter {
 
 impl Filter {
     /// Una tarjeta por pila: solo las portadas y las fotos sueltas (spec 023).
-    /// Para Fotos, Archivo y Papelera, donde cada foto va con su pila.
+    /// Para Fotos, Archivo y Papelera, donde cada foto va con su pila. Sin
+    /// los vídeos de las Live Photos, que van con su foto (spec 025).
     pub(crate) fn covers(mut self) -> Self {
-        self.sql.push_str(" AND stack_hidden = 0");
+        self.sql
+            .push_str(" AND stack_hidden = 0 AND live_photo_id IS NULL");
         self
     }
 
     /// Una tarjeta por pila con alguna foto que cumpla la condición: sale la
     /// portada de cada pila (o la foto suelta) si cumple cualquier miembro. La
     /// condición previa se evalúa sobre las fotos (`m`), así que sus columnas
-    /// van sin nombre de tabla y sus parámetros aparecen una sola vez.
+    /// van sin nombre de tabla y sus parámetros aparecen una sola vez. Como
+    /// en [`Filter::covers`], sin los vídeos de las Live Photos.
     pub(crate) fn cards(mut self) -> Self {
         // El `+` delante de `id` evita que SQLite parta de la lista y busque
         // cada foto por su id: así la consulta sigue el índice de la vista y
         // conserva el orden sin ordenar aparte.
         self.sql = format!(
-            " AND stack_hidden = 0 AND +id IN (SELECT coalesce(\
+            " AND stack_hidden = 0 AND live_photo_id IS NULL AND +id IN (SELECT coalesce(\
              (SELECT cover_id FROM stacks s WHERE s.id = m.stack_id), m.id) \
              FROM photos m WHERE 1 {})",
             self.sql
@@ -114,6 +118,9 @@ pub enum View {
     /// Una colección automática de Explorar, sin archivadas (spec 021).
     #[serde(rename = "coleccion")]
     Collection(Collection),
+    /// Las fotos de un lugar (spec 026), sin archivadas ni Papelera.
+    #[serde(rename = "lugar")]
+    Place(i64),
     /// Las fotos con fecha de captura en `[desde, hasta)`, sin archivadas: un
     /// recuerdo de Explorar (spec 021). `desde` y `hasta` son instantes (las
     /// medianoches del equipo) y se comparan con la hora local de captura
@@ -177,7 +184,7 @@ impl View {
             }
             View::Stack(stack) => {
                 return Filter {
-                    sql: " AND stack_id = ?".to_owned(),
+                    sql: " AND stack_id = ? AND live_photo_id IS NULL".to_owned(),
                     params: vec![Value::from(stack)],
                     order: DATE,
                     ascending: true,
@@ -198,6 +205,15 @@ impl View {
                 };
             }
             View::Collection(collection) => return collection.filter(),
+            View::Place(place) => {
+                return Filter {
+                    sql: " AND archived_at IS NULL AND trashed_at IS NULL AND place_id = ?"
+                        .to_owned(),
+                    params: vec![Value::from(place)],
+                    order: DATE,
+                    ascending: false,
+                };
+            }
             View::Range { desde, hasta } => {
                 return Filter {
                     sql:
@@ -265,6 +281,9 @@ pub struct GridPhoto {
     /// Lo que encontró la última comprobación de la biblioteca (spec 022):
     /// `"danada"`, `"falta"` o `None`.
     pub verify_problem: Option<String>,
+    /// La foto se mueve (spec 025): lleva un clip incrustado o un vídeo
+    /// emparejado. `None` en las demás y en las que el usuario separó.
+    pub live: Option<LiveBadge>,
 }
 
 /// La pila a la que representa una tarjeta: su número, cuántas fotos tiene y
@@ -346,7 +365,7 @@ impl Library {
             return Ok(empty());
         };
         let rest = Filter {
-            sql: " AND stack_id = ? AND stack_hidden = 1".to_owned(),
+            sql: " AND stack_id = ? AND stack_hidden = 1 AND live_photo_id IS NULL".to_owned(),
             params: vec![Value::from(stack)],
             order: DATE,
             ascending: true,
@@ -357,7 +376,8 @@ impl Library {
             Some(_) => self.page_where(&rest, None, limit),
             None => {
                 let first = Filter {
-                    sql: " AND stack_id = ? AND stack_hidden = 0".to_owned(),
+                    sql: " AND stack_id = ? AND stack_hidden = 0 AND live_photo_id IS NULL"
+                        .to_owned(),
                     params: vec![Value::from(stack)],
                     order: DATE,
                     ascending: true,
@@ -429,7 +449,9 @@ impl Library {
                     stack_id,
                     (SELECT count(*) FROM photos p WHERE p.stack_id = photos.stack_id),
                     (SELECT kind FROM stacks s WHERE s.id = photos.stack_id),
-                    verify_problem
+                    verify_problem,
+                    motion_length IS NOT NULL AND live_manual = 0,
+                    (SELECT v.id FROM photos v WHERE v.live_photo_id = photos.id LIMIT 1)
              FROM photos
              WHERE ({order}, id) {cmp} (?, ?) {}
              ORDER BY {order} {dir}, id {dir}
@@ -464,6 +486,14 @@ impl Library {
                     }
                     None => None,
                 };
+                let embedded: bool = r.get(19)?;
+                let video_id: Option<i64> = r.get(20)?;
+                let live = match (embedded, video_id) {
+                    (true, _) => Some(LiveKind::Embedded),
+                    (false, Some(_)) => Some(LiveKind::Paired),
+                    (false, None) => None,
+                }
+                .map(|kind| LiveBadge { kind, video_id });
                 let photo = GridPhoto {
                     id: r.get(0)?,
                     name: rel_path.rsplit('/').next().unwrap_or_default().to_owned(),
@@ -480,6 +510,7 @@ impl Library {
                     duration_ms: r.get(13)?,
                     stack,
                     verify_problem: r.get(18)?,
+                    live,
                 };
                 Ok((photo, hash.filter(|_| edit_version.is_some())))
             })?
