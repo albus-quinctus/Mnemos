@@ -10,11 +10,15 @@ use serde::Serialize;
 use crate::collections::Collection;
 use crate::error::Result;
 use crate::library::Library;
+use crate::places::PlaceCard;
 use crate::tags::Tag;
 use crate::timeline::View;
 
 /// Etiquetas como máximo en la fila «Tus etiquetas».
 pub const EXPLORE_TAGS: usize = 10;
+
+/// Lugares como máximo en la fila «Lugares».
+pub const EXPLORE_PLACES: usize = 12;
 
 /// Años hacia atrás que mira Recuerdos como mucho, aunque haya fotos más
 /// antiguas (o con una fecha absurda).
@@ -22,12 +26,16 @@ const MAX_YEARS: u32 = 150;
 
 /// Las tres filas de Explorar. Una fila vacía viene vacía: la interfaz no la
 /// enseña.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Explore {
     /// Del año más reciente al más antiguo.
     pub memories: Vec<Memory>,
     /// En el orden de [`Collection::ALL`], solo las que tienen algo.
     pub collections: Vec<CollectionCard>,
+    /// Los [`EXPLORE_PLACES`] lugares con más fotos (spec 026).
+    pub places: Vec<PlaceCard>,
+    /// Cuántos lugares con fotos hay en total, para la tarjeta «Ver todos».
+    pub places_total: u64,
     /// Las [`EXPLORE_TAGS`] etiquetas con más fotos.
     pub tags: Vec<Tag>,
     /// Cuántas etiquetas hay en total, para la tarjeta «Ver todas».
@@ -68,8 +76,9 @@ pub struct CollectionCard {
 }
 
 /// Fotos que cuentan para Recuerdos: con fecha de captura, sin archivadas ni
-/// Papelera.
-const MEMORY_BASE: &str = "taken_at IS NOT NULL AND archived_at IS NULL AND trashed_at IS NULL";
+/// Papelera ni los vídeos de las Live Photos (spec 025).
+const MEMORY_BASE: &str = "taken_at IS NOT NULL AND archived_at IS NULL AND trashed_at IS NULL \
+                           AND live_photo_id IS NULL";
 
 impl Library {
     /// Las filas de Explorar para el instante `hoy` (segundos Unix). Los días
@@ -81,9 +90,14 @@ impl Library {
         // Más fotos primero; a igualdad, el orden por nombre de `tags()`.
         tags.sort_by_key(|t| std::cmp::Reverse(t.photos));
         tags.truncate(EXPLORE_TAGS);
+        let mut places = self.places()?;
+        let places_total = places.len() as u64;
+        places.truncate(EXPLORE_PLACES);
         Ok(Explore {
             memories: self.memories(hoy)?,
             collections: self.collection_cards()?,
+            places,
+            places_total,
             tags,
             tags_total,
         })

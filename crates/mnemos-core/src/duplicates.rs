@@ -50,6 +50,9 @@ pub struct DuplicateCopy {
     /// `true` si la copia está en una pila (spec 023). Duplicados compara foto
     /// a foto aunque estén en pilas; solo lo avisa.
     pub in_stack: bool,
+    /// `true` si la copia es el vídeo de una Live Photo (spec 025): no sale
+    /// en las vistas, pero Duplicados la sigue comparando.
+    pub live_video: bool,
 }
 
 /// Fotos con la misma huella, por orden de llegada a la biblioteca. Ese orden
@@ -137,7 +140,7 @@ impl Library {
         let mut copies_stmt = self.conn.prepare(&format!(
             "SELECT id, rel_path, size_bytes, {DATE}, favorite, archived_at IS NOT NULL,
                     media_kind, duration_ms, strftime('%Y-%m-%d', {DATE}, 'unixepoch'),
-                    stack_id IS NOT NULL
+                    stack_id IS NOT NULL, live_photo_id IS NOT NULL
              FROM photos WHERE content_hash = ?1 AND trashed_at IS NULL
              ORDER BY imported_at, id"
         ))?;
@@ -157,6 +160,7 @@ impl Library {
                         media_kind: r.get(6)?,
                         duration_ms: r.get(7)?,
                         in_stack: r.get(9)?,
+                        live_video: r.get(10)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?
@@ -201,7 +205,7 @@ impl Library {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT id, rel_path, size_bytes, {DATE}, favorite, archived_at IS NOT NULL,
                     media_kind, duration_ms, strftime('%Y-%m-%d', {DATE}, 'unixepoch'),
-                    stack_id IS NOT NULL
+                    stack_id IS NOT NULL, live_photo_id IS NOT NULL
              FROM photos WHERE content_hash = ?1 AND id <> ?2
              ORDER BY imported_at, id"
         ))?;
@@ -219,6 +223,7 @@ impl Library {
                     media_kind: r.get(6)?,
                     duration_ms: r.get(7)?,
                     in_stack: r.get(9)?,
+                    live_video: r.get(10)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?
@@ -443,6 +448,34 @@ mod tests {
         let de_c = lib.identical_copies(c).unwrap();
         assert_eq!(de_c.len(), 2);
         assert!(de_c.iter().all(|x| x.in_stack));
+    }
+
+    #[test]
+    fn el_video_de_una_live_photo_sigue_en_duplicados_con_su_marca() {
+        let (dir, mut lib) = library();
+        let o = originals(&dir);
+        for rel in ["a/1.png", "b/2.png", "c/3.png"] {
+            write_png(&o.join(rel), 4, 4, b"igual");
+        }
+        lib.index().unwrap();
+        let (a, b) = (
+            id_of(&lib, "Originales/a/1.png"),
+            id_of(&lib, "Originales/b/2.png"),
+        );
+        // La b hace de vídeo emparejado de la a (spec 025).
+        lib.conn
+            .execute(
+                "UPDATE photos SET media_kind = 'video', live_photo_id = ?1 WHERE id = ?2",
+                [a, b],
+            )
+            .unwrap();
+        let grupos = all_groups(&lib, 10);
+        assert_eq!(grupos[0].copies.len(), 3);
+        for copia in &grupos[0].copies {
+            assert_eq!(copia.live_video, copia.id == b, "{}", copia.rel_path);
+        }
+        let de_a = lib.identical_copies(a).unwrap();
+        assert!(de_a.iter().any(|x| x.id == b && x.live_video));
     }
 
     #[test]
