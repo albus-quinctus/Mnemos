@@ -132,6 +132,14 @@ pub enum View {
     /// filtro de archivadas o Papelera: enseña todos los miembros.
     #[serde(rename = "pila")]
     Stack(i64),
+    /// Las fotos que están directamente en una carpeta de `Originales/` (spec
+    /// 028), por su id en `folders`; archivadas o no, como Álbumes.
+    #[serde(rename = "carpeta")]
+    Folder(i64),
+    /// Las fotos que estaban directamente en una carpeta del origen de una
+    /// importación (spec 028), por su id en `source_folders`; archivadas o no.
+    #[serde(rename = "carpeta_origen")]
+    SourceFolder(i64),
 }
 
 impl View {
@@ -180,6 +188,20 @@ impl View {
                     params: vec![Value::from(stack)],
                     order: DATE,
                     ascending: true,
+                };
+            }
+            View::Folder(folder) => {
+                return Filter {
+                    sql: " AND trashed_at IS NULL AND folder_id = ?".to_owned(),
+                    params: vec![Value::from(folder)],
+                    ..Filter::default()
+                };
+            }
+            View::SourceFolder(folder) => {
+                return Filter {
+                    sql: " AND trashed_at IS NULL AND source_folder_id = ?".to_owned(),
+                    params: vec![Value::from(folder)],
+                    ..Filter::default()
                 };
             }
             View::Collection(collection) => return collection.filter(),
