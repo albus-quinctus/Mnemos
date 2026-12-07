@@ -252,7 +252,7 @@ fn clean_keywords(raw: Vec<String>) -> Vec<String> {
 }
 
 /// Paquete XMP incrustado, según la firma del archivo.
-fn xmp_packet(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn xmp_packet(path: &Path) -> Option<Vec<u8>> {
     let file = File::open(path).ok()?;
     let mut reader = BufReader::new(file);
     let mut magic = [0u8; 12];
