@@ -20,6 +20,7 @@ mod files;
 pub mod filters;
 pub mod import;
 pub mod index;
+pub mod jobs;
 pub mod library;
 pub mod live;
 mod metadata;
@@ -52,6 +53,7 @@ pub use filters::{
 };
 pub use import::{ImportReport, Progreso};
 pub use index::{FileError, IndexReport};
+pub use jobs::{JobProgress, JobRun, JobStatus, JobStep, JobStop, MAX_ATTEMPTS};
 pub use library::{Library, LibraryInfo, MediaEdit, PhotoDetails, PhotoMedia};
 pub use live::{LiveBadge, LiveKind, LiveReport, LiveUndo, MotionMedia};
 pub use organize::{Movidas, Movimiento};
