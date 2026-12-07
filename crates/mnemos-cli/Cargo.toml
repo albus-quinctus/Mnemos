@@ -19,4 +19,5 @@ mnemos-core.workspace = true
 workspace = true
 
 [dev-dependencies]
+image.workspace = true
 tempfile.workspace = true
