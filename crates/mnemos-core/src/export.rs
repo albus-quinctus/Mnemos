@@ -6,7 +6,7 @@
 //! la receta se aplica al exportar, sobre el original leído.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -15,6 +15,7 @@ use crate::copies::copy_name;
 use crate::error::{Error, Result};
 use crate::files::hash_file;
 use crate::library::{Library, PhotoMedia};
+use crate::live::MotionMedia;
 
 /// Tamaño de la foto exportada. Con una edición a la vista, los dos tamaños
 /// salen con la edición aplicada.
@@ -33,10 +34,26 @@ pub enum ExportSize {
 
 impl Library {
     /// Exporta la foto `id` a la carpeta `dest_dir` y devuelve la ruta del
-    /// archivo creado.
-    pub fn export_photo(&self, id: i64, dest_dir: &Path, size: ExportSize) -> Result<PathBuf> {
+    /// archivo creado. Con `incluir_movimiento`, deja junto a ella su
+    /// movimiento (spec 025, ver [`export_motion`]).
+    pub fn export_photo(
+        &self,
+        id: i64,
+        dest_dir: &Path,
+        size: ExportSize,
+        incluir_movimiento: bool,
+    ) -> Result<PathBuf> {
         let media = self.photo_media(id)?.ok_or(Error::PhotoNotFound(id))?;
-        export(&self.root, &media, dest_dir, size)
+        let motion = if incluir_movimiento {
+            self.motion_media(id)?
+        } else {
+            None
+        };
+        let path = export(&self.root, &media, dest_dir, size)?;
+        if let Some(motion) = &motion {
+            export_motion(&self.root, &media, motion, dest_dir)?;
+        }
+        Ok(path)
     }
 
     /// «Guardar como…» de la foto `id` en `dest_file` (ver
@@ -97,6 +114,74 @@ pub fn export(
             })
         }
     }
+}
+
+/// Exporta a `dest_dir` el movimiento (spec 025) de la foto `media` y
+/// devuelve la ruta del archivo creado. El vídeo emparejado sale como
+/// cualquier vídeo, con su nombre; el clip incrustado se copia por trozos del
+/// original a un archivo nuevo `<nombre de la foto>.mp4` (o `.mov` si su
+/// contenedor es QuickTime). Mismas reglas que [`export`]: nunca dentro de la
+/// biblioteca, nunca encima de otro archivo y el original solo se lee.
+pub fn export_motion(
+    root: &Path,
+    media: &PhotoMedia,
+    motion: &MotionMedia,
+    dest_dir: &Path,
+) -> Result<PathBuf> {
+    match motion {
+        MotionMedia::Video { rel_path, .. } => {
+            let video = PhotoMedia {
+                rel_path: rel_path.clone(),
+                content_hash: None,
+                orientation: 1,
+                edit: None,
+            };
+            export(root, &video, dest_dir, ExportSize::Original)
+        }
+        &MotionMedia::Clip { offset, length } => {
+            if inside(root, dest_dir)? {
+                return Err(Error::DestinationInsideLibrary(dest_dir.to_owned()));
+            }
+            let src = media.rel_path.to_path(root);
+            let name = src
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| Error::NonUtf8Path(src.clone()))?;
+            if !src.is_file() {
+                return Err(Error::OriginalMissing(media.rel_path.to_string()));
+            }
+            let mut file = File::open(&src)?;
+            let len = file.metadata()?.len();
+            if offset.checked_add(length).is_none_or(|end| end > len) {
+                return Err(Error::CopyMismatch(src));
+            }
+            let (hash, quicktime) = hash_window(&mut file, offset, length)?;
+            let ext = if quicktime { "mov" } else { "mp4" };
+            let modified = fs::metadata(&src)?.modified()?;
+            let dest = write_new(dest_dir, &format!("{}.{ext}", stem_of(name)), |out| {
+                file.seek(SeekFrom::Start(offset))?;
+                io::copy(&mut (&mut file).take(length), out)?;
+                out.set_modified(modified)?;
+                Ok(())
+            })?;
+            verify(dest, &hash, &src)
+        }
+    }
+}
+
+/// Huella BLAKE3 de `length` bytes desde `offset` y si la marca de su `ftyp`
+/// es la de QuickTime (`qt  `).
+fn hash_window(file: &mut File, offset: u64, length: u64) -> io::Result<(String, bool)> {
+    file.seek(SeekFrom::Start(offset))?;
+    let mut head = [0u8; 12];
+    let quicktime = length >= 12
+        && file.read_exact(&mut head).is_ok()
+        && &head[4..8] == b"ftyp"
+        && &head[8..12] == b"qt  ";
+    file.seek(SeekFrom::Start(offset))?;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update_reader(file.take(length))?;
+    Ok((hasher.finalize().to_hex().to_string(), quicktime))
 }
 
 /// «Guardar como…» (spec 020): guarda la foto `media` en el archivo
@@ -404,7 +489,7 @@ mod tests {
         let antes = snapshot(&s);
         let out = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Original)
+            .export_photo(s.id, &s.dest, ExportSize::Original, false)
             .unwrap();
         assert_eq!(out, s.dest.join("Ruta del Cares.jpg"));
         let original = s.lib.root().join("Originales/Ruta del Cares.jpg");
@@ -431,7 +516,7 @@ mod tests {
         let antes = snapshot(&s);
         let out = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Reduced)
+            .export_photo(s.id, &s.dest, ExportSize::Reduced, false)
             .unwrap();
         assert_eq!(out, s.dest.join("grande.jpg"));
         let bytes = fs::read(&out).unwrap();
@@ -452,11 +537,11 @@ mod tests {
         fs::write(s.dest.join("a.jpg"), b"mio").unwrap();
         let primera = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Original)
+            .export_photo(s.id, &s.dest, ExportSize::Original, false)
             .unwrap();
         let segunda = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Reduced)
+            .export_photo(s.id, &s.dest, ExportSize::Reduced, false)
             .unwrap();
         assert_eq!(primera, s.dest.join("a (1).jpg"));
         assert_eq!(segunda, s.dest.join("a (2).jpg"));
@@ -473,7 +558,7 @@ mod tests {
         ] {
             let err = s
                 .lib
-                .export_photo(s.id, &dest, ExportSize::Original)
+                .export_photo(s.id, &dest, ExportSize::Original, false)
                 .unwrap_err();
             assert!(
                 matches!(err, Error::DestinationInsideLibrary(_)),
@@ -495,13 +580,13 @@ mod tests {
         let antes = snapshot(&s);
         let err = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Reduced)
+            .export_photo(s.id, &s.dest, ExportSize::Reduced, false)
             .unwrap_err();
         assert!(matches!(err, Error::VideoNotReducible(_)), "{err}");
         assert_eq!(fs::read_dir(&s.dest).unwrap().count(), 0);
         let out = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Original)
+            .export_photo(s.id, &s.dest, ExportSize::Original, false)
             .unwrap();
         assert_eq!(out, s.dest.join("VID_0001.mp4"));
         assert_eq!(fs::read(out).unwrap(), video);
@@ -515,13 +600,13 @@ mod tests {
         });
         let err = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Reduced)
+            .export_photo(s.id, &s.dest, ExportSize::Reduced, false)
             .unwrap_err();
         assert!(matches!(err, Error::CannotReduce(_)), "{err}");
         assert_eq!(fs::read_dir(&s.dest).unwrap().count(), 0);
         let out = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Original)
+            .export_photo(s.id, &s.dest, ExportSize::Original, false)
             .unwrap();
         assert_eq!(fs::read(out).unwrap(), b"no es un heic de verdad");
     }
@@ -532,12 +617,12 @@ mod tests {
         fs::remove_file(s.lib.root().join("Originales/a.jpg")).unwrap();
         let err = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Original)
+            .export_photo(s.id, &s.dest, ExportSize::Original, false)
             .unwrap_err();
         assert!(matches!(err, Error::OriginalMissing(_)), "{err}");
         let err = s
             .lib
-            .export_photo(999, &s.dest, ExportSize::Original)
+            .export_photo(999, &s.dest, ExportSize::Original, false)
             .unwrap_err();
         assert!(matches!(err, Error::PhotoNotFound(999)), "{err}");
         assert_eq!(fs::read_dir(&s.dest).unwrap().count(), 0);
@@ -566,7 +651,7 @@ mod tests {
         let antes = snapshot(&s);
         let out = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Original)
+            .export_photo(s.id, &s.dest, ExportSize::Original, false)
             .unwrap();
         assert_eq!(out, s.dest.join("Picos.jpg"));
         let bytes = fs::read(&out).unwrap();
@@ -596,7 +681,7 @@ mod tests {
         let antes = snapshot(&s);
         let out = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Reduced)
+            .export_photo(s.id, &s.dest, ExportSize::Reduced, false)
             .unwrap();
         assert_eq!(out, s.dest.join("panoramica.jpg"));
         let bytes = fs::read(&out).unwrap();
@@ -621,7 +706,7 @@ mod tests {
         s.lib.save_edit(s.id, geometry(180, None)).unwrap();
         let out = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Original)
+            .export_photo(s.id, &s.dest, ExportSize::Original, false)
             .unwrap();
         assert_eq!(out, s.dest.join("captura.png"));
         let img = image::open(&out).unwrap();
@@ -636,7 +721,7 @@ mod tests {
         s.lib.set_edit_version(s.id, None).unwrap();
         let out = s
             .lib
-            .export_photo(s.id, &s.dest, ExportSize::Original)
+            .export_photo(s.id, &s.dest, ExportSize::Original, false)
             .unwrap();
         assert_eq!(
             fs::read(out).unwrap(),
