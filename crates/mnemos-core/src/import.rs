@@ -34,6 +34,10 @@ pub struct ImportReport {
     /// Fotos que ya estaban en la biblioteca, pero solo en la Papelera (spec
     /// 015): no entran otra vez. No cuentan en `duplicates`.
     pub in_trash: u64,
+    /// Fotos con un clip incrustado entre lo copiado (spec 025).
+    pub movimiento: u64,
+    /// Live Photos emparejadas tras copiar (spec 025).
+    pub live_photos: u64,
     pub errors: Vec<FileError>,
     /// Si se paró a petición del usuario. Lo ya copiado se conserva.
     pub cancelled: bool,
@@ -115,6 +119,11 @@ impl Library {
                 &report,
             );
         }
+        // Fotos con movimiento y Live Photos (spec 025), antes de las pilas
+        // para que el vídeo de una Live Photo no cuente como vídeo suelto.
+        let live = self.live_pending()?;
+        report.movimiento = live.incrustadas as u64;
+        report.live_photos = live.emparejadas as u64;
         // Lo copiado se apila solo, si toca (spec 023).
         self.auto_stack_pending()?;
         Ok(report)

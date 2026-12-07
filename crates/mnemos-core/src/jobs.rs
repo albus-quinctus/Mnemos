@@ -89,7 +89,6 @@ pub(crate) struct Job {
 
 /// Hasta `limit` trabajos no fallidos del paso con `photo_id` mayor que
 /// `after`, por `photo_id`, con la ruta relativa de su foto.
-#[allow(dead_code)] // Lo usa el paso 'lugar' (spec 026, tarea 4).
 pub(crate) fn take_jobs(
     conn: &Connection,
     step: JobStep,
@@ -113,7 +112,6 @@ pub(crate) fn take_jobs(
 }
 
 /// Quita el trabajo de la cola: terminó bien.
-#[allow(dead_code)] // Lo usa el paso 'lugar' (spec 026, tarea 4).
 pub(crate) fn complete_job(conn: &Connection, step: JobStep, photo_id: i64) -> Result<()> {
     conn.execute(
         "DELETE FROM photo_jobs WHERE photo_id = ?1 AND step = ?2",
@@ -124,7 +122,6 @@ pub(crate) fn complete_job(conn: &Connection, step: JobStep, photo_id: i64) -> R
 
 /// Cuenta un intento fallido y guarda el error. Al llegar a
 /// [`MAX_ATTEMPTS`] el trabajo queda fallido.
-#[allow(dead_code)] // Lo usa el paso 'lugar' (spec 026, tarea 4).
 pub(crate) fn fail_job(conn: &Connection, step: JobStep, photo_id: i64, error: &str) -> Result<()> {
     conn.execute(
         "UPDATE photo_jobs
@@ -193,7 +190,6 @@ fn library_present(root: &Path) -> bool {
 ///
 /// Se para con [`JobStop::Cancelled`] cuando `cancel` es true; se mira antes
 /// de cada trabajo y lo ya hecho en la tanda se guarda.
-#[allow(dead_code)] // Lo usa el paso 'lugar' (spec 026, tarea 4).
 pub(crate) fn run_jobs<W, P>(
     lib: &mut Library,
     step: JobStep,

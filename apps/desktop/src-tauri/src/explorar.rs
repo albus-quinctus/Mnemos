@@ -45,7 +45,14 @@ mod tests {
         };
         assert_eq!(
             claves(&json),
-            ["collections", "memories", "tags", "tags_total"]
+            [
+                "collections",
+                "memories",
+                "places",
+                "places_total",
+                "tags",
+                "tags_total"
+            ]
         );
         assert_eq!(
             claves(&json["memories"][0]),
@@ -69,6 +76,8 @@ mod tests {
                 "photos"
             ]
         );
+        assert_eq!(json["places"], serde_json::json!([]));
+        assert_eq!(json["places_total"], 0);
         assert_eq!(json["collections"][0]["collection"], "videos");
         assert_eq!(json["collections"][1]["collection"], "recientes");
     }
