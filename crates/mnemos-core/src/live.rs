@@ -214,6 +214,20 @@ impl Library {
         embedded_clip(&self.conn, id)
     }
 
+    /// Instante del clip incrustado de la foto `id` que coincide con la foto,
+    /// en microsegundos (`MotionPhotoPresentationTimestampUs`), si se sabe.
+    pub fn motion_frame_us(&self, id: i64) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT motion_frame_us FROM photos WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     /// El vídeo emparejado de la foto `id` (su id y su ruta), si lo tiene.
     pub fn paired_video(&self, id: i64) -> Result<Option<(i64, RelPath)>> {
         let row: Option<(i64, String)> = self
