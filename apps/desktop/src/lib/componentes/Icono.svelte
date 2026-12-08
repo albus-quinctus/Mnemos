@@ -51,6 +51,9 @@
     pila: "M4 10h16v10H4zM6 6.5h12M8.5 3h7",
     desapilar: "M3 3h8v8H3zM13 13h8v8h-8zM15 6h3v3M9 18H6v-3",
     base: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+    // Fotos con movimiento (spec 025): círculos concéntricos, el de fuera de puntos.
+    movimiento:
+      "M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM21.5 12.0h.01M20.8 15.6h.01M18.7 18.7h.01M15.6 20.8h.01M12.0 21.5h.01M8.4 20.8h.01M5.3 18.7h.01M3.2 15.6h.01M2.5 12.0h.01M3.2 8.4h.01M5.3 5.3h.01M8.4 3.2h.01M12.0 2.5h.01M15.6 3.2h.01M18.7 5.3h.01M20.8 8.4h.01",
     aviso: "M12 4 2.5 20h19L12 4Zm0 6v4.5m0 2.5h.01",
   } as const;
 

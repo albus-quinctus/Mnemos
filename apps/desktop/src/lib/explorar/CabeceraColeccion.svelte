@@ -43,14 +43,14 @@
     }
   }
 
-  const subtitulo = $derived(
-    [
-      total === null ? null : bytes === null ? textoElementos(total) : textoGrandes(total, bytes),
-      abierto.detalle ?? null,
-    ]
-      .filter((t) => t !== null)
-      .join(" · "),
-  );
+  const subtitulo = $derived.by(() => {
+    const cuenta =
+      total === null ? null : bytes === null ? textoElementos(total) : textoGrandes(total, bytes);
+    const partes = abierto.detalleDelante
+      ? [abierto.detalle ?? null, cuenta]
+      : [cuenta, abierto.detalle ?? null];
+    return partes.filter((t) => t !== null).join(" · ");
+  });
 </script>
 
 <header class="cabecera">

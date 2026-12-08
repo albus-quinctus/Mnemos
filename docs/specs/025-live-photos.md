@@ -342,10 +342,12 @@ CREATE INDEX photos_live_content ON photos (live_content_id)
        `incluir_movimiento`; pruebas de cada fila de la tabla.
 7. [ ] Tauri: protocolo `movimiento/<id>` con `Range`, comandos, pasada
        pendiente al abrir, `incluir_movimiento`; pruebas.
-8. [ ] Interfaz: insignia en la cuadrícula, botón y reproducción en el visor
-       (ratón y `Espacio`), «No se puede reproducir»; pruebas.
-9. [ ] Interfaz: línea en Detalles con Separar y deshacer, casilla en
-       exportar, colección en Explorar; pruebas.
+8. [x] Interfaz: insignia en la cuadrícula, botón y reproducción en el visor
+       (ratón y `Espacio`), «No se puede reproducir»; pruebas. (Hecho: la
+       cuadrícula se recarga con el evento `movimiento`.)
+9. [x] Interfaz: línea en Detalles con Separar y deshacer, casilla en
+       exportar, colección en Explorar; pruebas. (Hecho: en la selección, la
+       casilla sale si alguna foto cargada en la cuadrícula tiene movimiento.)
 10. [ ] `tests/originales_intactos.rs` y sección «Fotos con movimiento» en
         `docs/arquitectura.md`.
 11. [ ] Probarlo en la app real con el Takeout del disco (Paulo): `mnemos
