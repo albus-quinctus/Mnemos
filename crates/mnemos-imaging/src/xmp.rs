@@ -64,13 +64,7 @@ pub fn read_xmp(path: &Path) -> Option<XmpData> {
 /// Contenido de un archivo `.xmp` suelto, o `None` si no existe, es mayor que
 /// [`XMP_MAX_BYTES`] o está mal formado. Solo lee el archivo.
 pub fn read_xmp_sidecar(path: &Path) -> Option<XmpData> {
-    let file = File::open(path).ok()?;
-    if file.metadata().ok()?.len() > XMP_MAX_BYTES {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(XMP_MAX_BYTES).read_to_end(&mut bytes).ok()?;
-    parse_xmp(&bytes)
+    parse_xmp(&crate::read_regular_limited(path, XMP_MAX_BYTES).ok()?)
 }
 
 /// Interpreta un paquete XMP. `None` si está mal formado o no trae nada útil.
