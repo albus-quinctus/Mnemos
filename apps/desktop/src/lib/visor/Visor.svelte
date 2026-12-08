@@ -29,6 +29,8 @@
     type DatosMovimiento,
     type DatosVideo,
     type Detalles,
+    type Lugar,
+    lugarDeFoto,
     type Ediciones,
     type Alcance,
     type FotoCuadricula,
@@ -55,7 +57,8 @@
   import { lineaCompartida } from "$lib/editor/compartida";
   import Editor from "$lib/editor/Editor.svelte";
   import EtiquetasFoto from "$lib/etiquetas/EtiquetasFoto.svelte";
-  import { abrirEtiqueta, abrirPila } from "$lib/navegacion.svelte";
+  import { abrirEtiqueta, abrirLugar, abrirPila } from "$lib/navegacion.svelte";
+  import { lugarCompleto } from "$lib/explorar/explorar";
   import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "$lib/media";
   import {
     exportarMovimiento,
@@ -466,6 +469,13 @@
     onCerrar();
     abrirEtiqueta(id);
   }
+  // Lugar de la foto (spec 026): pulsarlo abre sus fotos en Explorar.
+  let lugarInfo = $state<Lugar | null>(null);
+
+  function abrirLugarDesdeVisor(lugar: Lugar) {
+    onCerrar();
+    abrirLugar(lugar);
+  }
   let info = $state<Detalles | null>(null);
   let camaraInfo = $state<Camara | null>(null);
   let videoInfo = $state<DatosVideo | null>(null);
@@ -522,6 +532,13 @@
       })
       .catch(() => {
         if (vigente) edicionesInfo = null;
+      });
+    lugarDeFoto(id)
+      .then((l) => {
+        if (vigente) lugarInfo = l;
+      })
+      .catch(() => {
+        if (vigente) lugarInfo = null;
       });
     videoInfo = null;
     if (foto.media_kind === "video") {
@@ -1330,6 +1347,15 @@
             {/if}
             {#if errorFecha}<span class="error-fecha" role="alert">{errorFecha}</span>{/if}
           </dd>
+          {#if lugarInfo}
+            {@const lugar = lugarInfo}
+            <dt>Lugar</dt>
+            <dd>
+              <button type="button" class="texto lugar" onclick={() => abrirLugarDesdeVisor(lugar)}>
+                {lugarCompleto(lugar)}
+              </button>
+            </dd>
+          {/if}
           <dt>Modificada</dt>
           <dd>{fecha(info.modified_at)}</dd>
           <dt>Formato</dt>
@@ -1546,6 +1572,12 @@
     text-decoration: underline;
     text-underline-offset: 3px;
     cursor: pointer;
+  }
+
+  .texto.lugar {
+    padding: 0;
+    font-size: inherit;
+    text-align: left;
   }
 
   .texto.principal {

@@ -5,17 +5,26 @@
   import type { Recuerdo, TarjetaColeccion } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
   import { miniaturaUrl } from "$lib/media";
-  import { abrirEnExplorar, abrirEtiqueta, irA } from "$lib/navegacion.svelte";
+  import { abrirEnExplorar, abrirEtiqueta, abrirLugar, abrirTodosLosLugares, irA } from "$lib/navegacion.svelte";
   import { textoEtiquetas, textoFotos } from "$lib/etiquetas/etiquetas";
   import { duracion } from "$lib/visor/formato";
   import {
     COLECCIONES,
+    avisoBuscandoLugares,
     haceAnios,
+    textoLugares,
     textoElementos,
     textoRango,
     ultimaImportacion,
   } from "./explorar";
-  import { cargarExplorar, estadoExplorar, sinFilas } from "./estado.svelte";
+  import {
+    cargarExplorar,
+    cargarTrabajos,
+    estadoExplorar,
+    sinFilas,
+    trabajosLugar,
+  } from "./estado.svelte";
+  import TarjetaLugar from "./TarjetaLugar.svelte";
   import Tira from "./Tira.svelte";
 
   let { version = 0 }: { version?: number } = $props();
@@ -28,7 +37,10 @@
   $effect(() => {
     void version;
     cargarExplorar();
+    cargarTrabajos();
   });
+
+  const buscando = $derived(trabajosLugar.total > 0);
 
   function abrirRecuerdo(r: Recuerdo) {
     abrirEnExplorar({
@@ -55,7 +67,7 @@
 
   {#if estadoExplorar.error}
     <p class="error" role="alert">{estadoExplorar.error}</p>
-  {:else if estadoExplorar.datos && sinFilas(estadoExplorar.datos)}
+  {:else if estadoExplorar.datos && sinFilas(estadoExplorar.datos) && !buscando}
     <div class="vacio">
       <div class="circulo"><Icono nombre="explorar" tamano={34} grosor={1.5} /></div>
       <h2>Aún no hay nada que explorar</h2>
@@ -123,6 +135,29 @@
             </button>
           </li>
         {/each}
+      </Tira>
+    {/if}
+
+    {#if datos.places.length > 0 || buscando}
+      <Tira
+        titulo="Lugares"
+        aviso={buscando ? avisoBuscandoLugares(trabajosLugar.hechos, trabajosLugar.total) : undefined}
+      >
+        {#each datos.places as t (t.place.id)}
+          <li><TarjetaLugar tarjeta={t} onAbrir={(x) => abrirLugar(x.place)} /></li>
+        {/each}
+        {#if datos.places_total > datos.places.length}
+          <li>
+            <button type="button" class="tarjeta ver-todas" onclick={abrirTodosLosLugares}>
+              <span class="portada">
+                <Icono nombre="explorar" tamano={36} grosor={1.5} />
+                <span>Ver todos</span>
+              </span>
+              <span class="nombre">&nbsp;</span>
+              <span class="numero">{textoLugares(datos.places_total)}</span>
+            </button>
+          </li>
+        {/if}
       </Tira>
     {/if}
 
