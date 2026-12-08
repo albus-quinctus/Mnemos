@@ -66,6 +66,17 @@ vaciar la Papelera), y todo funciona sin conexión y sin cuentas.
   (`F5`), vista por carpetas de la biblioteca y de origen, y colección
   «Archivos grandes».
 
+### Seguridad
+
+- Vaciar la Papelera, las miniaturas y las ediciones comprueban la huella de
+  cada foto antes de construir una ruta: una base de datos manipulada ya no
+  puede borrar ni escribir archivos fuera de la biblioteca (S-02, #232).
+- En Windows, «Abrir con otra aplicación» ya no pasa por `cmd`: un nombre de
+  archivo con `&` o `|` no puede ejecutar órdenes (S-01, #233).
+- Dependencias al día, con arreglos de seguridad en el lector EXIF
+  (`kamadak-exif`) y en SvelteKit (#234).
+- Revisión completa en `docs/seguridad/2026-12-revision-0.5.md`.
+
 ### Pendiente y problemas conocidos
 
 - **Sin probar todavía en el equipo real** (disco y app de escritorio del
