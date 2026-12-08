@@ -163,7 +163,7 @@ pub fn abrir_movimiento_fuera(id: i64, estado: State<'_, OpenLibrary>) -> Result
             ruta
         }
     };
-    orden_abrir(&ruta)
+    orden_abrir(&ruta)?
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("no se puede abrir el vídeo: {e}"))

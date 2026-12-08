@@ -38,7 +38,7 @@ pub fn abrir_con_otra_aplicacion(id: i64, estado: State<'_, OpenLibrary>) -> Res
     if !ruta.is_file() {
         return Err("el archivo no está en el disco".into());
     }
-    orden_abrir(&ruta)
+    orden_abrir(&ruta)?
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("no se puede abrir el vídeo: {e}"))
@@ -74,6 +74,7 @@ const LISTAS_DE_RUTAS: &[&str] = &["PATH", "XDG_DATA_DIRS"];
 /// Si MNEMOS corre desde una AppImage (`APPDIR`), deja al programa externo sin
 /// el entorno de la AppImage: quita sus variables y, de las listas de rutas,
 /// solo las entradas que cuelgan de ella. Fuera de una AppImage no toca nada.
+#[cfg_attr(windows, allow(dead_code))]
 fn sin_entorno_de_la_appimage(orden: &mut Command, var: impl Fn(&str) -> Option<OsString>) {
     let Some(appdir) = var("APPDIR").filter(|v| !v.is_empty()) else {
         return;
@@ -93,14 +94,20 @@ fn sin_entorno_de_la_appimage(orden: &mut Command, var: impl Fn(&str) -> Option<
     }
 }
 
-/// La orden de cada sistema para abrir un archivo con su programa.
-pub(crate) fn orden_abrir(ruta: &Path) -> Command {
-    if cfg!(target_os = "windows") {
-        // `start` es de `cmd`; el primer argumento entre comillas es el título.
-        let mut orden = Command::new("cmd");
-        orden.args(["/C", "start", ""]).arg(ruta);
+/// La orden de cada sistema para abrir un archivo con su programa. Falla si
+/// la ruta no se puede pasar con seguridad (ver [`orden_windows`]).
+pub(crate) fn orden_abrir(ruta: &Path) -> Result<Command, String> {
+    #[cfg(windows)]
+    let orden = {
+        use std::os::windows::process::CommandExt;
+        let (programa, argumento) = orden_windows(ruta)?;
+        let mut orden = Command::new(programa);
+        // Sin el entrecomillado de std: el argumento ya va entre comillas.
+        orden.raw_arg(argumento);
         orden
-    } else if cfg!(target_os = "macos") {
+    };
+    #[cfg(not(windows))]
+    let orden = if cfg!(target_os = "macos") {
         let mut orden = Command::new("open");
         orden.arg(ruta);
         orden
@@ -109,7 +116,33 @@ pub(crate) fn orden_abrir(ruta: &Path) -> Command {
         orden.arg(ruta);
         sin_entorno_de_la_appimage(&mut orden, |n| std::env::var_os(n));
         orden
+    };
+    Ok(orden)
+}
+
+/// Programa y argumento (tal cual, ya entrecomillado) para abrir `ruta` en
+/// Windows con su programa predeterminado.
+///
+/// No pasa por `cmd /C start`: `cmd` interpreta `&`, `|`, `^` o `%` de un
+/// nombre de archivo y ejecutaría órdenes (S-01). `explorer` abre el archivo
+/// con su asociación, como un doble clic, y no interpreta esos caracteres.
+/// La ruta va siempre entre comillas para que `explorer` no la parta en las
+/// comas ni lea parte del nombre como una opción suya. En Windows un nombre
+/// no puede llevar `"`, así que una ruta con comillas o caracteres de control
+/// es sospechosa y se rechaza.
+#[cfg(any(windows, test))]
+fn orden_windows(ruta: &Path) -> Result<(&'static str, OsString), String> {
+    if ruta
+        .to_string_lossy()
+        .chars()
+        .any(|c| c == '"' || c.is_control())
+    {
+        return Err("la ruta del vídeo tiene caracteres que no se pueden abrir".into());
     }
+    let mut argumento = OsString::from("\"");
+    argumento.push(ruta);
+    argumento.push("\"");
+    Ok(("explorer", argumento))
 }
 
 #[cfg(test)]
@@ -161,8 +194,60 @@ mod tests {
     #[test]
     fn la_ruta_va_como_un_solo_argumento() {
         let ruta = Path::new("/media/FOTOS/Originales/2019/05/VID con espacios & ñ.mp4");
-        let orden = orden_abrir(ruta);
+        let orden = orden_abrir(ruta).unwrap();
         let args: Vec<_> = orden.get_args().collect();
-        assert_eq!(args.last().copied(), Some(ruta.as_os_str()));
+        let esperado = if cfg!(windows) {
+            orden_windows(ruta).unwrap().1
+        } else {
+            ruta.as_os_str().to_owned()
+        };
+        assert_eq!(args, [esperado.as_os_str()]);
+    }
+
+    /// El interior del argumento si es la ruta entera entre comillas y sin
+    /// más comillas dentro: así ningún carácter del nombre queda fuera.
+    fn entre_comillas(argumento: &OsStr) -> Option<&str> {
+        let interior = argumento.to_str()?.strip_prefix('"')?.strip_suffix('"')?;
+        (!interior.contains('"')).then_some(interior)
+    }
+
+    #[test]
+    fn en_windows_no_se_pasa_por_cmd() {
+        let ruta = r"C:\MNEMOS\Originales\2026\12\x&calc&.mp4";
+        let (programa, argumento) = orden_windows(Path::new(ruta)).unwrap();
+        assert_eq!(programa, "explorer");
+        assert!(!programa.to_ascii_lowercase().contains("cmd"));
+        assert_eq!(entre_comillas(&argumento), Some(ruta));
+    }
+
+    #[test]
+    fn en_windows_los_metacaracteres_quedan_dentro_de_las_comillas() {
+        for nombre in ["a|b.mp4", "a^b.mp4", "%COMSPEC%.mp4", "a(b).mp4", "a,b.mp4"] {
+            let ruta = format!(r"E:\MNEMOS\Originales\2026\12\{nombre}");
+            let (_, argumento) = orden_windows(Path::new(&ruta)).unwrap();
+            assert_eq!(entre_comillas(&argumento), Some(ruta.as_str()), "{nombre}");
+        }
+    }
+
+    #[test]
+    fn en_windows_se_rechazan_rutas_con_comillas_o_caracteres_de_control() {
+        for ruta in [
+            r#"C:\MNEMOS\Originales\x" & calc & ".mp4"#,
+            "C:\\MNEMOS\\Originales\\x\ny.mp4",
+            "C:\\MNEMOS\\Originales\\x\u{0}y.mp4",
+        ] {
+            assert!(orden_windows(Path::new(ruta)).is_err(), "{ruta:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn en_windows_la_orden_es_explorer() {
+        let ruta = Path::new(r"C:\MNEMOS\Originales\2026\12\x&calc&.mp4");
+        let orden = orden_abrir(ruta).unwrap();
+        assert_eq!(orden.get_program(), OsStr::new("explorer"));
+        let args: Vec<_> = orden.get_args().collect();
+        assert_eq!(args.len(), 1);
+        assert_eq!(entre_comillas(args[0]), ruta.to_str());
     }
 }
