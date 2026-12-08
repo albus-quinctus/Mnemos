@@ -158,6 +158,31 @@ describe("visibles", () => {
   });
 });
 
+describe("tramos de Archivos grandes (spec 028)", () => {
+  // Tres tramos cortos que, sin la opción, cabrían juntos en una fila.
+  const tramo = (id: number, t: string): FotoCuadricula => ({ ...foto(id, "2026-10-20"), month: t, day: t });
+  const fotos = [tramo(1, "t3"), tramo(2, "t2"), tramo(3, "t2"), tramo(4, "t1")];
+  const ancho = { ...op, ancho: 1400 };
+
+  it("sin la opción, los grupos cortos comparten fila", () => {
+    const { bloques } = disponer(mesesDe(fotos), fotos, ancho);
+    expect(filas(bloques)).toHaveLength(1);
+  });
+
+  it("cada tramo empieza en una fila nueva con su título a la izquierda", () => {
+    const { bloques, marcas } = disponer(mesesDe(fotos), fotos, { ...ancho, grupoEnFilaNueva: true });
+    const fs = filas(bloques);
+    expect(fs.map((f) => f.titulos)).toEqual([
+      [{ dia: "t3", x: 0 }],
+      [{ dia: "t2", x: 0 }],
+      [{ dia: "t1", x: 0 }],
+    ]);
+    expect(fs.map((f) => f.celdas.length)).toEqual([1, 2, 1]);
+    for (let n = 1; n < fs.length; n++) expect(fs[n].y).toBeGreaterThan(fs[n - 1].y);
+    expect(marcas.map((m) => m.mes)).toEqual(["t3", "t2", "t1"]);
+  });
+});
+
 describe("nombres", () => {
   it("escribe el mes en español con mayúscula", () => {
     expect(nombreMes("2026-10")).toBe("Octubre de 2026");

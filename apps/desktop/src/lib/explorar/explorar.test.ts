@@ -9,9 +9,13 @@ import {
   subtituloLugar,
   textoLugares,
   esVistaExplorar,
+  etiquetaTamano,
   haceAnios,
   importadasEl,
+  nombreTramo,
+  textoArchivos,
   textoElementos,
+  textoGrandes,
   textoRango,
   ultimaImportacion,
 } from "./explorar";
@@ -61,6 +65,26 @@ describe("textos de Explorar", () => {
     expect(esVistaExplorar({ rango: { desde: 1, hasta: 2 } })).toBe(true);
     expect(esVistaExplorar({ coleccion: "raw" })).toBe(true);
     expect(esVistaExplorar({ etiqueta: 1 })).toBe(false);
+  });
+});
+
+describe("Archivos grandes (spec 028)", () => {
+  it("cuenta archivos y suma su tamaño", () => {
+    expect(textoArchivos(1)).toBe("1 archivo");
+    expect(textoArchivos(86)).toBe("86 archivos");
+    expect(textoGrandes(86, 23_400_000_000)).toBe("86 archivos · 23,4 GB");
+  });
+
+  it("nombra cada tramo", () => {
+    expect(nombreTramo("t3")).toBe("1 GB o más");
+    expect(nombreTramo("t2")).toBe("100 MB a 1 GB");
+    expect(nombreTramo("t1")).toBe("10 a 100 MB");
+  });
+
+  it("escribe la etiqueta de tamaño de cada miniatura", () => {
+    expect(etiquetaTamano(2_300_000_000)).toBe("2,3 GB");
+    expect(etiquetaTamano(842_000_000)).toBe("842 MB");
+    expect(etiquetaTamano(15_400_000)).toBe("15,4 MB");
   });
 });
 
