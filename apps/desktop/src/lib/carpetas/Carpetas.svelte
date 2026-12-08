@@ -5,6 +5,7 @@
   import type { NodoCarpeta, TipoCarpeta } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
   import Cuadricula from "$lib/cuadricula/Cuadricula.svelte";
+  import BotonDiapositivas from "$lib/diapositivas/BotonDiapositivas.svelte";
   import { miniaturaUrl } from "$lib/media";
   import { abrirCarpeta, navegacion } from "$lib/navegacion.svelte";
   import {
@@ -125,10 +126,19 @@
             <p class="resumen">{resumen(paso)}</p>
           {/if}
         </div>
-        <!-- Hueco para el botón «Diapositivas» de la carpeta abierta (tarea 9
-             de la spec 028). Tiene a mano `nodo`, `vista` y `enRaizOrigen`;
-             en la raíz de Origen no va. -->
-        <div class="acciones-carpeta"></div>
+        <!-- Pase de diapositivas de la carpeta abierta (spec 028): sus fotos
+             directas, en el orden de la cuadrícula. Sin fotos directas (o en la
+             raíz de Origen) no hay botón. -->
+        <div class="acciones-carpeta">
+          {#if vista && !enRaizOrigen}
+            <BotonDiapositivas
+              {vista}
+              ayuda="Ver la carpeta a pantalla completa"
+              {version}
+              tapada={navegacion.pila !== null}
+            />
+          {/if}
+        </div>
       </div>
     {/if}
   </header>

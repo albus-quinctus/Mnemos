@@ -252,11 +252,11 @@ número, esta pasa al siguiente libre (se avisa al gestor).
 6. [x] `mnemos-core`: `slideshow.rs` (`slides`, `search_slides`) y prueba de
        rendimiento con 10 000 fotos.
 7. [x] Tauri: comandos, configuración del pase y tipos TypeScript.
-8. [ ] Interfaz: pantalla del pase (estado, temporizador, precarga, teclado).
-9. [ ] Interfaz: botones «Diapositivas» y `F5` en visor, álbum, etiqueta,
+8. [x] Interfaz: pantalla del pase (estado, temporizador, precarga, teclado).
+9. [x] Interfaz: botones «Diapositivas» y `F5` en visor, álbum, etiqueta,
        recuerdo y carpeta.
-10. [ ] Interfaz: Carpetas (barra lateral, pestañas, migas, tarjetas,
+10. [x] Interfaz: Carpetas (barra lateral, pestañas, migas, tarjetas,
         cuadrícula) y línea en Detalles.
-11. [ ] Interfaz: tarjeta «Archivos grandes» y cuadrícula por tramos.
+11. [x] Interfaz: tarjeta «Archivos grandes» y cuadrícula por tramos.
 12. [ ] `tests/originales_intactos.rs` y sección en `docs/arquitectura.md`.
 13. [ ] Probarlo en la app real con la biblioteca del disco (Paulo).
