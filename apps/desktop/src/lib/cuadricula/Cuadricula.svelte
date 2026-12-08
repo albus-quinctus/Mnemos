@@ -685,6 +685,11 @@
     onRestaurada={papelera ? quitarDelVisor : undefined}
     onEliminar={papelera ? (id) => pedirEliminar([id]) : undefined}
     pilaAbierta={enPila && typeof vista === "object" && "pila" in vista ? vista.pila : undefined}
+    origenPase={papelera
+      ? undefined
+      : resultados
+        ? { busqueda: sinFiltros(filtros) ? texto : { texto, filtros } }
+        : { vista }}
   />
 {/if}
 

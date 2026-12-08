@@ -4,8 +4,9 @@
   // borrar.
   import { vistaMeses } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
+  import BotonDiapositivas from "$lib/diapositivas/BotonDiapositivas.svelte";
   import { abrirAjustes } from "$lib/ajustes/estado.svelte";
-  import { irA, type AbiertoEnExplorar } from "$lib/navegacion.svelte";
+  import { irA, navegacion, type AbiertoEnExplorar } from "$lib/navegacion.svelte";
   import { textoElementos } from "./explorar";
 
   let { abierto, version = 0 }: { abierto: AbiertoEnExplorar; version?: number } = $props();
@@ -31,6 +32,9 @@
     }
   }
 
+  // El pase de diapositivas (spec 028) se ofrece en los recuerdos.
+  const recuerdo = $derived(typeof abierto.vista === "object" && "rango" in abierto.vista);
+
   const subtitulo = $derived(
     [total === null ? null : textoElementos(total), abierto.detalle ?? null]
       .filter((t) => t !== null)
@@ -43,8 +47,22 @@
     <Icono nombre="anterior" tamano={18} />
     <span>{abierto.origen === "ajustes" ? "Ajustes" : "Explorar"}</span>
   </button>
-  <h1>{abierto.titulo}</h1>
-  <p class="subtitulo">{subtitulo}&nbsp;</p>
+  <div class="fila">
+    <div class="textos">
+      <h1>{abierto.titulo}</h1>
+      <p class="subtitulo">{subtitulo}&nbsp;</p>
+    </div>
+    {#if recuerdo}
+      <div class="acciones-cab">
+        <BotonDiapositivas
+          vista={abierto.vista}
+          ayuda="Ver el recuerdo a pantalla completa"
+          {version}
+          tapada={navegacion.pila !== null}
+        />
+      </div>
+    {/if}
+  </div>
 </header>
 
 <style>
@@ -71,8 +89,26 @@
     background: var(--superficie-alta);
   }
 
+  .fila {
+    display: flex;
+    align-items: flex-start;
+    gap: 1rem;
+    margin-top: 0.4rem;
+  }
+
+  .textos {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .acciones-cab {
+    display: flex;
+    align-items: center;
+    margin-top: 0.3rem;
+  }
+
   h1 {
-    margin: 0.4rem 0 0;
+    margin: 0;
     overflow: hidden;
     font-size: 2rem;
     font-weight: 650;
