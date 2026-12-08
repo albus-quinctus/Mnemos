@@ -167,5 +167,6 @@ export function fotosDelGrupoParecido(g: GrupoParecido): FotoCuadricula[] {
     verify_problem: null,
     duration_ms: null,
     stack: null,
+    size_bytes: f.size_bytes,
   }));
 }
