@@ -214,3 +214,61 @@ Spec 026, tarea 11. 10 000 fotos con coordenadas en la base (dos tercios por Esp
 | Búsqueda por el nombre de un lugar, meses y primera página | 3,3 ms |
 
 `explore()` (dos pasadas: 50 y 80 ms) sigue por debajo del objetivo de 100 ms de la spec 021, pero con poco margen en la pasada lenta.
+
+### Live Photos y fotos con movimiento, 10 000 fotos (spec 025, 2026-12-08)
+La nota de las pilas (`rendimiento_pilas` con `live_photo_id IS NULL`, 2026-12-07) no tenía ninguna foto emparejada ni `live_pending`. `rendimiento_movimiento` crea 10 000 fotos JPEG en carpetas de 200, 1 000 vídeos de Live Photo de 2,5 s (uno por cada diez fotos, mismo nombre, carpeta y fecha), 200 vídeos sueltos de 60 s, y todo ya examinado por las pilas y pendiente de la detección. Cada fila tiene un archivo pequeño de verdad en la carpeta temporal (copia de `tests/fixtures/fecha-exif.jpg` o `video-camara.mov`), recién escrito y en la caché del sistema: la medida no cuenta la lectura del disco. Después se marcan 500 fotos con clip incrustado, se hacen 300 pilas de 3 fotos, y un álbum y una etiqueta de 1 000 fotos (la mitad emparejadas).
+
+Equipo: contenedor de desarrollo, 4 núcleos Intel Xeon a 2,1 GHz (`nproc` = 4), en modo release, dos pasadas con carga media de 1,5 a 1,7 (otros procesos compilando en la misma máquina): `cargo test --release -p mnemos-core --test rendimiento_movimiento -- --ignored --nocapture`. El objetivo es menos de 100 ms en meses y primera página de cada vista, y menos de 2 s para `live_pending`.
+
+| Paso | Tiempo |
+|---|---|
+| `live_pending` sobre las 11 200 filas (1 000 parejas hechas) | 401–411 ms |
+| `live_pending` otra vez, sin nada pendiente | 0,9–1,2 ms |
+| Fotos (9 600 tarjetas): meses y primera página de 500 | 4,3–5,4 ms y 1,0–1,1 ms |
+| Favoritos: meses y primera página | 2,4–2,8 ms y 2,2–2,5 ms |
+| Álbum de 1 000 fotos: meses y primera página | 1,7–2,1 ms y 1,7–2,0 ms |
+| Etiqueta de 1 000 fotos: meses y primera página | 1,6–1,9 ms y 1,8–1,9 ms |
+| Colección «Con movimiento» (1 500 tarjetas): meses y primera página | 3,3–3,9 ms y 3,3–4,1 ms |
+| Colección Vídeos (solo los 200 sueltos): meses y primera página | 2,3–2,6 ms y 3,3–4,0 ms |
+| Búsqueda «img» (9 400 tarjetas), meses y primera página | 12–14 ms |
+| Lista de álbumes y opciones del panel de filtros | 0,9–1,0 ms y 2,5–2,9 ms |
+| Explorar (recuerdos y colecciones) | 49–57 ms |
+
+Cumple: todas las vistas por debajo de 100 ms y `live_pending` en 0,4 s, frente a 2 s. En tres pasadas anteriores con carga de 2 a 2,9 `live_pending` llegó a 1,1–1,2 s (escribe la base en 56 transacciones y nota el disco compartido); lo demás no cambió. Las copias de los archivos de prueba no tienen clip incrustado ni identificador de Apple, así que las parejas salen todas por el nombre (regla 2) y no se mide la lectura de un clip de verdad.
+
+### Duplicados parecidos, 10 000 huellas (spec 027, 2026-12-08)
+`rendimiento_parecidas`: 10 000 fotos con su huella perceptual sintética en la base, sin abrir archivos ni calcular huellas. Una de cada ocho empieza una ráfaga de 2 a 5 parecidas (de 1 a 6 bits distintos de la primera) y las demás son huellas al azar; además, una de cada 50 es copia exacta de la anterior, 1 de cada 37 es un vídeo, 1 de cada 97 tiene la huella plana, 1 de cada 211 no se pudo calcular, 1 de cada 113 está en la Papelera y hay 100 parejas marcadas como «No son parecidas». Quedan 9 390 huellas que se comparan y, con la distancia 8, 906 grupos con 3 082 fotos.
+
+Mismo equipo y mismas dos pasadas (carga de 1,5 a 1,7): `cargo test --release -p mnemos-core --test rendimiento_parecidas -- --ignored --nocapture`. El objetivo es menos de 1 s.
+
+| Paso | Tiempo |
+|---|---|
+| `perceptual_status` | 6,5–6,8 ms |
+| `similar_summary` con la distancia 8 | 41 ms |
+| Primera página de 50 grupos con la distancia 8 | 37–38 ms |
+| Recorrer los 906 grupos de 50 en 50 (19 páginas, cada una recalcula los grupos) | 703–717 ms en total |
+| Primera página de 50 grupos con la distancia 16 (1 289 grupos, 4 907 fotos) | 246–253 ms |
+
+Cumple, con mucho margen: el resumen y cada página tardan unos 40 ms, como los 44 ms que anota la spec (prueba `diez_mil_huellas_en_menos_de_un_segundo` de `similar.rs`, con huellas más sencillas). Con la distancia máxima (16) el índice por trozos compara bastante más y sube a unos 250 ms, todavía por debajo de 1 s.
+
+### Carpetas y diapositivas, 10 000 fotos (spec 028, 2026-12-08)
+Resultados de `rendimiento_carpetas` (15 años de `Originales/AAAA/MM`, 20 importaciones con 6 carpetas de origen cada una, pilas, archivadas y Papelera; se mide la segunda llamada) y `rendimiento_diapositivas` (500 pilas de 3 fotos y un álbum de 5 000). Mismo equipo y mismas dos pasadas (carga de 1,5 a 1,7):
+
+```text
+cargo test --release -p mnemos-core --test rendimiento_carpetas -- --ignored --nocapture
+cargo test --release -p mnemos-core --test rendimiento_diapositivas -- --ignored --nocapture
+```
+
+El objetivo es menos de 100 ms.
+
+| Paso | Tiempo |
+|---|---|
+| `folder_tree` de la biblioteca (9 897 tarjetas) | 10,7–11,7 ms |
+| `folder_tree` de origen (20 importaciones, 7 422 tarjetas) | 8,4–9,2 ms |
+| Primera página de la vista de una carpeta (52 fotos) | 2,7–2,9 ms |
+| `slides` de Fotos (8 000 diapositivas) | 1,7–1,9 ms |
+| `slides` del álbum de 5 000 fotos | 4,0–4,4 ms |
+| `slides` de una pila | 0,1 ms |
+| `search_slides` de la búsqueda «img» (8 000) | 6,2–6,4 ms |
+
+Cumple: lo más lento, el árbol de la biblioteca, se queda en 12 ms. Con carga de 2 a 2,9 las cifras fueron las mismas salvo la búsqueda, que llegó a 12,5 ms una vez.
