@@ -101,7 +101,8 @@ CLAUDE.md).
   la miniatura), y debajo de cada una: medidas («4032 × 3024»), tamaño,
   fecha, nombre y avisos (favorita, archivada, en pila, desaparecida).
 - Cada foto tiene una casilla. Con fotos marcadas aparecen en la fila:
-  **Enviar a la papelera** (spec 015, con su aviso y «Deshacer»),
+  **Enviar a la papelera** (spec 015, con su aviso y «Deshacer»; actúa solo
+  sobre esa foto aunque esté en una pila, decidido por Paulo el 8 dic),
   **Apilar** (spec 023, apila las marcadas; con una sola marcada no aparece)
   y **No son parecidas**. Sin marcar nada, la fila ofrece «Apilar todas» y
   «No son parecidas».
@@ -181,7 +182,7 @@ código 0 haya o no parecidas.
        `parecidas_cancelar`, `parecidas_grupos`, `parecidas_descartar` y
        `parecidas_restaurar`, con eventos de progreso.
 7. [x] Capturas del diseño de la pestaña para que Paulo las apruebe.
-8. [ ] Pestañas Exactas / Parecidas en Duplicados y la vista de grupos con
+8. [x] Pestañas Exactas / Parecidas en Duplicados y la vista de grupos con
        sus acciones.
 9. [x] Prueba de originales intactos y sección en `docs/arquitectura.md`.
 
@@ -190,4 +191,4 @@ código 0 haya o no parecidas.
   #201 → #205 → #206 → #207 (fusionar en ese orden).
 - Tarea 7: capturas en `capturas/027-*.png`, esperando aprobación. La
   pestaña ya está maquetada en la rama `feature/027-pestana-parecidas`.
-- Tarea 8: PR en borrador #209, espera la aprobación de las capturas.
+- Tarea 8: PR #209; capturas aprobadas por Paulo el 8 dic.
