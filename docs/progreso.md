@@ -5,7 +5,7 @@
 ## Estado (8 dic 2026)
 - **F0** cerrada el 2026-10-25. **F1** (0.1 alfa): specs 001–005 fusionadas; falta su criterio de salida (10 000 fotos reales fluidas desde el HDD, `docs/rendimiento.md`) y publicar la 0.1 alfa (guía en la rama `docs/preparar-0-1`).
 - **F2 y F3**: specs 006–021 fusionadas. **022–028** implementadas en `develop`; faltan las pruebas de Paulo.
-- `develop` va 482 commits por delante de `main` (solo el commit inicial). Sin etiquetas; versión 0.0.1.
+- `develop` va 888 commits por delante de `main` (`git rev-list --count origin/main..origin/develop`; `main` solo tiene el commit inicial). Sin etiquetas; versión 0.0.1.
 
 ## Cimientos y funciones inspiradas en Immich
 Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 0018, 0017, 0021, 0020, 0022, 0023.
