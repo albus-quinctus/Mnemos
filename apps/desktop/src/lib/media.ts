@@ -25,3 +25,8 @@ export function videoUrl(id: number): string {
 export function originalUrl(id: number): string {
   return convertFileSrc(`original/${id}`, "mnemos");
 }
+
+/** El clip incrustado de una foto con movimiento (spec 025); el vídeo emparejado va por `videoUrl`. */
+export function movimientoUrl(id: number): string {
+  return convertFileSrc(`movimiento/${id}`, "mnemos");
+}

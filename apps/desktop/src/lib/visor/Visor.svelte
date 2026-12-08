@@ -8,6 +8,10 @@
   import { SvelteMap } from "svelte/reactivity";
   import {
     abrirConOtraAplicacion,
+    abrirMovimientoFuera,
+    datosMovimiento,
+    deshacerMovimiento,
+    separarMovimiento,
     camara as pedirCamara,
     copiarImagen,
     descargar as descargarFoto,
@@ -22,9 +26,12 @@
     ponerFecha,
     quitarFechaManual,
     type Camara,
+    type DatosMovimiento,
     type DatosVideo,
     type CarpetaOrigen,
     type Detalles,
+    type Lugar,
+    lugarDeFoto,
     type Ediciones,
     type Alcance,
     type FotoCuadricula,
@@ -51,9 +58,15 @@
   import { lineaCompartida } from "$lib/editor/compartida";
   import Editor from "$lib/editor/Editor.svelte";
   import EtiquetasFoto from "$lib/etiquetas/EtiquetasFoto.svelte";
-  import { abrirCarpeta, abrirEtiqueta, abrirPila } from "$lib/navegacion.svelte";
   import { importadaEl, posicionDeOrigen, rutaOrigen } from "$lib/carpetas/carpetas";
-  import { fotoUrl, miniaturaUrl, videoUrl } from "$lib/media";
+  import { abrirCarpeta, abrirEtiqueta, abrirLugar, abrirPila } from "$lib/navegacion.svelte";
+  import { lugarCompleto } from "$lib/explorar/explorar";
+  import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "$lib/media";
+  import {
+    exportarMovimiento,
+    fuenteMovimiento,
+    lineaMovimiento,
+  } from "$lib/movimiento/movimiento.svelte";
   import { describirErrorVideo } from "$lib/miniaturas-video/generador";
   import { accionVideo, aplicarAccion, sonido } from "./reproductor";
   import {
@@ -61,6 +74,7 @@
     enviarFotoAPapelera,
     esTeclaPapelera,
     marcarFavorita,
+    mostrarAviso,
     restaurarFoto,
   } from "$lib/seleccion/acciones.svelte";
   import { seEliminaraEl } from "$lib/papelera/fechas";
@@ -255,6 +269,103 @@
     }
   }
 
+  // Fotos con movimiento (spec 025): el botón Movimiento, `Espacio` o mantener
+  // pulsado el ratón reproducen el clip una vez, sin sonido, en el sitio de la
+  // foto; al acabar se vuelve a la foto.
+  // Fotos separadas en esta sesión (Separar, en Detalles): dejan de enseñarse
+  // con movimiento aunque la lista del visor aún no se haya recargado.
+  let separadas = $state(new Set<number>());
+  const conMovimiento = $derived(!esVideo && !!foto?.live && !separadas.has(foto.id));
+  const srcMovimiento = $derived.by(() => {
+    if (!foto?.live) return "";
+    const f = fuenteMovimiento(foto.id, foto.live);
+    return f.tipo === "video" ? videoUrl(f.id) : movimientoUrl(f.id);
+  });
+  let estadoMovimiento = $state<"quieto" | "reproduciendo" | "no_reproducible">("quieto");
+  let avanceMovimiento = $state(0); // 0 a 1
+  let abriendoMovimiento = $state(false);
+  let manteniendo: ReturnType<typeof setTimeout> | undefined;
+  // Si el clip empezó por mantener pulsado, soltar lo para; si empezó con el
+  // botón o con `Espacio`, sigue hasta el final.
+  let porMantener = false;
+  let menuMovimiento = $state(false);
+  $effect(() => {
+    void foto?.id;
+    estadoMovimiento = "quieto";
+    avanceMovimiento = 0;
+    menuMovimiento = false;
+  });
+
+  function reproducirMovimiento() {
+    if (!conMovimiento) return;
+    if (estadoMovimiento === "reproduciendo") return pararMovimiento();
+    porMantener = false;
+    avanceMovimiento = 0;
+    estadoMovimiento = "reproduciendo";
+  }
+
+  function pararMovimiento() {
+    porMantener = false;
+    if (estadoMovimiento === "reproduciendo") estadoMovimiento = "quieto";
+  }
+
+  function alAvanzarMovimiento(v: HTMLVideoElement) {
+    if (v.duration > 0) avanceMovimiento = v.currentTime / v.duration;
+  }
+
+  // Mantener pulsado sobre la foto: se reproduce mientras se mantiene.
+  function alApretarFoto(e: PointerEvent) {
+    if (!conMovimiento || e.button !== 0 || estadoMovimiento !== "quieto") return;
+    manteniendo = setTimeout(() => {
+      manteniendo = undefined;
+      reproducirMovimiento();
+      porMantener = true;
+    }, 250);
+  }
+
+  function alSoltarFoto() {
+    if (manteniendo) clearTimeout(manteniendo);
+    else if (porMantener) pararMovimiento();
+    manteniendo = undefined;
+  }
+
+  // Separar (spec 025): la Live Photo deja ir a su vídeo, que vuelve a la
+  // cuadrícula; la incrustada deja de enseñarse con movimiento. Con «Deshacer».
+  async function separar() {
+    if (!foto) return;
+    const id = foto.id;
+    const emparejada = datosMov?.tipo === "emparejada";
+    menuMovimiento = false;
+    try {
+      const undo = await separarMovimiento(id);
+      separadas = new Set(separadas).add(id);
+      mostrarAviso({
+        texto: emparejada ? "Foto y vídeo separados" : "Ya no se enseña con movimiento",
+        deshacer: async () => {
+          await deshacerMovimiento(undo);
+          const otras = new Set(separadas);
+          otras.delete(id);
+          separadas = otras;
+          avisarCambio();
+        },
+      });
+      avisarCambio();
+    } catch (e) {
+      avisar(String(e), true);
+    }
+  }
+
+  async function abrirMovimiento() {
+    if (!foto || abriendoMovimiento) return;
+    abriendoMovimiento = true;
+    try {
+      await abrirMovimientoFuera(foto.id);
+    } catch (e) {
+      avisar(String(e), true);
+    } finally {
+      abriendoMovimiento = false;
+    }
+  }
   function alCargarVideo(video: HTMLVideoElement) {
     video.volume = sonido.volumen;
     video.muted = sonido.silencio;
@@ -366,9 +477,31 @@
     onCerrar();
     abrirCarpeta(posicionDeOrigen(origen));
   }
+  // Lugar de la foto (spec 026): pulsarlo abre sus fotos en Explorar.
+  let lugarInfo = $state<Lugar | null>(null);
+
+  function abrirLugarDesdeVisor(lugar: Lugar) {
+    onCerrar();
+    abrirLugar(lugar);
+  }
   let info = $state<Detalles | null>(null);
   let camaraInfo = $state<Camara | null>(null);
   let videoInfo = $state<DatosVideo | null>(null);
+  // Movimiento de la foto (spec 025): el comando de detalles no lo trae.
+  let datosMov = $state<DatosMovimiento | null>(null);
+  $effect(() => {
+    datosMov = null;
+    if (!panel || !foto || !conMovimiento) return;
+    let vigente = true;
+    datosMovimiento(foto.id)
+      .then((d) => {
+        if (vigente) datosMov = d;
+      })
+      .catch(() => {});
+    return () => {
+      vigente = false;
+    };
+  });
   let edicionesInfo = $state<Ediciones | null>(null);
   // Copias idénticas (spec 018): comparten las ediciones.
   let copiasInfo = $state(0);
@@ -407,6 +540,13 @@
       })
       .catch(() => {
         if (vigente) edicionesInfo = null;
+      });
+    lugarDeFoto(id)
+      .then((l) => {
+        if (vigente) lugarInfo = l;
+      })
+      .catch(() => {
+        if (vigente) lugarInfo = null;
       });
     videoInfo = null;
     if (foto.media_kind === "video") {
@@ -591,7 +731,7 @@
     destino.ultima = carpeta;
     exportando = true;
     try {
-      avisar(`Guardada en ${await exportar(id, carpeta, tamano)}`, false);
+      avisar(`Guardada en ${await exportar(id, carpeta, tamano, conMovimiento && exportarMovimiento.incluir)}`, false);
     } catch (e) {
       const texto = String(e);
       avisar(texto.charAt(0).toUpperCase() + texto.slice(1), true);
@@ -735,6 +875,10 @@
       recorrerPila(e.key === "ArrowRight" ? 1 : -1);
     else if (pila && (e.key === "s" || e.key === "S") && !e.shiftKey) alternarTiraPila();
     else if (esVideo && reproductor && accionVideo(e)) aplicarAccion(reproductor, accionVideo(e));
+    else if (e.key === " " && conMovimiento) {
+      e.preventDefault();
+      reproducirMovimiento();
+    }
     else if ((e.key === "e" || e.key === "E") && !e.shiftKey && !esVideo) abrirEditor();
     else if ((e.key === "t" || e.key === "T") && !e.shiftKey && foto) irAEtiquetas();
     else if ((e.key === "f" || e.key === "F") && !e.shiftKey) alternarFavorita();
@@ -823,6 +967,22 @@
         <span>Eliminar para siempre</span>
       </button>
     {:else}
+    {#if conMovimiento}
+      <button
+        type="button"
+        class="boton movimiento"
+        class:activo={estadoMovimiento === "reproduciendo"}
+        class:apagado={estadoMovimiento === "no_reproducible"}
+        aria-label="Movimiento"
+        aria-pressed={estadoMovimiento === "reproduciendo"}
+        title={estadoMovimiento === "no_reproducible"
+          ? "No se puede reproducir"
+          : "Movimiento (Espacio, o mantén pulsada la foto)"}
+        onclick={reproducirMovimiento}
+      >
+        <Icono nombre="movimiento" />
+      </button>
+    {/if}
     {#if !esVideo}
     <button
       type="button"
@@ -886,6 +1046,20 @@
                   : "JPEG para compartir, sin ubicación"}
             </span>
           </button>
+          {#if conMovimiento}
+            <!-- Spec 025: marcada por defecto y recordada mientras la app está abierta. -->
+            <label class="casilla-menu">
+              <input type="checkbox" bind:checked={exportarMovimiento.incluir} />
+              <span>
+                <b>Incluir el movimiento</b>
+                <span>
+                  {foto?.live?.kind === "emparejada"
+                    ? "El vídeo de la Live Photo, junto a la foto"
+                    : "El clip como un vídeo aparte, junto a la foto"}
+                </span>
+              </span>
+            </label>
+          {/if}
         </div>
       {/if}
     </div>
@@ -993,12 +1167,57 @@
         <!-- La miniatura ampliada se ve al instante; la completa la tapa al cargar. -->
         <img
           class="miniatura"
+          class:apagada={estadoMovimiento === "no_reproducible"}
+          onpointerdown={alApretarFoto}
+          onpointerup={alSoltarFoto}
+          onpointerleave={alSoltarFoto}
           src={miniaturaUrl(foto.id, guardadas.get(foto.id))}
           alt=""
           draggable="false"
         />
         {#if completa?.estado === "lista"}
-          <img class="completa" src={completa.src} alt={foto.name} draggable="false" />
+          <img
+            class="completa"
+            class:apagada={estadoMovimiento === "no_reproducible"}
+            src={completa.src}
+            alt={foto.name}
+            draggable="false"
+            onpointerdown={alApretarFoto}
+            onpointerup={alSoltarFoto}
+            onpointerleave={alSoltarFoto}
+          />
+        {/if}
+        {#if estadoMovimiento === "reproduciendo"}
+          <!-- El clip, sin sonido, en el sitio de la foto. Al acabar se vuelve
+               a la foto (no al último fotograma). -->
+          <video
+            class="video clip"
+            src={srcMovimiento}
+            poster={completa?.estado === "lista" ? completa.src : miniaturaUrl(foto.id)}
+            muted
+            autoplay
+            playsinline
+            preload="auto"
+            ontimeupdate={(e) => alAvanzarMovimiento(e.currentTarget)}
+            onended={() => (estadoMovimiento = "quieto")}
+            onerror={() => (estadoMovimiento = "no_reproducible")}
+            onpointerup={alSoltarFoto}
+          ></video>
+          <span class="chip-movimiento"><Icono nombre="movimiento" tamano={14} grosor={2} />Movimiento</span>
+          <div class="avance-movimiento" style:--avance={avanceMovimiento}></div>
+        {:else if estadoMovimiento === "no_reproducible"}
+          <div class="no-reproducible" role="status">
+            <p>No se puede reproducir el movimiento</p>
+            <p class="detalle-error">El motor web de este equipo no abre este clip.</p>
+            <div class="acciones-no-reproducible">
+              <button type="button" class="texto" onclick={() => (estadoMovimiento = "quieto")}>
+                Volver a la foto
+              </button>
+              <button type="button" class="texto" disabled={abriendoMovimiento} onclick={abrirMovimiento}>
+                Abrir con otra aplicación
+              </button>
+            </div>
+          </div>
         {/if}
         {/if}
       {/key}
@@ -1152,10 +1371,51 @@
             {/if}
             {#if errorFecha}<span class="error-fecha" role="alert">{errorFecha}</span>{/if}
           </dd>
+          {#if lugarInfo}
+            {@const lugar = lugarInfo}
+            <dt>Lugar</dt>
+            <dd>
+              <button type="button" class="texto lugar" onclick={() => abrirLugarDesdeVisor(lugar)}>
+                {lugarCompleto(lugar)}
+              </button>
+            </dd>
+          {/if}
           <dt>Modificada</dt>
           <dd>{fecha(info.modified_at)}</dd>
           <dt>Formato</dt>
           <dd>{info.format || "Desconocido"}</dd>
+          {#if datosMov && conMovimiento}
+            <dt>Movimiento</dt>
+            <dd class="linea-movimiento">
+              <Icono nombre="movimiento" tamano={16} />
+              <span>{lineaMovimiento(datosMov)}</span>
+              <div class="menu-movimiento">
+                <button
+                  type="button"
+                  class="boton pequeno"
+                  class:activo={menuMovimiento}
+                  aria-label="Más opciones del movimiento"
+                  aria-haspopup="menu"
+                  aria-expanded={menuMovimiento}
+                  onclick={() => (menuMovimiento = !menuMovimiento)}
+                >
+                  <Icono nombre="puntos" tamano={18} grosor={2.4} />
+                </button>
+                {#if menuMovimiento}
+                  <div class="menu" role="menu" aria-label="Movimiento">
+                    <button type="button" role="menuitem" onclick={separar}>
+                      Separar
+                      <span>
+                        {datosMov.tipo === "emparejada"
+                          ? "El vídeo vuelve a la cuadrícula como un vídeo suelto"
+                          : "La foto deja de enseñarse con movimiento; el archivo no cambia"}
+                      </span>
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            </dd>
+          {/if}
           {#if esVideo}
             {@const ms = videoInfo?.duration_ms ?? info.duration_ms}
             {#if ms}<dt>Duración</dt><dd>{duracion(ms)}</dd>{/if}
@@ -1338,6 +1598,12 @@
     cursor: pointer;
   }
 
+  .texto.lugar {
+    padding: 0;
+    font-size: inherit;
+    text-align: left;
+  }
+
   .texto.principal {
     padding: 4px 12px;
     border-radius: var(--radio);
@@ -1494,6 +1760,119 @@
   /* Las acciones van a la derecha, empezando por Editar. */
   .editar {
     margin-left: auto;
+  }
+
+  /* Fotos con movimiento (spec 025). El botón abre el grupo de la derecha. */
+  .boton.movimiento {
+    margin-left: auto;
+  }
+
+  .boton.movimiento + .editar {
+    margin-left: 0;
+  }
+
+  .boton.movimiento.activo {
+    background: var(--visor-texto);
+    color: var(--visor-fondo);
+  }
+
+  .boton.movimiento.apagado {
+    color: var(--visor-texto-suave);
+  }
+
+  .escenario .clip {
+    pointer-events: none;
+  }
+
+  .chip-movimiento {
+    position: absolute;
+    top: 28px;
+    left: 50%;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px 4px 9px;
+    border-radius: 999px;
+    background: rgb(0 0 0 / 0.55);
+    color: #fff;
+    font-size: 0.8rem;
+    font-weight: 600;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+
+  /* Línea fina de avance del clip, bajo la foto. */
+  .avance-movimiento {
+    position: absolute;
+    right: 72px;
+    bottom: 8px;
+    left: 72px;
+    height: 3px;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.15);
+    overflow: hidden;
+  }
+
+  .avance-movimiento::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--visor-texto);
+    transform: scaleX(var(--avance));
+    transform-origin: left;
+  }
+
+  .acciones-no-reproducible {
+    display: flex;
+    gap: 8px;
+  }
+
+  .linea-movimiento {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .linea-movimiento > span {
+    flex: 1;
+  }
+
+  .menu-movimiento {
+    position: relative;
+  }
+
+  .boton.pequeno {
+    width: 32px;
+    height: 32px;
+  }
+
+  .menu-movimiento .menu {
+    min-width: 260px;
+  }
+
+  .casilla-menu {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: 4px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--visor-fondo);
+    cursor: pointer;
+  }
+
+  .casilla-menu input {
+    margin: 3px 0 0;
+    accent-color: var(--acento);
+  }
+
+  .casilla-menu > span {
+    display: grid;
+    gap: 2px;
+  }
+
+  .casilla-menu b {
+    font-weight: inherit;
   }
 
   .menu {

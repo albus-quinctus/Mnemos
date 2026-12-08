@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
+import type { Lugar, TarjetaLugar } from "$lib/biblioteca";
 import {
+  agruparPorPais,
+  avisoBuscandoLugares,
   coleccionDe,
+  detalleTarjetaLugar,
+  lugarCompleto,
+  subtituloLugar,
+  textoLugares,
   esVistaExplorar,
   haceAnios,
   importadasEl,
@@ -54,5 +61,72 @@ describe("textos de Explorar", () => {
     expect(esVistaExplorar({ rango: { desde: 1, hasta: 2 } })).toBe(true);
     expect(esVistaExplorar({ coleccion: "raw" })).toBe(true);
     expect(esVistaExplorar({ etiqueta: 1 })).toBe(false);
+  });
+});
+
+const lugar = (id: number, name: string, region: string, code: string, country: string): Lugar => ({
+  id,
+  name,
+  region,
+  country_code: code,
+  country,
+  latitude: 0,
+  longitude: 0,
+});
+const tarjeta = (l: Lugar, photos: number): TarjetaLugar => ({
+  place: l,
+  photos,
+  cover: 1,
+  cover_edit_version: null,
+  cover_duration_ms: null,
+});
+
+describe("lugares", () => {
+  const oviedo = lugar(1, "Oviedo", "Asturias", "ES", "España");
+  const gijon = lugar(2, "Gijón", "Asturias", "ES", "España");
+  const roma = lugar(3, "Roma", "Lazio", "IT", "Italia");
+  const florencia = lugar(4, "Florencia", "Toscana", "IT", "Italia");
+  const monaco = lugar(5, "Mónaco", "", "MC", "Mónaco");
+
+  it("escribe el subtítulo y el texto de la tarjeta", () => {
+    expect(subtituloLugar(oviedo)).toBe("Asturias, España");
+    expect(subtituloLugar(monaco)).toBe("Mónaco");
+    expect(detalleTarjetaLugar(tarjeta(oviedo, 128))).toBe("Asturias, España · 128");
+    expect(detalleTarjetaLugar(tarjeta(oviedo, 1280))).toBe("Asturias, España · 1.280");
+    expect(lugarCompleto(oviedo)).toBe("Oviedo, Asturias, España");
+    expect(lugarCompleto(monaco)).toBe("Mónaco, Mónaco");
+  });
+
+  it("avisa del avance de la búsqueda", () => {
+    expect(avisoBuscandoLugares(1200, 10000)).toBe("Buscando lugares… 1.200 de 10.000");
+    expect(avisoBuscandoLugares(0, 40)).toBe("Buscando lugares… 0 de 40");
+    expect(avisoBuscandoLugares(50, 40)).toBe("Buscando lugares… 40 de 40");
+  });
+
+  it("cuenta lugares", () => {
+    expect(textoLugares(1)).toBe("1 lugar");
+    expect(textoLugares(27)).toBe("27 lugares");
+  });
+
+  it("agrupa por país, de más a menos fotos", () => {
+    const grupos = agruparPorPais([
+      tarjeta(roma, 50),
+      tarjeta(gijon, 90),
+      tarjeta(florencia, 60),
+      tarjeta(oviedo, 128),
+      tarjeta(monaco, 3),
+    ]);
+    expect(grupos.map((g) => [g.country, g.photos])).toEqual([
+      ["España", 218],
+      ["Italia", 110],
+      ["Mónaco", 3],
+    ]);
+    expect(grupos[0].places.map((t) => t.place.name)).toEqual(["Oviedo", "Gijón"]);
+    expect(grupos[1].places.map((t) => t.place.name)).toEqual(["Florencia", "Roma"]);
+    expect(agruparPorPais([])).toEqual([]);
+  });
+
+  it("reconoce un lugar como vista de Explorar", () => {
+    expect(esVistaExplorar({ lugar: 4 })).toBe(true);
   });
 });

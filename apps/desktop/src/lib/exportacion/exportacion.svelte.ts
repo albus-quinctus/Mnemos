@@ -41,7 +41,12 @@ function tituloSelector(n: number): string {
 }
 
 // Pide la carpeta y exporta `ids` a ella. Si se cancela el selector, nada.
-export async function exportarVarias(ids: number[], tamano: TamanoExportacion): Promise<void> {
+// `incluirMovimiento` (spec 025): junto a cada foto con movimiento, su vídeo.
+export async function exportarVarias(
+  ids: number[],
+  tamano: TamanoExportacion,
+  incluirMovimiento = false,
+): Promise<void> {
   if (ids.length === 0 || enCurso()) return;
   const carpeta = await open({
     directory: true,
@@ -63,7 +68,7 @@ export async function exportarVarias(ids: number[], tamano: TamanoExportacion): 
     mensaje: null,
   };
   try {
-    await empezar(ids, carpeta, tamano, alcanceDeLaSeleccion());
+    await empezar(ids, carpeta, tamano, alcanceDeLaSeleccion(), incluirMovimiento);
   } catch (e) {
     const texto = String(e);
     exportacion.actual = {

@@ -80,7 +80,8 @@ export type Vista =
   | { rango: { desde: number; hasta: number } }
   | { pila: number }
   | { carpeta: number } // carpeta de Originales/ (spec 028)
-  | { carpeta_origen: number }; // carpeta del origen de una importación
+  | { carpeta_origen: number } // carpeta del origen de una importación
+  | { lugar: number }; // spec 026
 
 /** Colecciones automáticas de Explorar (spec 021). */
 export type Coleccion =
@@ -276,6 +277,42 @@ export function detalles(id: number): Promise<Detalles | null> {
   return invoke("detalles", { id });
 }
 
+// Fotos con movimiento (spec 025).
+
+/** Lo que Detalles enseña del movimiento de una foto (`DatosMovimiento` de Tauri). */
+export interface DatosMovimiento {
+  tipo: "incrustada" | "emparejada";
+  video_id: number | null; // el vídeo emparejado, si lo hay
+  nombre_video: string | null; // «IMG_1234.MOV», sin carpetas
+  duracion_ms: number | null;
+  ancho: number | null;
+  alto: number | null;
+  codec_video: string | null;
+  codec_audio: string | null;
+  frame_us: number | null; // instante del clip que es la foto
+}
+
+export function datosMovimiento(id: number): Promise<DatosMovimiento | null> {
+  return invoke("datos_movimiento", { id });
+}
+
+/** Lo que devuelve Separar para deshacerlo (`mnemos_core::LiveUndo`); la interfaz no lo mira. */
+export type DeshacerMovimiento = unknown;
+
+/** Separa la foto de su vídeo (emparejada) o deja de enseñarla con movimiento (incrustada). */
+export function separarMovimiento(id: number): Promise<DeshacerMovimiento> {
+  return invoke("separar_movimiento", { id });
+}
+
+export function deshacerMovimiento(undo: DeshacerMovimiento): Promise<void> {
+  return invoke("deshacer_movimiento", { undo });
+}
+
+/** Escribe el clip de una foto con movimiento en la carpeta temporal del sistema y lo abre con su aplicación (spec 025). */
+export function abrirMovimientoFuera(id: number): Promise<void> {
+  return invoke("abrir_movimiento_fuera", { id });
+}
+
 // Datos de cámara del EXIF (`mnemos_imaging::CameraInfo`, spec 011).
 export interface Camara {
   camera: string | null;
@@ -360,8 +397,10 @@ export function exportar(
   id: number,
   carpeta: string,
   tamano: TamanoExportacion,
+  incluirMovimiento = false,
 ): Promise<string> {
-  return invoke("exportar", { id, carpeta, tamano });
+  // `incluirMovimiento` (spec 025): junto a la foto, su clip o su vídeo emparejado.
+  return invoke("exportar", { id, carpeta, tamano, incluirMovimiento });
 }
 
 // Exportar varias fotos (spec 017). Empieza en segundo plano y avisa con el
@@ -387,12 +426,14 @@ export function exportarVarias(
   carpeta: string,
   tamano: TamanoExportacion,
   alcance?: Alcance,
+  incluirMovimiento = false,
 ): Promise<void> {
   return invoke("exportar_varias", {
     ids,
     carpeta,
     tamano,
     alcance: alcance ?? null,
+    incluirMovimiento,
   });
 }
 
@@ -851,10 +892,63 @@ export interface Explorar {
   /** Las 10 etiquetas con más fotos. */
   tags: Etiqueta[];
   tags_total: number;
+  /** Los 12 lugares con más fotos (spec 026). */
+  places: TarjetaLugar[];
+  places_total: number;
 }
 
 export function explorar(): Promise<Explorar> {
   return invoke("explorar");
+}
+
+// Lugares sin conexión (spec 026).
+
+/** Ciudad de la lista de GeoNames que tiene alguna foto en la biblioteca. */
+export interface Lugar {
+  id: number;
+  name: string;
+  region: string;
+  country_code: string;
+  /** Nombre del país en español. */
+  country: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface TarjetaLugar {
+  place: Lugar;
+  photos: number;
+  cover: number;
+  cover_edit_version: number | null;
+  /** Duración de la portada si es un vídeo. */
+  cover_duration_ms: number | null;
+}
+
+/** Todos los lugares, de más a menos fotos. */
+export function lugares(): Promise<TarjetaLugar[]> {
+  return invoke("lugares");
+}
+
+/** El lugar de una foto, o `null` si no tiene. */
+export function lugarDeFoto(id: number): Promise<Lugar | null> {
+  return invoke("lugar_de_foto", { id });
+}
+
+/** Trabajos pendientes y fallidos de la cola en segundo plano. */
+export interface EstadoTrabajos {
+  pending: number;
+  failed: number;
+}
+
+export function estadoTrabajos(): Promise<EstadoTrabajos> {
+  return invoke("estado_trabajos");
+}
+
+// Evento `trabajos`: avance de un paso de la cola (hoy solo `lugar`).
+export interface EventoTrabajos {
+  step: "lugar";
+  done: number;
+  total: number;
 }
 
 // Lo que emite la lectura en segundo plano de los metadatos al abrir (evento
