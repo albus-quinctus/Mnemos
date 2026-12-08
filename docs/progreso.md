@@ -5,7 +5,7 @@
 ## Estado (8 dic 2026)
 - **F0** cerrada el 2026-10-25. **F1** (0.1 alfa): specs 001–005 fusionadas; falta su criterio de salida (10 000 fotos reales fluidas desde el HDD, `docs/rendimiento.md`) y publicar la 0.1 alfa (guía en la rama `docs/preparar-0-1`).
 - **F2 y F3**: specs 006–021 fusionadas. **022–028** implementadas en `develop`; faltan las pruebas de Paulo.
-- `develop` va 888 commits por delante de `main` (`git rev-list --count origin/main..origin/develop`; `main` solo tiene el commit inicial). Sin etiquetas; versión 0.0.1.
+- `develop` va 888 commits por delante de `main` (`git rev-list --count origin/main..origin/develop`; `main` = commit inicial). Sin etiquetas; versión 0.0.1.
 
 ## Cimientos y funciones inspiradas en Immich
 Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 0018, 0017, 0021, 0020, 0022, 0023.
@@ -20,11 +20,11 @@ Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 00
 | 027 | Duplicados parecidos | 0022 | Hecha salvo la prueba de Paulo |
 | 028 | Diapositivas, carpetas y archivos grandes | 0023 | Tareas 1–12 hechas (12 en #227); falta la prueba de Paulo (13) |
 
-## Sesión del 8 dic (orden de fusión sugerido)
-- PR abiertos: #231 `docs/estado-8-dic` (specs 025–028 al día con sus pruebas), #230 `docs/seguridad-revision-0-5` (revisión antes de la 0.5: 2 altas, 4 bajas, 4 informativas), #229 `test/fixtures-basicos` (PNG, orientación 6, nombre con tildes y emoji, EXIF roto).
-- Ramas sin PR (por abrir): `fix/seguridad-huella-rutas` (S-02, huella sin validar en rutas de miniaturas, recetas y Papelera), `fix/seguridad-abrir-con-windows` (S-01, `cmd /C start` → `explorer`), `chore/actualiza-dependencias` (parches y menores; quita avisos de `kamadak-exif`, `@sveltejs/kit` y `adapter-static`), `test/rendimiento-025-028` (10 000 fotos: todo dentro de objetivo), `docs/preparar-0-1` (CHANGELOG y guía), `docs/005-senal-ctrl-c` (decisión 005 propuesta). Las dos últimas pueden no estar terminadas.
+## Sesión del 8 dic
+- Fusionados (`develop` en `49f1195`, CI en verde): #231 `docs/estado-8-dic` (specs 025–028 al día), #230 `docs/seguridad-revision-0-5` (revisión previa a la 0.5: 2 altas, 4 bajas, 4 informativas), #229 `test/fixtures-basicos` (PNG, orientación 6, tildes y emoji, EXIF roto).
+- Ramas sin PR (por abrir, en orden de fusión; las tres primeras, de `22a2d47`, entran sin conflictos): `fix/seguridad-huella-rutas` (S-02, huella sin validar en rutas de miniaturas, recetas y Papelera), `fix/seguridad-abrir-con-windows` (S-01, `cmd /C start` → `explorer`), `chore/actualiza-dependencias` (parches y menores; arregla avisos de `kamadak-exif`, `@sveltejs/kit` y `adapter-static`), `test/rendimiento-025-028` (10 000 fotos, dentro de objetivo), `docs/preparar-0-1` (CHANGELOG y guía), `docs/005-senal-ctrl-c` (decisión 005 propuesta). Las dos últimas, quizá sin terminar.
 
-**Siguiente paso:** que Paulo revise y fusione en ese orden, apruebe las capturas de la 025 y haga las pruebas con el disco real (022–028 y 10 000 fotos para cerrar la F1). Después, publicar la 0.1 alfa con la guía.
+**Siguiente paso:** que Paulo revise y fusione esas ramas en orden, apruebe las capturas de la 025 y haga las pruebas con el disco real (022–028 y 10 000 fotos para cerrar la F1). Después, publicar la 0.1 alfa con la guía.
 
 Decisiones de Paulo: 7 copias diarias de la base (23 nov); las acciones sobre una pila afectan a toda la pila (salvo dentro de ella); «Guardar como copia» apila la copia con su original; las palabras clave del XMP se importan como etiquetas; sin valoración con estrellas (6 dic).
 
@@ -34,7 +34,7 @@ Decisiones de Paulo: 7 copias diarias de la base (23 nov); las acciones sobre un
 - F11 y tema oscuro (013), exportar varias (017), editor (009), ediciones compartidas (018), papelera (015), etiquetas y álbumes (016, 014), acceso directo (012), Takeout (007), portátil en Windows y macOS (005), AppImage en Sway.
 
 ## Pendientes / ideas aparcadas
-- `mnemos verificar` no atiende `Ctrl+C` (la vuelta se retoma al relanzar): ver la decisión 005 (propuesta).
+- `mnemos verificar` no atiende `Ctrl+C` (retoma al relanzar): ver la decisión 005 (propuesta).
 - Seguridad: S-03 a S-10 sin arreglar (`docs/seguridad/2026-12-revision-0.5.md`); endurecer la base (`trusted_schema=OFF`, dañada si hay huellas no válidas).
 - La CI de Windows no ejecuta las pruebas de `mnemos-desktop`.
 - Visor en tema claro: «Incluir el movimiento» usa el acento del tema claro sobre el menú oscuro.
