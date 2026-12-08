@@ -1,6 +1,6 @@
 # 026 · Lugares sin conexión
 
-- Estado: borrador
+- Estado: en curso (falta la prueba en la app real)
 - Fase: F4
 - Explorar fase B (spec 021), primera parte: lugares. Cámaras y selfies
   quedan para otra spec; el mapa, para después de la 1.0.
@@ -127,7 +127,7 @@ pendientes por foto** que se retoma donde se quedó. La reutilizarán la spec 02
 - [ ] Con 10 000 fotos, procesar la cola no bloquea la interfaz y `explore`
       sigue por debajo de 100 ms (medida en `docs/rendimiento.md`).
 - [ ] Sin ninguna conexión de red en todo el proceso.
-- [ ] Los originales no se modifican (prueba automática).
+- [x] Los originales no se modifican (prueba automática).
 
 ## Fuera de alcance
 - Mapa (bloque 4 del plan, después de la 1.0).
@@ -159,24 +159,24 @@ pendientes por foto** que se retoma donde se quedó. La reutilizarán la spec 02
   `estado_trabajos`; `Vista` gana `{ lugar: id }`.
 
 ## Tareas (≤1 h cada una)
-1. [ ] Datos: script `scripts/lugares/generar.py`, `lugares.tsv.gz`,
+1. [x] Datos: script `scripts/lugares/generar.py`, `lugares.tsv.gz`,
        `paises-es.tsv`, `docs/terceros.md`; `geodata.rs` con la carga y el
        más cercano; pruebas (Oviedo, Gijón, frontera, mar abierto, polos y
        antimeridiano).
-2. [ ] Migración 0021 y pruebas de migración (cola inicial, disparador,
+2. [x] Migración 0021 y pruebas de migración (cola inicial, disparador,
        cascada, búsqueda reconstruida).
-3. [ ] `jobs.rs`: tomar una tanda, terminar, fallar con intentos, parar si
+3. [x] `jobs.rs`: tomar una tanda, terminar, fallar con intentos, parar si
        falta la biblioteca, cancelar y progreso; pruebas.
-4. [ ] Paso `'lugar'`: coordenadas del EXIF y de vídeos si faltan, lugar más
+4. [x] Paso `'lugar'`: coordenadas del EXIF y de vídeos si faltan, lugar más
        cercano, `places`, columna `place` del índice; pruebas.
-5. [ ] `View::Place`, lista de lugares con recuento y portada, fila
+5. [x] `View::Place`, lista de lugares con recuento y portada, fila
        `places` en `explore` y lugar de una foto para Detalles; pruebas.
-6. [ ] `mnemos lugares <biblioteca>` en la línea de órdenes.
-7. [ ] Tauri: hilo de la cola al abrir y tras importar, evento `trabajos`,
+6. [x] `mnemos lugares <biblioteca>` en la línea de órdenes.
+7. [x] Tauri: hilo de la cola al abrir y tras importar, evento `trabajos`,
        comandos y tipos en `biblioteca.ts`.
-8. [ ] Capturas del diseño (fila Lugares con y sin aviso, Todos los lugares,
-       lugar abierto, Detalles, Ajustes) en claro y oscuro, para aprobar.
-9. [ ] Interfaz: fila Lugares, Todos los lugares y lugar abierto.
-10. [ ] Interfaz: «Lugar» en Detalles y cita de GeoNames en Ajustes.
-11. [ ] Prueba de originales intactos, sección en `docs/arquitectura.md` y
+8. [x] Capturas del diseño (fila Lugares con y sin aviso, Todos los lugares,
+       lugar abierto, Detalles, Ajustes) en claro y oscuro, aprobadas por Paulo el 8 dic (`capturas/026-*.png`).
+9. [x] Interfaz: fila Lugares, Todos los lugares y lugar abierto.
+10. [x] Interfaz: «Lugar» en Detalles y cita de GeoNames en Ajustes.
+11. [x] Prueba de originales intactos, sección en `docs/arquitectura.md` y
         medida con 10 000 fotos en `docs/rendimiento.md`.

@@ -13,6 +13,7 @@
   import ConfirmarEtiqueta from "$lib/etiquetas/ConfirmarEtiqueta.svelte";
   import Etiquetas from "$lib/etiquetas/Etiquetas.svelte";
   import CabeceraColeccion from "$lib/explorar/CabeceraColeccion.svelte";
+  import TodosLugares from "$lib/explorar/TodosLugares.svelte";
   import Explorar from "$lib/explorar/Explorar.svelte";
   import CabeceraPila from "$lib/pilas/CabeceraPila.svelte";
   import { cerrarPila, irA, navegacion } from "$lib/navegacion.svelte";
@@ -187,9 +188,11 @@
     {/if}
     <!-- Explorar (spec 021): las filas, o una colección o un recuerdo con la misma cuadrícula. -->
     {#if navegacion.seccion === "explorar" && !buscando()}
-      {#key `${info.root}#${importacion.version}#${JSON.stringify(navegacion.explorar?.vista ?? null)}`}
+      {#key `${info.root}#${importacion.version}#${JSON.stringify(navegacion.explorar?.vista ?? null)}#${navegacion.todosLugares}`}
         <div class="capa encima">
-          {#if navegacion.explorar === null}
+          {#if navegacion.todosLugares}
+            <TodosLugares version={cambios.version} />
+          {:else if navegacion.explorar === null}
             <Explorar version={cambios.version} />
           {:else}
             <div class="album">

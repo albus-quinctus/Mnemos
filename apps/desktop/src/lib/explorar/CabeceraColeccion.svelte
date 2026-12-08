@@ -35,11 +35,13 @@
   // El pase de diapositivas (spec 028) se ofrece en los recuerdos.
   const recuerdo = $derived(typeof abierto.vista === "object" && "rango" in abierto.vista);
 
-  const subtitulo = $derived(
-    [total === null ? null : textoElementos(total), abierto.detalle ?? null]
-      .filter((t) => t !== null)
-      .join(" · "),
-  );
+  const subtitulo = $derived.by(() => {
+    const cuenta = total === null ? null : textoElementos(total);
+    const partes = abierto.detalleDelante
+      ? [abierto.detalle ?? null, cuenta]
+      : [cuenta, abierto.detalle ?? null];
+    return partes.filter((t) => t !== null).join(" · ");
+  });
 </script>
 
 <header class="cabecera">
