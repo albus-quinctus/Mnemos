@@ -1,6 +1,6 @@
 # 025 · Live Photos y fotos con movimiento
 
-- Estado: borrador
+- Estado: en curso
 - Fase: F2 (0.5 beta)
 
 ## Qué y por qué
@@ -326,27 +326,32 @@ CREATE INDEX photos_live_content ON photos (live_content_id)
        reproducción en el visor, «No se puede reproducir», línea en Detalles
        con Separar, casilla de exportar, colección en Explorar), en claro y
        oscuro (`capturas/025-*.png`), para que Paulo las apruebe.
-2. [ ] `mnemos-imaging`: `motion.rs` con las cuatro reglas de detección y la
+2. [x] `mnemos-imaging`: `motion.rs` con las cuatro reglas de detección y la
        comprobación del clip; `video_info_at`; pruebas con archivos
-       construidos en la prueba.
-3. [ ] `mnemos-imaging`: `apple_content_id` (notas de Apple en JPEG/HEIC,
+       construidos en la prueba. (Hecha en #194)
+3. [x] `mnemos-imaging`: `apple_content_id` (notas de Apple en JPEG/HEIC,
        claves `mdta` en MOV/MP4) y `.mp` como contenedor ISO; pruebas.
-4. [ ] `mnemos-core`: migración 0020, `live_pending` con la detección del
+       (Hecha en #195)
+4. [x] `mnemos-core`: migración 0020, `live_pending` con la detección del
        clip, llamado desde la importación e `index()`; importar `.MP`;
-       `GridPhoto.live`; pruebas.
-5. [ ] `mnemos-core`: emparejado (reglas 1 y 2), `live_photo_id IS NULL` en
+       `GridPhoto.live`; pruebas. (Hecha en #204)
+5. [x] `mnemos-core`: emparejado (reglas 1 y 2), `live_photo_id IS NULL` en
        todas las vistas, búsqueda, colecciones y recuentos, colección «Con
        movimiento»; `unlink_live` con deshacer; pruebas y medidas.
-6. [ ] `mnemos-core`: el compañero en `resolver` (archivo, papelera,
+       (Hecha en #210)
+6. [x] `mnemos-core`: el compañero en `resolver` (archivo, papelera,
        restaurar, eliminar para siempre, vaciado) y en exportar con
        `incluir_movimiento`; pruebas de cada fila de la tabla.
-7. [ ] Tauri: protocolo `movimiento/<id>` con `Range`, comandos, pasada
-       pendiente al abrir, `incluir_movimiento`; pruebas.
+       (Hecha en #211)
+7. [x] Tauri: protocolo `movimiento/<id>` con `Range`, comandos, pasada
+       pendiente al abrir, `incluir_movimiento`; pruebas. (Hecha en #212)
 8. [ ] Interfaz: insignia en la cuadrícula, botón y reproducción en el visor
        (ratón y `Espacio`), «No se puede reproducir»; pruebas.
 9. [ ] Interfaz: línea en Detalles con Separar y deshacer, casilla en
        exportar, colección en Explorar; pruebas.
-10. [ ] `tests/originales_intactos.rs` y sección «Fotos con movimiento» en
-        `docs/arquitectura.md`.
+10. [x] `tests/originales_intactos.rs` y sección «Fotos con movimiento» en
+        `docs/arquitectura.md`. (Motion Photo importado y Live Photo
+        indexada: detectar, separar, archivar, Papelera y exportar con el
+        movimiento no tocan ningún original)
 11. [ ] Probarlo en la app real con el Takeout del disco (Paulo): `mnemos
         index` dice cuántas fotos con movimiento y Live Photos encontró.
