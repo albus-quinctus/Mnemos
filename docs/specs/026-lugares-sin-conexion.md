@@ -119,9 +119,14 @@ pendientes por foto** que se retoma donde se quedó. La reutilizarán la spec 02
   columna nueva no le estorban (solo añaden).
 
 ## Criterios de aceptación
-- [ ] Las fotos con GPS en el EXIF y los vídeos con ubicación tienen
-      coordenadas y lugar tras procesar la cola.
-- [ ] La cola se retoma tras cerrar la app a mitad, y no repite lo hecho.
+- [x] Las fotos con GPS en el EXIF y los vídeos con ubicación tienen
+      coordenadas y lugar tras procesar la cola (pruebas
+      `el_gps_del_exif_da_coordenadas_lugar_y_busqueda` y
+      `el_video_con_ubicacion_tiene_lugar` en `crates/mnemos-core/src/places.rs`).
+- [x] La cola se retoma tras cerrar la app a mitad, y no repite lo hecho
+      (pruebas `cancelar_a_mitad_deja_el_resto_y_otra_ejecucion_sigue_sin_repetir`
+      en `crates/mnemos-core/src/jobs.rs` y `cancelada_no_cierra_con_final` en
+      `apps/desktop/src-tauri/src/lugares.rs`).
 - [ ] Fila «Lugares» en Explorar, «Ver todos», lugar abierto, «Lugar» en
       Detalles y búsqueda por ciudad, región y país.
 - [ ] Con 10 000 fotos, procesar la cola no bloquea la interfaz y `explore`

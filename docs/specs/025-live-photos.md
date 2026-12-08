@@ -277,21 +277,42 @@ CREATE INDEX photos_live_content ON photos (live_content_id)
   interfaz solo maneja ids.
 
 ## Criterios de aceptación
-- [ ] Un JPEG Motion Photo 1.0, un `MVIMG` con MicroVideo, un HEIC con `mpvd`
+- [x] Un JPEG Motion Photo 1.0, un `MVIMG` con MicroVideo, un HEIC con `mpvd`
       y un JPEG de Samsung con remolque SEF dan su clip con la posición
       exacta; un JPEG con la marca pero sin vídeo no (pruebas en
-      `mnemos-imaging` con archivos construidos en la prueba).
-- [ ] `IMG_1234.HEIC` + `IMG_1234.MOV`, `IMG_1234.JPG` + `IMG_1234.MP4` y
+      `mnemos-imaging` con archivos construidos en la prueba:
+      `lee_un_motion_photo_de_pixel`, `lee_un_microvideo_antiguo`,
+      `lee_la_caja_mpvd_de_un_heic`, `lee_el_remolque_sef_de_samsung` y
+      `marca_sin_video_es_none` en `crates/mnemos-imaging/src/motion.rs`).
+- [x] `IMG_1234.HEIC` + `IMG_1234.MOV`, `IMG_1234.JPG` + `IMG_1234.MP4` y
       `PXL_x.MP.jpg` + `PXL_x.MP` se emparejan; un vídeo de 60 s o con fecha
       lejana no; dos archivos con el mismo identificador de Apple en carpetas
-      distintas sí (pruebas en el núcleo).
-- [ ] El vídeo emparejado no sale en ninguna vista ni recuento y sigue a su
+      distintas sí (pruebas en el núcleo: `empareja_heic_con_mov_por_el_nombre`,
+      `empareja_jpg_con_mp4_sin_distinguir_mayusculas`,
+      `empareja_los_mp_de_pixel`, `no_empareja_un_video_largo_ni_fechas_lejanas`
+      y `el_identificador_de_apple_empareja_en_cualquier_carpeta` en
+      `crates/mnemos-core/src/live.rs`).
+- [x] El vídeo emparejado no sale en ninguna vista ni recuento y sigue a su
       foto al archivar, tirar, restaurar y eliminar para siempre, con deshacer
-      (pruebas en el núcleo).
-- [ ] Separar y volver a examinar no vuelve a emparejar.
-- [ ] El protocolo sirve el clip incrustado por trozos con `Range`.
-- [ ] Exportar con «Incluir el movimiento» deja la foto y su vídeo (o el clip
-      como `.mp4`); sin la casilla, solo la foto.
+      (pruebas en el núcleo: `el_video_emparejado_no_sale_en_ninguna_vista`,
+      `archivar_y_desarchivar_se_llevan_el_video` y
+      `papelera_y_restaurar_se_llevan_el_video_y_deshacer_tambien` en
+      `crates/mnemos-core/src/live.rs`, y
+      `eliminar_para_siempre_se_lleva_el_video_de_la_live_photo` y
+      `el_vaciado_de_30_dias_se_lleva_el_video_de_la_live_photo` en
+      `crates/mnemos-core/src/trash.rs`).
+- [x] Separar y volver a examinar no vuelve a emparejar (prueba
+      `separar_y_deshacer_una_live_photo` en `crates/mnemos-core/src/live.rs`).
+- [x] El protocolo sirve el clip incrustado por trozos con `Range` (pruebas
+      `sirve_el_trozo_del_clip_que_se_pide`, `el_clip_nunca_se_sale_de_su_ventana`
+      y `un_clip_grande_sale_por_trozos_y_quicktime_con_su_tipo` en
+      `apps/desktop/src-tauri/src/media.rs`).
+- [x] Exportar con «Incluir el movimiento» deja la foto y su vídeo (o el clip
+      como `.mp4`); sin la casilla, solo la foto (pruebas
+      `exportar_una_live_photo_con_y_sin_su_video`,
+      `exportar_una_foto_con_movimiento_saca_el_clip_aparte` y
+      `exportar_varias_con_y_sin_el_movimiento` en
+      `crates/mnemos-core/src/live.rs`).
 - [ ] Rendimiento con 10 000 fotos en `docs/rendimiento.md`.
 - [ ] Paulo aprueba las capturas del diseño antes de programar la interfaz.
 - [ ] Los originales no se modifican, mueven ni renombran al detectar,
