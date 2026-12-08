@@ -277,6 +277,37 @@ export function detalles(id: number): Promise<Detalles | null> {
   return invoke("detalles", { id });
 }
 
+// Fotos con movimiento (spec 025).
+
+/** Lo que Detalles enseña del movimiento de una foto (`DatosMovimiento` de Tauri). */
+export interface DatosMovimiento {
+  tipo: "incrustada" | "emparejada";
+  video_id: number | null; // el vídeo emparejado, si lo hay
+  nombre_video: string | null; // «IMG_1234.MOV», sin carpetas
+  duracion_ms: number | null;
+  ancho: number | null;
+  alto: number | null;
+  codec_video: string | null;
+  codec_audio: string | null;
+  frame_us: number | null; // instante del clip que es la foto
+}
+
+export function datosMovimiento(id: number): Promise<DatosMovimiento | null> {
+  return invoke("datos_movimiento", { id });
+}
+
+/** Lo que devuelve Separar para deshacerlo (`mnemos_core::LiveUndo`); la interfaz no lo mira. */
+export type DeshacerMovimiento = unknown;
+
+/** Separa la foto de su vídeo (emparejada) o deja de enseñarla con movimiento (incrustada). */
+export function separarMovimiento(id: number): Promise<DeshacerMovimiento> {
+  return invoke("separar_movimiento", { id });
+}
+
+export function deshacerMovimiento(undo: DeshacerMovimiento): Promise<void> {
+  return invoke("deshacer_movimiento", { undo });
+}
+
 /** Escribe el clip de una foto con movimiento en la carpeta temporal del sistema y lo abre con su aplicación (spec 025). */
 export function abrirMovimientoFuera(id: number): Promise<void> {
   return invoke("abrir_movimiento_fuera", { id });
@@ -366,8 +397,10 @@ export function exportar(
   id: number,
   carpeta: string,
   tamano: TamanoExportacion,
+  incluirMovimiento = false,
 ): Promise<string> {
-  return invoke("exportar", { id, carpeta, tamano });
+  // `incluirMovimiento` (spec 025): junto a la foto, su clip o su vídeo emparejado.
+  return invoke("exportar", { id, carpeta, tamano, incluirMovimiento });
 }
 
 // Exportar varias fotos (spec 017). Empieza en segundo plano y avisa con el
@@ -393,12 +426,14 @@ export function exportarVarias(
   carpeta: string,
   tamano: TamanoExportacion,
   alcance?: Alcance,
+  incluirMovimiento = false,
 ): Promise<void> {
   return invoke("exportar_varias", {
     ids,
     carpeta,
     tamano,
     alcance: alcance ?? null,
+    incluirMovimiento,
   });
 }
 
