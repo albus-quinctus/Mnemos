@@ -22,6 +22,7 @@
   import { nombreTipo, textoFotos } from "$lib/pilas/pilas";
   import { abrirPila } from "$lib/navegacion.svelte";
   import { miniaturaUrl } from "$lib/media";
+  import { apuntarMovimiento } from "$lib/movimiento/movimiento.svelte";
   import {
     alternarDia,
     avisarFallo,
@@ -106,6 +107,8 @@
   let meses = $state<Mes[]>([]);
   // Se guardan sin reactividad profunda: son muchas y solo se añaden.
   let fotos = $state.raw<FotoCuadricula[]>([]);
+  // Para la casilla «Incluir el movimiento» de la selección (spec 025).
+  $effect(() => apuntarMovimiento(fotos));
   let siguiente: Cursor | null = null;
   let quedan = $state(true);
   let cargando = false;

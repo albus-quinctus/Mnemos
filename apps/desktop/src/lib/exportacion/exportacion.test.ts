@@ -37,9 +37,14 @@ describe("exportar varias", () => {
     expect(open).toHaveBeenCalledWith(
       expect.objectContaining({ directory: true, title: "Elige dónde guardar las 3 fotos" }),
     );
-    expect(biblioteca.exportarVarias).toHaveBeenCalledWith([3, 1, 2], "/home/ana/Pendrive", "reducida", undefined);
+    expect(biblioteca.exportarVarias).toHaveBeenCalledWith([3, 1, 2], "/home/ana/Pendrive", "reducida", undefined, false);
     expect(exportacion.actual).toMatchObject({ estado: "en_curso", total: 3, hechas: 0 });
     expect(destino.ultima).toBe("/home/ana/Pendrive");
+  });
+
+  it("pide también el movimiento si la casilla está marcada (spec 025)", async () => {
+    await exportarVarias([3], "original", true);
+    expect(biblioteca.exportarVarias).toHaveBeenCalledWith([3], "/home/ana/Pendrive", "original", undefined, true);
   });
 
   it("con una sola foto el selector habla de la foto", async () => {

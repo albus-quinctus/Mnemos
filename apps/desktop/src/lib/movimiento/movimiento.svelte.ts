@@ -1,8 +1,10 @@
-// Fotos con movimiento (spec 025): de dónde sale el clip y el aviso del
-// examen en segundo plano, sin componentes.
+// Fotos con movimiento (spec 025): de dónde sale el clip, el aviso del examen
+// en segundo plano, los textos de Detalles y la casilla de exportar, sin
+// componentes.
 
 import { listen } from "@tauri-apps/api/event";
-import type { InsigniaMovimiento } from "$lib/biblioteca";
+import { SvelteSet } from "svelte/reactivity";
+import type { DatosMovimiento, FotoCuadricula, InsigniaMovimiento } from "$lib/biblioteca";
 import { avisarCambio } from "$lib/cambios.svelte";
 
 /**
@@ -44,4 +46,41 @@ export function escucharMovimiento(): void {
 
 export function alEvento(evento: EventoMovimiento): void {
   if (evento.incrustadas + evento.emparejadas > 0) avisarCambio();
+}
+
+/** «2,8 s» o «1 s». */
+export function segundos(ms: number): string {
+  return `${(ms / 1000).toLocaleString("es", { maximumFractionDigits: 1 })} s`;
+}
+
+/**
+ * La línea de Detalles: «Foto con movimiento · 1,5 s» (incrustada) o
+ * «Live Photo · IMG_1234.MOV · 2,8 s» (emparejada).
+ */
+export function lineaMovimiento(m: DatosMovimiento): string {
+  const partes =
+    m.tipo === "emparejada" ? ["Live Photo", m.nombre_video] : ["Foto con movimiento"];
+  if (m.duracion_ms) partes.push(segundos(m.duracion_ms));
+  return partes.filter(Boolean).join(" · ");
+}
+
+/** «Incluir el movimiento» al exportar: marcada por defecto, recordada mientras la app está abierta. */
+export const exportarMovimiento = $state({ incluir: true });
+
+// Fotos con movimiento de las cuadrículas cargadas, para saber si la casilla
+// «Incluir el movimiento» tiene sentido en la exportación de la selección.
+const conMovimiento = new SvelteSet<number>();
+
+/** La cuadrícula apunta qué fotos de sus páginas tienen movimiento y cuáles ya no. */
+export function apuntarMovimiento(fotos: readonly FotoCuadricula[]): void {
+  for (const f of fotos) {
+    if (f.live) conMovimiento.add(f.id);
+    else conMovimiento.delete(f.id);
+  }
+}
+
+/** Si alguna de las fotos tiene movimiento, hasta donde lo sabe la interfaz. */
+export function algunaConMovimiento(ids: Iterable<number>): boolean {
+  for (const id of ids) if (conMovimiento.has(id)) return true;
+  return false;
 }

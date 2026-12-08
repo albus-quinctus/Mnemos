@@ -35,6 +35,7 @@
     enCurso,
     exportarVarias,
   } from "$lib/exportacion/exportacion.svelte";
+  import { algunaConMovimiento, exportarMovimiento } from "$lib/movimiento/movimiento.svelte";
 
   const cuantas = $derived(seleccion.ids.size);
   // Pilas (spec 023): cuántas fotos hay de verdad tras las tarjetas elegidas.
@@ -50,12 +51,14 @@
   const enEtiqueta = $derived(etiquetaAbierta() !== null);
 
   // Exportar (spec 017): el mismo menú que el visor.
+  // «Incluir el movimiento» (spec 025) solo sale si alguna foto lo tiene.
+  const conMovimiento = $derived(algunaConMovimiento(seleccion.ids));
   let menuExportar = $state(false);
   let menu = $state<HTMLDivElement>();
 
   function exportarComo(tamano: TamanoExportacion) {
     menuExportar = false;
-    void exportarVarias([...seleccion.ids], tamano);
+    void exportarVarias([...seleccion.ids], tamano, exportarMovimiento.incluir);
   }
 
   function descargar() {
@@ -243,6 +246,16 @@
           Tamaño reducido (2048 px)
           <span>JPEG para compartir, sin ubicación</span>
         </button>
+        {#if conMovimiento}
+          <!-- Spec 025: marcada por defecto y recordada mientras la app está abierta. -->
+          <label class="casilla-menu">
+            <input type="checkbox" bind:checked={exportarMovimiento.incluir} />
+            <div>
+              Incluir el movimiento
+              <span>El vídeo de cada foto con movimiento, junto a ella</span>
+            </div>
+          </label>
+        {/if}
       </div>
     {/if}
   </div>
@@ -405,6 +418,26 @@
   .menu span {
     color: var(--texto-suave);
     font-size: 0.8rem;
+  }
+
+  .casilla-menu {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: 4px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--borde);
+    cursor: pointer;
+  }
+
+  .casilla-menu input {
+    margin: 3px 0 0;
+    accent-color: var(--acento);
+  }
+
+  .casilla-menu div {
+    display: grid;
+    gap: 2px;
   }
 
   .boton:disabled {
