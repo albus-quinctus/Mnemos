@@ -1412,4 +1412,44 @@ mod vaciado {
             (1, 1, 1)
         );
     }
+
+    /// S-02: la base viaja con la biblioteca y no es de fiar. Una huella
+    /// manipulada (`../../../victima`) no puede hacer que el vaciado borre
+    /// archivos fuera de `.mnemos/`: con ella, la receta sería
+    /// `<tmp>/victima.json` y la miniatura `<tmp>/a/victima.jpg`.
+    #[test]
+    fn una_huella_manipulada_no_borra_fuera_de_la_biblioteca() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("a").join("lib");
+        fs::create_dir_all(root.join(ORIGINALS_DIR)).unwrap();
+        let mut lib = Library::create(&root).unwrap();
+        let original = root.join(ORIGINALS_DIR).join("foto.png");
+        write_png(&original, 10, 10, b"foto");
+        lib.index().unwrap();
+        // Carpetas que existen en cualquier biblioteca con miniaturas y
+        // ediciones: en Linux y macOS, `..` solo se resuelve a través de ellas.
+        fs::create_dir_all(root.join(crate::thumbnails::THUMBNAILS_DIR)).unwrap();
+        fs::create_dir_all(root.join(crate::edits::EDITS_DIR)).unwrap();
+        let victimas = [
+            tmp.path().join("a").join("victima.jpg"),
+            tmp.path().join("victima.json"),
+        ];
+        for victima in &victimas {
+            fs::write(victima, b"ajeno").unwrap();
+        }
+        lib.conn
+            .execute(
+                "UPDATE photos SET content_hash = '../../../victima', trashed_at = ?1",
+                [HOY - 40 * DAY],
+            )
+            .unwrap();
+        fs::remove_file(&original).unwrap();
+
+        let report = emptied(lib.empty_expired_trash(HOY, true, |_, _| {}).unwrap());
+
+        assert_eq!(report.deleted.len(), 1);
+        for victima in &victimas {
+            assert!(victima.exists(), "se ha borrado {}", victima.display());
+        }
+    }
 }
