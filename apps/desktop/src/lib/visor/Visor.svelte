@@ -28,6 +28,7 @@
     type Camara,
     type DatosMovimiento,
     type DatosVideo,
+    type CarpetaOrigen,
     type Detalles,
     type Lugar,
     lugarDeFoto,
@@ -57,7 +58,8 @@
   import { lineaCompartida } from "$lib/editor/compartida";
   import Editor from "$lib/editor/Editor.svelte";
   import EtiquetasFoto from "$lib/etiquetas/EtiquetasFoto.svelte";
-  import { abrirEtiqueta, abrirLugar, abrirPila } from "$lib/navegacion.svelte";
+  import { importadaEl, posicionDeOrigen, rutaOrigen } from "$lib/carpetas/carpetas";
+  import { abrirCarpeta, abrirEtiqueta, abrirLugar, abrirPila } from "$lib/navegacion.svelte";
   import { lugarCompleto } from "$lib/explorar/explorar";
   import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "$lib/media";
   import {
@@ -481,6 +483,12 @@
   function abrirEtiquetaDesdeVisor(id: number) {
     onCerrar();
     abrirEtiqueta(id);
+  }
+
+  /** «Carpeta de origen» (spec 028): abre Carpetas › Origen en esa carpeta. */
+  function abrirOrigenDesdeVisor(origen: CarpetaOrigen) {
+    onCerrar();
+    abrirCarpeta(posicionDeOrigen(origen));
   }
   // Lugar de la foto (spec 026): pulsarlo abre sus fotos en Explorar.
   let lugarInfo = $state<Lugar | null>(null);
@@ -1394,6 +1402,22 @@
           {/if}
           <dt>Ruta</dt>
           <dd class="mono">{info.rel_path}</dd>
+          {#if info.source_folder}
+            {@const origen = info.source_folder}
+            <dt>Carpeta de origen</dt>
+            <dd>
+              <button
+                type="button"
+                class="carpeta-origen"
+                title="Abrir en Carpetas › Origen"
+                onclick={() => abrirOrigenDesdeVisor(origen)}
+              >
+                <Icono nombre="carpetas" tamano={16} />
+                <span>{rutaOrigen(origen)}</span>
+              </button>
+              <span class="origen">{importadaEl(origen)}</span>
+            </dd>
+          {/if}
           <dt>Dimensiones</dt>
           {#if versionActual}
             <dd>
@@ -1724,6 +1748,28 @@
   .mono {
     font-family: var(--fuente-mono);
     font-size: 0.85rem;
+  }
+
+  .carpeta-origen {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--visor-texto);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .carpeta-origen span {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .carpeta-origen:hover span {
+    text-decoration-thickness: 2px;
   }
 
   .origen {
