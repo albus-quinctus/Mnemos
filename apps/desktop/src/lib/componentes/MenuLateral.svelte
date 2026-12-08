@@ -11,6 +11,7 @@
     { nombre: "Fotos", icono: "fotos", seccion: "fotos" },
     { nombre: "Explorar", icono: "explorar", seccion: "explorar" },
     { nombre: "Álbumes", icono: "albumes", seccion: "albumes" },
+    { nombre: "Carpetas", icono: "carpetas", seccion: "carpetas" },
     { nombre: "Etiquetas", icono: "etiquetas", seccion: "etiquetas" },
     { nombre: "Favoritos", icono: "estrella", seccion: "favoritos" },
     { nombre: "Archivo", icono: "archivo", seccion: "archivo" },

@@ -1,5 +1,6 @@
 // Sección que se ve en el panel principal. El menú lateral la cambia.
 import type { Vista } from "$lib/biblioteca";
+import type { Posicion } from "$lib/carpetas/carpetas";
 import { limpiarBusqueda } from "$lib/busqueda/busqueda.svelte";
 import { limpiarSeleccion } from "$lib/seleccion/seleccion.svelte";
 
@@ -7,6 +8,7 @@ export type Seccion =
   | "fotos"
   | "explorar"
   | "albumes"
+  | "carpetas"
   | "etiquetas"
   | "favoritos"
   | "archivo"
@@ -21,6 +23,8 @@ export const navegacion = $state({
   album: null as number | null,
   etiqueta: null as number | null,
   explorar: null as AbiertoEnExplorar | null,
+  // En Carpetas (spec 028): la pestaña y la carpeta abierta dentro del árbol.
+  carpeta: { tipo: "biblioteca", importacion: null, ruta: "" } as Posicion,
   // La pila abierta (spec 023), encima de cualquier sección; `null` si no hay.
   pila: null as number | null,
 });
@@ -44,6 +48,8 @@ export function irA(seccion: Seccion) {
   navegacion.etiqueta = null;
   navegacion.explorar = null;
   navegacion.pila = null;
+  // Carpetas se abre en la raíz de la última pestaña vista.
+  navegacion.carpeta = { tipo: navegacion.carpeta.tipo, importacion: null, ruta: "" };
 }
 
 /** Abre una pila encima de lo que se ve (spec 023). La selección se pierde. */
@@ -86,4 +92,16 @@ export function abrirEtiqueta(id: number) {
   navegacion.album = null;
   navegacion.etiqueta = id;
   navegacion.explorar = null;
+}
+
+/** Abre una carpeta de la vista Carpetas (spec 028), encima de lo que haya. */
+export function abrirCarpeta(posicion: Posicion) {
+  limpiarBusqueda();
+  limpiarSeleccion();
+  navegacion.seccion = "carpetas";
+  navegacion.album = null;
+  navegacion.etiqueta = null;
+  navegacion.explorar = null;
+  navegacion.pila = null;
+  navegacion.carpeta = posicion;
 }
