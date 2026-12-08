@@ -4,7 +4,7 @@
   // carga. La anterior y la siguiente se precargan en memoria.
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { destino } from "$lib/exportacion/exportacion.svelte";
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import {
     abrirConOtraAplicacion,
@@ -78,6 +78,15 @@
   import { seEliminaraEl } from "$lib/papelera/fechas";
   import { borrado } from "$lib/papelera/papelera.svelte";
   import { CacheImagenes, vecinas } from "./cache";
+  import {
+    abrirPase,
+    esTeclaPase,
+    indiceDeInicio,
+    pase,
+    pedirLista,
+    SIN_FOTOS,
+    type OrigenPase,
+  } from "$lib/diapositivas/abrir.svelte";
   import { fechas } from "./fechas.svelte";
   import {
     apertura,
@@ -109,6 +118,7 @@
     onEliminar,
     alcance,
     pilaAbierta,
+    origenPase,
   }: {
     fotos: FotoCuadricula[];
     indice: number;
@@ -134,6 +144,9 @@
     alcance?: Alcance;
     // La pila cuya vista es esta cuadrícula: ahí se ofrece «Usar como portada».
     pilaAbierta?: number;
+    // La vista o la búsqueda de la que se abrió, para el pase de diapositivas
+    // (spec 028). Sin ella no se ofrece el pase.
+    origenPase?: OrigenPase;
   } = $props();
   const alcanceVisor = $derived<Alcance | undefined>(
     alcance ?? (pilaAbierta === undefined ? undefined : "foto"),
@@ -831,9 +844,82 @@
     }
   }
 
+  // Pase de diapositivas (spec 028): empieza en la foto abierta y sigue por la
+  // vista o la búsqueda de origen. Al salir, el visor queda en la última que
+  // se vio. Mientras el visor está abierto, F5 es suyo y no de la cabecera.
+  onMount(() => {
+    pase.visores++;
+    return () => {
+      pase.visores--;
+    };
+  });
+
+  // ¿Hay fotos para el pase? Sin ninguna (solo vídeos), el botón se apaga.
+  let hayFotosPase = $state<boolean | null>(null);
+  $effect(() => {
+    const origen = origenPase;
+    if (!origen) return;
+    let vigente = true;
+    pedirLista(origen)
+      .then((lista) => {
+        if (vigente) hayFotosPase = lista.length > 0;
+      })
+      .catch(() => {});
+    return () => {
+      vigente = false;
+    };
+  });
+
+  let empezandoPase = false;
+  async function empezarElPase() {
+    if (!origenPase || enPapelera || enEditor || empezandoPase || pase.abierto) return;
+    empezandoPase = true;
+    try {
+      const lista = await pedirLista(origenPase);
+      hayFotosPase = lista.length > 0;
+      if (lista.length === 0) return avisar(SIN_FOTOS, false);
+      const desde = indiceDeInicio(
+        lista,
+        fotos.map((f) => f.id),
+        indice,
+      );
+      abrirPase(lista, desde, volverDelPase);
+    } catch (e) {
+      avisar(mayuscula(String(e)), true);
+    } finally {
+      empezandoPase = false;
+    }
+  }
+
+  // La última foto del pase puede no estar aún entre las cargadas: se piden
+  // más páginas hasta encontrarla o hasta que no queden.
+  let fotoDelPase = $state<number | null>(null);
+  function volverDelPase(ultima: number | null) {
+    fotoDelPase = ultima;
+    visor?.focus();
+  }
+  $effect(() => {
+    const id = fotoDelPase;
+    if (id === null) return;
+    const i = fotos.findIndex((f) => f.id === id);
+    if (i >= 0) {
+      fotoDelPase = null;
+      if (i !== indice) onCambiar(i);
+    } else if (quedan) {
+      onPedirMas();
+    } else {
+      fotoDelPase = null;
+    }
+  });
+
   function alPulsar(e: KeyboardEvent) {
     // El editor tiene sus propias teclas.
     if (enEditor) return;
+    if (esTeclaPase(e) && origenPase) {
+      e.preventDefault();
+      void empezarElPase();
+      return;
+    }
     if (!enPapelera && esTeclaCopiar(e)) {
       if (copiaTexto(e.target, String(window.getSelection() ?? ""))) return;
       e.preventDefault();
@@ -1087,6 +1173,19 @@
         onclick={aPapelera}
       >
         <Icono nombre="papelera" />
+      </button>
+    {/if}
+    {#if origenPase}
+      <button
+        type="button"
+        class="boton"
+        aria-label="Diapositivas"
+        aria-keyshortcuts="F5"
+        title={hayFotosPase === false ? SIN_FOTOS : "Diapositivas (F5)"}
+        disabled={hayFotosPase === false}
+        onclick={empezarElPase}
+      >
+        <Icono nombre="diapositivas" />
       </button>
     {/if}
     {/if}

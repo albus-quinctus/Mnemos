@@ -5,7 +5,8 @@
   import { tick } from "svelte";
   import { album as pedirAlbum, eliminarAlbum, renombrarAlbum, type Album } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
-  import { irA } from "$lib/navegacion.svelte";
+  import BotonDiapositivas from "$lib/diapositivas/BotonDiapositivas.svelte";
+  import { irA, navegacion } from "$lib/navegacion.svelte";
   import { MAX_NOMBRE, nombreValido, subtituloAlbum } from "./albumes";
   import { cargarAlbumes } from "./estado.svelte";
 
@@ -123,25 +124,33 @@
         <p class="error" role="alert">{error}</p>
       {/if}
     </div>
-    <div class="menu">
-      <button
-        type="button"
-        class="puntos"
-        aria-label="Más opciones del álbum"
-        aria-haspopup="menu"
-        aria-expanded={menuAbierto}
-        onclick={() => (menuAbierto = !menuAbierto)}
-      >
-        <Icono nombre="puntos" grosor={3} />
-      </button>
-      {#if menuAbierto}
-        <div class="desplegable" role="menu">
-          <button type="button" role="menuitem" onclick={empezarAEditar}>Cambiar nombre</button>
-          <button type="button" role="menuitem" class="peligro" onclick={pedirEliminar}>
-            Eliminar álbum
-          </button>
-        </div>
-      {/if}
+    <div class="acciones-cab">
+      <BotonDiapositivas
+        vista={{ album: id }}
+        ayuda="Ver el álbum a pantalla completa"
+        {version}
+        tapada={navegacion.pila !== null || editando || menuAbierto || confirmando}
+      />
+      <div class="menu">
+        <button
+          type="button"
+          class="puntos"
+          aria-label="Más opciones del álbum"
+          aria-haspopup="menu"
+          aria-expanded={menuAbierto}
+          onclick={() => (menuAbierto = !menuAbierto)}
+        >
+          <Icono nombre="puntos" grosor={3} />
+        </button>
+        {#if menuAbierto}
+          <div class="desplegable" role="menu">
+            <button type="button" role="menuitem" onclick={empezarAEditar}>Cambiar nombre</button>
+            <button type="button" role="menuitem" class="peligro" onclick={pedirEliminar}>
+              Eliminar álbum
+            </button>
+          </div>
+        {/if}
+      </div>
     </div>
   </div>
 </header>
@@ -249,9 +258,15 @@
     color: var(--error);
   }
 
+  .acciones-cab {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.3rem;
+  }
+
   .menu {
     position: relative;
-    margin-top: 0.3rem;
   }
 
   .puntos {
