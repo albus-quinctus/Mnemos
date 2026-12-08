@@ -41,6 +41,12 @@
 //! retomado, y de una foto editada sin miniatura del original), buscar
 //! parecidas y «No son parecidas» con su deshacer no tocan los originales, y
 //! dentro de `.mnemos/` solo cambian la base, `copias/` y `tmp/`.
+//!
+//! Spec 028, tarea 12: importar (con su anotación en `imports` y
+//! `source_folders`), los árboles de carpetas, las vistas de carpeta, la
+//! colección «Archivos grandes», el pase de diapositivas y los detalles con
+//! la carpeta de origen no tocan los originales ni la carpeta de origen, y
+//! ningún archivo cambia de sitio ni de nombre.
 
 #![cfg(test)]
 
@@ -52,8 +58,9 @@ use std::time::SystemTime;
 
 use mnemos_core::export_many::export_many;
 use mnemos_core::{
-    Alcance, BackupKind, Error, ExportSize, JobStep, JobStop, Library, Scope, SearchFilters,
-    SearchQuery, TimelineCursor, VerifyOptions, View, list_backups, restore_backup,
+    Alcance, BackupKind, Collection, Error, ExportSize, FolderKind, FolderNode, JobStep, JobStop,
+    LARGE_FILE_BYTES, Library, Scope, SearchFilters, SearchQuery, TimelineCursor, VerifyOptions,
+    View, list_backups, restore_backup,
 };
 use mnemos_imaging::recipe::Geometry;
 
@@ -1177,5 +1184,109 @@ fn las_parecidas_no_tocan_los_originales() {
         estado_de_datos(raiz.path()),
         datos_antes,
         "Parecidas ha cambiado algo de .mnemos/ fuera de la base"
+    );
+}
+
+/// Ids de las carpetas con fotos directamente de todo el árbol.
+fn carpetas(nodos: &[FolderNode]) -> Vec<i64> {
+    let mut ids = Vec::new();
+    for nodo in nodos {
+        ids.extend(nodo.folder);
+        ids.extend(carpetas(&nodo.children));
+    }
+    ids
+}
+
+#[test]
+fn carpetas_grandes_y_diapositivas_no_tocan_los_originales() {
+    // Origen con subcarpetas: una foto en la raíz, otra en `Viaje/`, un
+    // archivo de más de 10 MiB en `Viaje/Playa/` y un vídeo, que el pase se
+    // salta.
+    let origen = tempfile::tempdir().unwrap();
+    let playa = origen.path().join("Viaje").join("Playa");
+    fs::create_dir_all(&playa).unwrap();
+    let fixture = |nombre: &str| Path::new(FIXTURES).join(nombre);
+    fs::copy(fixture("cmyk.jpg"), origen.path().join("cmyk.jpg")).unwrap();
+    fs::copy(
+        fixture("fecha-exif.jpg"),
+        origen.path().join("Viaje").join("fecha-exif.jpg"),
+    )
+    .unwrap();
+    // Un JPEG con relleno detrás del final de la imagen: otro contenido, así
+    // que no es un duplicado, y más de 10 MiB.
+    let mut grande = fs::read(fixture("fecha-exif.jpg")).unwrap();
+    grande.resize(LARGE_FILE_BYTES as usize + 1024, 0);
+    fs::write(playa.join("grande.jpg"), &grande).unwrap();
+    fs::copy(
+        fixture("video-girado.mp4"),
+        origen.path().join("Viaje").join("video-girado.mp4"),
+    )
+    .unwrap();
+    let origen_antes = estado(origen.path());
+
+    let raiz = tempfile::tempdir().unwrap();
+    let mut lib = Library::create(raiz.path()).unwrap();
+    let informe = lib.import_from(origen.path()).unwrap();
+    assert!(informe.errors.is_empty(), "{:?}", informe.errors);
+    assert_eq!(informe.copied, 4);
+    assert_eq!(
+        estado(origen.path()),
+        origen_antes,
+        "importar ha cambiado la carpeta de origen"
+    );
+    let antes = estado(raiz.path());
+    let rutas_antes = rutas(&lib);
+
+    // Los dos árboles de carpetas y la vista de cada carpeta.
+    let biblioteca = lib.folder_tree(FolderKind::Biblioteca).unwrap();
+    let del_origen = lib.folder_tree(FolderKind::Origen).unwrap();
+    assert_eq!(del_origen.len(), 1, "una importación, un nodo");
+    assert!(del_origen[0].import.is_some());
+    let mut vistas: Vec<View> = carpetas(&biblioteca)
+        .into_iter()
+        .map(View::Folder)
+        .collect();
+    let de_origen = carpetas(&del_origen);
+    assert_eq!(de_origen.len(), 3, "raíz, Viaje y Viaje/Playa");
+    vistas.extend(de_origen.into_iter().map(View::SourceFolder));
+    assert!(vistas.iter().any(|v| matches!(v, View::Folder(_))));
+
+    // «Archivos grandes» y las vistas de siempre.
+    let grandes = View::Collection(Collection::Large);
+    assert_eq!(lib.view_page(grandes, None, 100).unwrap().photos.len(), 1);
+    vistas.extend([grandes, View::Photos]);
+
+    for vista in vistas {
+        lib.view_months(vista).unwrap();
+        lib.view_page(vista, None, 100).unwrap();
+        lib.select_all(Scope::View(vista)).unwrap();
+        lib.slides(vista).unwrap();
+    }
+    // El pase de la biblioteca entera se salta el vídeo.
+    assert_eq!(lib.slides(View::Photos).unwrap().len(), 3);
+    for texto in ["", "grande", "Viaje"] {
+        lib.search_slides(&SearchQuery::parse(texto)).unwrap();
+    }
+
+    // Detalles con la carpeta de origen.
+    let fotos = lib.view_page(View::Photos, None, 100).unwrap().photos;
+    let mut con_origen = 0;
+    for foto in &fotos {
+        let detalles = lib.photo_details(foto.id).unwrap().unwrap();
+        con_origen += usize::from(detalles.source_folder.is_some());
+    }
+    assert_eq!(con_origen, fotos.len());
+
+    assert_eq!(rutas(&lib), rutas_antes, "un archivo ha cambiado de sitio");
+    drop(lib);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "las carpetas o el pase han cambiado un original"
+    );
+    assert_eq!(
+        estado(origen.path()),
+        origen_antes,
+        "la carpeta de origen ha cambiado"
     );
 }
