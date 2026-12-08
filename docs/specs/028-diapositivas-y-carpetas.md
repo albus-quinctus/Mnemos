@@ -204,15 +204,26 @@ número, esta pasa al siguiente libre (se avisa al gestor).
 - [ ] Pausa, anterior, siguiente, velocidad, aleatorio y `Esc` funcionan; la
       velocidad y el aleatorio se recuerdan al reiniciar la app.
 - [ ] Al salir del pase empezado en el visor, el visor queda en la última foto.
-- [ ] Carpetas › Biblioteca enseña `Originales/AAAA/MM` con recuentos que
-      coinciden con las fotos fuera de la Papelera.
-- [ ] Una importación nueva sale en Carpetas › Origen con sus subcarpetas y
-      Detalles enseña la carpeta de origen.
-- [ ] «Archivos grandes» enseña solo archivos de 10 MB o más, del mayor al
-      menor, con su tamaño, por tramos.
+- [x] Carpetas › Biblioteca enseña `Originales/AAAA/MM` con recuentos que
+      coinciden con las fotos fuera de la Papelera (pruebas
+      `arbol_de_biblioteca_con_anos_y_meses` y
+      `recuentos_sin_papelera_y_con_pilas` en
+      `crates/mnemos-core/src/folders.rs`).
+- [x] Una importación nueva sale en Carpetas › Origen con sus subcarpetas y
+      Detalles enseña la carpeta de origen (pruebas
+      `anota_la_importacion_y_la_carpeta_de_origen_de_cada_foto` en
+      `crates/mnemos-core/src/import.rs` y `arbol_de_origen` en
+      `crates/mnemos-core/src/folders.rs`).
+- [x] «Archivos grandes» enseña solo archivos de 10 MB o más, del mayor al
+      menor, con su tamaño, por tramos (pruebas `grandes_desde_10_mib_justos`,
+      `grandes_paginan_por_tamano_e_id_sin_repetir_ni_saltar` y
+      `grandes_van_por_tramos_de_tamano` en
+      `crates/mnemos-core/src/collections.rs`).
 - [ ] `slides` y `folder_tree` tardan menos de 100 ms con 10 000 fotos.
-- [ ] Los originales no se modifican (prueba automática en
-      `tests/originales_intactos.rs`: importar, ver carpetas, pase).
+- [x] Los originales no se modifican (prueba automática en
+      `tests/originales_intactos.rs`: importar, ver carpetas, pase; prueba
+      `carpetas_grandes_y_diapositivas_no_tocan_los_originales` en
+      `crates/mnemos-core/tests/originales_intactos.rs`).
 
 ## Fuera de alcance
 - Música, transiciones a elegir, efecto Ken Burns.
@@ -258,5 +269,8 @@ número, esta pasa al siguiente libre (se avisa al gestor).
 10. [x] Interfaz: Carpetas (barra lateral, pestañas, migas, tarjetas,
         cuadrícula) y línea en Detalles.
 11. [x] Interfaz: tarjeta «Archivos grandes» y cuadrícula por tramos.
-12. [ ] `tests/originales_intactos.rs` y sección en `docs/arquitectura.md`.
+12. [x] `tests/originales_intactos.rs` y sección en `docs/arquitectura.md`.
+        (Hecha en #227: prueba
+        `carpetas_grandes_y_diapositivas_no_tocan_los_originales` y sección
+        «Carpetas, importaciones y archivos grandes (spec 028)».)
 13. [ ] Probarlo en la app real con la biblioteca del disco (Paulo).

@@ -145,17 +145,31 @@ código 0 haya o no parecidas.
 - [ ] La misma imagen recomprimida en JPEG a calidad 50 y reducida a la
       mitad queda a distancia ≤ 2; dos fotos distintas de los fixtures a más
       de 16 (prueba automática).
-- [ ] Una imagen lisa sale como plana y no forma grupo (prueba automática).
-- [ ] El cálculo es incremental: cancelado a medias, la segunda vuelta solo
-      calcula lo que faltaba (prueba automática).
-- [ ] Las copias exactas comparten una sola fila de huella y no forman grupo
-      de parecidas por sí solas (prueba automática).
+- [x] Una imagen lisa sale como plana y no forma grupo (prueba automática:
+      `una_imagen_lisa_es_plana` en `crates/mnemos-imaging/src/perceptual.rs` y
+      `planas_fallidas_papelera_y_videos_no_cuentan` en
+      `crates/mnemos-core/src/similar.rs`).
+- [x] El cálculo es incremental: cancelado a medias, la segunda vuelta solo
+      calcula lo que faltaba (prueba automática: `se_cancela_y_retoma_donde_lo_dejo`
+      y `calcula_desde_la_miniatura_y_no_repite` en
+      `crates/mnemos-core/src/similar.rs`).
+- [x] Las copias exactas comparten una sola fila de huella y no forman grupo
+      de parecidas por sí solas (prueba automática:
+      `calcula_desde_la_miniatura_y_no_repite` y
+      `las_copias_exactas_solas_no_forman_grupo` en
+      `crates/mnemos-core/src/similar.rs`).
 - [ ] Recompresión, reducción y recorte leve de un fixture forman un grupo;
       una foto distinta queda fuera (prueba automática).
-- [ ] «No son parecidas» quita el grupo y sobrevive a reabrir la biblioteca;
-      deshacer lo devuelve (prueba automática).
-- [ ] Un grupo con todas sus fotos en una pila no sale (prueba automática).
-- [ ] Fotos en la Papelera y vídeos no se comparan (prueba automática).
+- [x] «No son parecidas» quita el grupo y sobrevive a reabrir la biblioteca;
+      deshacer lo devuelve (prueba automática:
+      `no_son_parecidas_quita_el_grupo_y_se_deshace` en
+      `crates/mnemos-core/src/similar.rs`).
+- [x] Un grupo con todas sus fotos en una pila no sale (prueba automática:
+      `un_grupo_en_una_sola_pila_no_sale` en `crates/mnemos-core/src/similar.rs`).
+- [x] Fotos en la Papelera y vídeos no se comparan (prueba automática:
+      `planas_fallidas_papelera_y_videos_no_cuentan` y
+      `imagenes_lisas_danadas_videos_y_papelera` en
+      `crates/mnemos-core/src/similar.rs`).
 - [ ] Grupos con 10 000 huellas sintéticas en menos de 1 s.
 - [ ] Ni el cálculo ni la búsqueda ni la CLI modifican originales (prueba
       automática); solo escriben en las tablas nuevas.
