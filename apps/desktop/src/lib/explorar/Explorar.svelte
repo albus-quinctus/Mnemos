@@ -12,6 +12,7 @@
     COLECCIONES,
     haceAnios,
     textoElementos,
+    textoGrandes,
     textoRango,
     ultimaImportacion,
   } from "./explorar";
@@ -46,7 +47,11 @@
   }
 
   const subtituloColeccion = (c: TarjetaColeccion) =>
-    c.last_import !== null ? ultimaImportacion(c.last_import) : textoElementos(c.photos);
+    c.last_import !== null
+      ? ultimaImportacion(c.last_import)
+      : c.total_bytes !== null
+        ? textoGrandes(c.photos, c.total_bytes)
+        : textoElementos(c.photos);
 </script>
 
 <section class="explorar">

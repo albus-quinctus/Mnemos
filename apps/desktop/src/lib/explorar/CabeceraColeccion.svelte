@@ -1,16 +1,18 @@
 <script lang="ts">
   // Cabecera de una colección o un recuerdo abierto desde Explorar (spec 021):
   // volver a Explorar, el nombre y «N elementos». No se puede renombrar ni
-  // borrar.
-  import { vistaMeses } from "$lib/biblioteca";
+  // borrar. En «Archivos grandes» (spec 028): «N archivos · 23,4 GB».
+  import { explorar, vistaMeses } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
   import { abrirAjustes } from "$lib/ajustes/estado.svelte";
   import { irA, type AbiertoEnExplorar } from "$lib/navegacion.svelte";
-  import { textoElementos } from "./explorar";
+  import { coleccionDe, textoElementos, textoGrandes } from "./explorar";
 
   let { abierto, version = 0 }: { abierto: AbiertoEnExplorar; version?: number } = $props();
 
   let total = $state<number | null>(null);
+  // Suma de los tamaños, solo en «Archivos grandes».
+  let bytes = $state<number | null>(null);
 
   // Al abrir y cada vez que cambian datos de fotos (`version`).
   $effect(() => {
@@ -19,6 +21,16 @@
     vistaMeses(vista)
       .then((meses) => (total = meses.reduce((suma, m) => suma + m.photos, 0)))
       .catch(() => (total = null));
+    if (coleccionDe(vista) !== "grandes") {
+      bytes = null;
+      return;
+    }
+    explorar()
+      .then((datos) => {
+        const tarjeta = datos.collections.find((c) => c.collection === "grandes");
+        bytes = tarjeta?.total_bytes ?? null;
+      })
+      .catch(() => (bytes = null));
   });
 
   // Desde Ajustes («Con problemas») se vuelve a Fotos y se reabre Ajustes.
@@ -32,7 +44,10 @@
   }
 
   const subtitulo = $derived(
-    [total === null ? null : textoElementos(total), abierto.detalle ?? null]
+    [
+      total === null ? null : bytes === null ? textoElementos(total) : textoGrandes(total, bytes),
+      abierto.detalle ?? null,
+    ]
       .filter((t) => t !== null)
       .join(" · "),
   );

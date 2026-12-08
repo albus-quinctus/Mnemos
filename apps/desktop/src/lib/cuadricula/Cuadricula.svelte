@@ -51,7 +51,14 @@
   import { diaDe, disponer, nombreDia, visibles, type Opciones } from "./disposicion";
   import { cuandoSeEliminan, enviadasEl } from "$lib/papelera/fechas";
   import { borrado, pedirEliminar, pedirVaciar } from "$lib/papelera/papelera.svelte";
-  import { coleccionDe, esVistaExplorar, importadasEl } from "$lib/explorar/explorar";
+  import {
+    coleccionDe,
+    esVistaExplorar,
+    etiquetaTamano,
+    importadasEl,
+    nombreTramo,
+    textoArchivos,
+  } from "$lib/explorar/explorar";
 
   // Con `texto` o `filtros` (spec 024), la cuadrícula muestra solo los
   // resultados de esa búsqueda.
@@ -97,6 +104,10 @@
   const papelera = $derived(!resultados && vista === "papelera");
   // Añadidas recientemente agrupa por el día de importación (spec 021).
   const recientes = $derived(!resultados && coleccionDe(vista) === "recientes");
+  // «Archivos grandes» agrupa por tramos de tamaño (spec 028): sus «días» y
+  // «meses» son "t3", "t2" y "t1", cada uno en una fila nueva y sin barra de
+  // meses; cada miniatura lleva su tamaño.
+  const grandes = $derived(!resultados && coleccionDe(vista) === "grandes");
 
   const PAGINA = 500;
   // Margen por encima y por debajo de la pantalla que también se pinta, para
@@ -139,6 +150,7 @@
     separacionDias: 16,
     altoTitulo: 44,
     anchoMinDia: 140,
+    grupoEnFilaNueva: grandes,
   });
   const disposicion = $derived(disponer(meses, fotos, opciones));
   const enPantalla = $derived(
@@ -529,7 +541,9 @@
                   class:marcada={completo}
                   role="checkbox"
                   aria-checked={completo}
-                  aria-label="Seleccionar el día {nombreDia(titulo.dia)}"
+                  aria-label={grandes
+                    ? `Seleccionar el tramo ${nombreTramo(titulo.dia)}`
+                    : `Seleccionar el día ${nombreDia(titulo.dia)}`}
                   onclick={() => alternarDia(titulo.dia).catch(avisarFallo)}
                 >
                   {#if completo}<Icono nombre="marca" tamano={14} grosor={3} />{/if}
@@ -540,6 +554,10 @@
                 <span class="quedan">· {cuandoSeEliminan(titulo.dia)}</span>
               {:else if recientes}
                 <span class="fecha">{importadasEl(titulo.dia)}</span>
+              {:else if grandes}
+                {@const archivos = meses.find((m) => m.month === titulo.dia)?.photos ?? idsDia.length}
+                <span class="fecha">{nombreTramo(titulo.dia)}</span>
+                <span class="quedan">· {textoArchivos(archivos)}</span>
               {:else}
                 <span class="fecha">{nombreDia(titulo.dia)}</span>
                 <TituloDia dia={titulo.dia} />
@@ -583,7 +601,19 @@
                   />
                 {/key}
               {/if}
-              {#if foto.media_kind === "video"}
+              {#if grandes}
+                <!-- En «Archivos grandes», el tamaño ocupa el sitio de la duración. -->
+                <span class="insignia duracion" title={foto.media_kind === "video" ? "Vídeo" : undefined}>
+                  {#if foto.media_kind === "video"}
+                    <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+                      <path d="M7 4.5v15l12-7.5z" fill="currentColor" />
+                    </svg>
+                  {:else if foto.edit_version !== null}
+                    <span class="lapiz" title="Editada"><Icono nombre="editar" tamano={12} grosor={2.4} /></span>
+                  {/if}
+                  {etiquetaTamano(foto.size_bytes)}
+                </span>
+              {:else if foto.media_kind === "video"}
                 <span class="insignia duracion" title="Vídeo">
                   <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
                     <path d="M7 4.5v15l12-7.5z" fill="currentColor" />
@@ -620,7 +650,7 @@
                   <Icono nombre="estrella" tamano={18} relleno />
                 </span>
               {/if}
-              {#if foto.edit_version !== null}
+              {#if foto.edit_version !== null && !grandes}
                 <span class="insignia editada" title="Editada">
                   <Icono nombre="editar" tamano={18} grosor={2.2} />
                 </span>
@@ -659,7 +689,7 @@
     {/each}
   </div>
 </div>
-  {#if disposicion.marcas.length > 0}
+  {#if disposicion.marcas.length > 0 && !grandes}
     <BarraMeses
       marcas={disposicion.marcas}
       alto={disposicion.alto}
@@ -922,6 +952,11 @@
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     line-height: 18px;
+    white-space: nowrap;
+  }
+
+  .lapiz {
+    display: flex;
   }
 
   /* Pila (spec 023): arriba a la derecha, lejos de la casilla de selección. */

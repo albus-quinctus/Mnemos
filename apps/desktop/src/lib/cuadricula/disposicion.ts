@@ -14,6 +14,9 @@ export interface Opciones {
   // Ancho que ocupa como mínimo un día que comparte fila, para que su título
   // no pise el del día siguiente cuando tiene una sola foto vertical.
   anchoMinDia?: number;
+  // Cada grupo empieza en una fila nueva, sin compartirla con el anterior
+  // (los tramos de «Archivos grandes», spec 028).
+  grupoEnFilaNueva?: boolean;
 }
 
 export interface Celda {
@@ -116,7 +119,8 @@ export function disponer(meses: Mes[], fotos: FotoCuadricula[], op: Opciones): D
       // Un día de una sola fila corta cabe junto al anterior si hay sitio.
       const corto = filas.length === 1 && !filas[0].completa;
       const ocupa = (fila: FilaDia) => Math.max(fila.anchoUsado, op.anchoMinDia ?? 0);
-      if (abierta && corto && xLibre + op.separacionDias + filas[0].anchoUsado <= ancho) {
+      const cabe = abierta && xLibre + op.separacionDias + filas[0].anchoUsado <= ancho;
+      if (abierta && corto && cabe && !op.grupoEnFilaNueva) {
         const x0 = xLibre + op.separacionDias;
         abierta.titulos.push({ dia, x: x0 });
         abierta.celdas.push(...filas[0].celdas.map((c) => ({ ...c, x: c.x + x0 })));
