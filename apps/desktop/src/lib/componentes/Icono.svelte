@@ -55,6 +55,12 @@
     movimiento:
       "M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM21.5 12.0h.01M20.8 15.6h.01M18.7 18.7h.01M15.6 20.8h.01M12.0 21.5h.01M8.4 20.8h.01M5.3 18.7h.01M3.2 15.6h.01M2.5 12.0h.01M3.2 8.4h.01M5.3 5.3h.01M8.4 3.2h.01M12.0 2.5h.01M15.6 3.2h.01M18.7 5.3h.01M20.8 8.4h.01",
     aviso: "M12 4 2.5 20h19L12 4Zm0 6v4.5m0 2.5h.01",
+    // Pase de diapositivas (spec 028).
+    diapositivas: "M3 5h18v14H3zM10 9v6l5-3z",
+    pausa: "M9 5v14M15 5v14",
+    reproducir: "M7 4.5v15l12-7.5z",
+    aleatorio:
+      "M3 7h3.5c4.5 0 6.5 10 11 10H21M3 17h3.5c1.7 0 3-1.4 4.2-3.3M13.3 10.3C14.5 8.4 15.8 7 17.5 7H21M18.5 4.5 21 7l-2.5 2.5M18.5 14.5 21 17l-2.5 2.5",
   } as const;
 
   export type NombreIcono = keyof typeof trazos;

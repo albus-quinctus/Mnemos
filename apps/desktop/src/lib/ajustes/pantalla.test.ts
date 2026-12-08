@@ -1,5 +1,26 @@
-import { describe, expect, it } from "vitest";
-import { esTeclaPantallaCompleta } from "./pantalla";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// Núcleo simulado: la ventana está o no en pantalla completa.
+let completa = false;
+let sinTauri = false;
+vi.mock("../biblioteca", async (original) => ({
+  ...(await original<typeof import("../biblioteca")>()),
+  estaEnPantallaCompleta: vi.fn(async () => {
+    if (sinTauri) throw new Error("sin Tauri");
+    return completa;
+  }),
+  alternarPantallaCompleta: vi.fn(async () => {
+    if (sinTauri) throw new Error("sin Tauri");
+    completa = !completa;
+    return completa;
+  }),
+}));
+
+import {
+  entrarEnPantallaCompleta,
+  esTeclaPantallaCompleta,
+  salirDePantallaCompleta,
+} from "./pantalla";
 
 const tecla = (
   key: string,
@@ -34,5 +55,31 @@ describe("esTeclaPantallaCompleta", () => {
     expect(esTeclaPantallaCompleta(tecla("f", { ctrlKey: true }))).toBe(false);
     expect(esTeclaPantallaCompleta(tecla("f", { metaKey: true }))).toBe(false);
     expect(esTeclaPantallaCompleta(tecla("F10"))).toBe(false);
+  });
+});
+
+describe("pantalla completa del pase (spec 028)", () => {
+  beforeEach(() => {
+    completa = false;
+    sinTauri = false;
+  });
+
+  it("la pone si no está y avisa de que la ha puesto", async () => {
+    expect(await entrarEnPantallaCompleta()).toBe(true);
+    expect(completa).toBe(true);
+    await salirDePantallaCompleta();
+    expect(completa).toBe(false);
+  });
+
+  it("si ya estaba, no la toca", async () => {
+    completa = true;
+    expect(await entrarEnPantallaCompleta()).toBe(false);
+    expect(completa).toBe(true);
+  });
+
+  it("sin Tauri no falla", async () => {
+    sinTauri = true;
+    expect(await entrarEnPantallaCompleta()).toBe(false);
+    await expect(salirDePantallaCompleta()).resolves.toBeUndefined();
   });
 });
