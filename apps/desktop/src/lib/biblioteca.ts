@@ -277,6 +277,11 @@ export function detalles(id: number): Promise<Detalles | null> {
   return invoke("detalles", { id });
 }
 
+/** Escribe el clip de una foto con movimiento en la carpeta temporal del sistema y lo abre con su aplicación (spec 025). */
+export function abrirMovimientoFuera(id: number): Promise<void> {
+  return invoke("abrir_movimiento_fuera", { id });
+}
+
 // Datos de cámara del EXIF (`mnemos_imaging::CameraInfo`, spec 011).
 export interface Camara {
   camera: string | null;

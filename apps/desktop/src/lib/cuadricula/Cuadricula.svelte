@@ -605,14 +605,30 @@
                   {foto.verify_problem === "falta" ? "Falta" : "Dañada"}
                 </span>
               {/if}
-              {#if foto.stack}
-                <!-- Pila (spec 023): una casilla para todas sus fotos. -->
-                <span
-                  class="insignia pila"
-                  title="Pila de {textoFotos(foto.stack.photos)} ({nombreTipo(foto.stack.kind)}). Pulsa para abrirla"
-                >
-                  <Icono nombre="pila" tamano={14} grosor={2.2} />
-                  {foto.stack.photos}
+              {#if foto.stack || foto.live}
+                <!-- Arriba a la derecha: la pila manda en la esquina y la
+                     insignia de movimiento (spec 025) va a su izquierda. -->
+                <span class="esquina" class:tras-portada={enPila && celda.indice === 0}>
+                  {#if foto.live}
+                    <span
+                      class="movimiento"
+                      title={foto.live.kind === "emparejada"
+                        ? "Live Photo: foto con su vídeo"
+                        : "Foto con movimiento"}
+                    >
+                      <Icono nombre="movimiento" tamano={16} grosor={2} />
+                    </span>
+                  {/if}
+                  {#if foto.stack}
+                    <!-- Pila (spec 023): una casilla para todas sus fotos. -->
+                    <span
+                      class="pila"
+                      title="Pila de {textoFotos(foto.stack.photos)} ({nombreTipo(foto.stack.kind)}). Pulsa para abrirla"
+                    >
+                      <Icono nombre="pila" tamano={14} grosor={2.2} />
+                      {foto.stack.photos}
+                    </span>
+                  {/if}
                 </span>
               {/if}
               {#if foto.favorite}
@@ -924,11 +940,35 @@
     line-height: 18px;
   }
 
-  /* Pila (spec 023): arriba a la derecha, lejos de la casilla de selección. */
-  .pila {
+  /* Pila (spec 023) y movimiento (spec 025): arriba a la derecha, lejos de
+     la casilla de selección. */
+  .esquina {
+    position: absolute;
     top: 8px;
     right: 8px;
-    bottom: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #fff;
+    pointer-events: none;
+  }
+
+  .esquina.tras-portada {
+    right: 84px;
+  }
+
+  .pila {
+    display: flex;
+  }
+
+  /* Solo el icono, sobre una pastilla redonda como la de la pila. */
+  .movimiento {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.6);
   }
 
   /* Lo que encontró «Comprobar biblioteca» (spec 022). */
