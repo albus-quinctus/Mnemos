@@ -26,7 +26,7 @@ pub enum ConsultaBusqueda {
 }
 
 impl ConsultaBusqueda {
-    fn consulta(&self) -> SearchQuery {
+    pub(crate) fn consulta(&self) -> SearchQuery {
         match self {
             ConsultaBusqueda::Texto(texto) => SearchQuery::parse(texto),
             ConsultaBusqueda::ConFiltros { texto, filtros } => {

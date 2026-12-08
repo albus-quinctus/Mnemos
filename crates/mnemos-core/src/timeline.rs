@@ -34,20 +34,41 @@ pub(crate) fn wall_sql(order: &str) -> String {
     }
 }
 
+/// Cómo se agrupa la cuadrícula: las cabeceras de mes y día o los tramos de
+/// tamaño de «Archivos grandes» (spec 028).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Sections {
+    /// Por el mes y el día de la columna por la que se ordena (ver
+    /// [`wall_sql`]).
+    #[default]
+    Date,
+    /// Por tramos de `size_bytes`: `"t3"` (1 GiB o más), `"t2"` (100 MiB o
+    /// más) y `"t1"` (el resto). Se ordenan bien como texto.
+    Size,
+}
+
+/// Tramo de tamaño de una foto, en SQL: ver [`Sections::Size`].
+const SIZE_SECTION: &str = "CASE WHEN size_bytes >= 1073741824 THEN 't3' \
+     WHEN size_bytes >= 104857600 THEN 't2' ELSE 't1' END";
+
 /// Condición extra sobre `photos` para una vista o la búsqueda: un trozo de
-/// SQL que empieza por `AND`, con parámetros anónimos (`?`), sus valores y la
-/// fecha por la que se ordena y se agrupa por días y meses.
+/// SQL que empieza por `AND`, con parámetros anónimos (`?`), sus valores, la
+/// columna por la que se ordena y cómo se agrupa.
 #[derive(Debug)]
 pub(crate) struct Filter {
     pub sql: String,
     pub params: Vec<Value>,
-    /// `DATE` en todas las vistas menos la Papelera, que va por la fecha en
-    /// que se envió cada foto (`trashed_at`).
+    /// `DATE` en casi todas las vistas. La Papelera va por la fecha en que se
+    /// envió cada foto (`trashed_at`), «Añadidas recientemente» por la de
+    /// importación y «Archivos grandes» por `size_bytes`.
     pub order: &'static str,
     /// Del más antiguo al más reciente, con el cursor al revés: solo la vista
     /// de una pila ([`View::Stack`]). Las demás van de lo más reciente a lo
     /// más antiguo.
     pub ascending: bool,
+    /// Qué son `GridPhoto::month` y `GridPhoto::day` y qué cuenta
+    /// `view_months`.
+    pub sections: Sections,
 }
 
 impl Default for Filter {
@@ -57,11 +78,33 @@ impl Default for Filter {
             params: Vec::new(),
             order: DATE,
             ascending: false,
+            sections: Sections::Date,
         }
     }
 }
 
 impl Filter {
+    /// Expresión SQL del grupo grande de la cuadrícula: el mes (`"2026-10"`)
+    /// o el tramo de tamaño.
+    pub(crate) fn month_sql(&self) -> String {
+        match self.sections {
+            Sections::Date => format!("strftime('%Y-%m', {}, 'unixepoch')", wall_sql(self.order)),
+            Sections::Size => SIZE_SECTION.to_owned(),
+        }
+    }
+
+    /// Expresión SQL de la cabecera de la cuadrícula: el día
+    /// (`"2026-10-12"`) o el tramo de tamaño.
+    pub(crate) fn day_sql(&self) -> String {
+        match self.sections {
+            Sections::Date => format!(
+                "strftime('%Y-%m-%d', {}, 'unixepoch')",
+                wall_sql(self.order)
+            ),
+            Sections::Size => SIZE_SECTION.to_owned(),
+        }
+    }
+
     /// Una tarjeta por pila: solo las portadas y las fotos sueltas (spec 023).
     /// Para Fotos, Archivo y Papelera, donde cada foto va con su pila. Sin
     /// los vídeos de las Live Photos, que van con su foto (spec 025).
@@ -132,6 +175,14 @@ pub enum View {
     /// filtro de archivadas o Papelera: enseña todos los miembros.
     #[serde(rename = "pila")]
     Stack(i64),
+    /// Las fotos que están directamente en una carpeta de `Originales/` (spec
+    /// 028), por su id en `folders`; archivadas o no, como Álbumes.
+    #[serde(rename = "carpeta")]
+    Folder(i64),
+    /// Las fotos que estaban directamente en una carpeta del origen de una
+    /// importación (spec 028), por su id en `source_folders`; archivadas o no.
+    #[serde(rename = "carpeta_origen")]
+    SourceFolder(i64),
 }
 
 impl View {
@@ -141,8 +192,9 @@ impl View {
     /// enseña las fotos de la papelera.
     pub(crate) fn filter(self) -> Filter {
         match self {
-            // Los miembros de una pila salen todos, sin la regla de pilas.
-            View::Stack(_) => self.base_filter(),
+            // Los miembros de una pila salen todos, sin la regla de pilas, y
+            // en «Archivos grandes» cada archivo cuenta por separado.
+            View::Stack(_) | View::Collection(Collection::Large) => self.base_filter(),
             View::Photos | View::Archive | View::Trash => self.base_filter().covers(),
             _ => self.base_filter().cards(),
         }
@@ -162,6 +214,7 @@ impl View {
                     params: vec![Value::from(tag)],
                     order: DATE,
                     ascending: false,
+                    sections: Sections::Date,
                 };
             }
             View::Album(album) => {
@@ -172,6 +225,7 @@ impl View {
                     params: vec![Value::from(album)],
                     order: DATE,
                     ascending: false,
+                    sections: Sections::Date,
                 };
             }
             View::Stack(stack) => {
@@ -180,6 +234,21 @@ impl View {
                     params: vec![Value::from(stack)],
                     order: DATE,
                     ascending: true,
+                    sections: Sections::Date,
+                };
+            }
+            View::Folder(folder) => {
+                return Filter {
+                    sql: " AND trashed_at IS NULL AND folder_id = ?".to_owned(),
+                    params: vec![Value::from(folder)],
+                    ..Filter::default()
+                };
+            }
+            View::SourceFolder(folder) => {
+                return Filter {
+                    sql: " AND trashed_at IS NULL AND source_folder_id = ?".to_owned(),
+                    params: vec![Value::from(folder)],
+                    ..Filter::default()
                 };
             }
             View::Collection(collection) => return collection.filter(),
@@ -190,6 +259,7 @@ impl View {
                     params: vec![Value::from(place)],
                     order: DATE,
                     ascending: false,
+                    sections: Sections::Date,
                 };
             }
             View::Range { desde, hasta } => {
@@ -202,6 +272,7 @@ impl View {
                     params: vec![Value::from(desde), Value::from(hasta)],
                     order: DATE,
                     ascending: false,
+                    sections: Sections::Date,
                 };
             }
         };
@@ -210,11 +281,13 @@ impl View {
             params: Vec::new(),
             order,
             ascending: false,
+            sections: Sections::Date,
         }
     }
 }
 
-/// Un mes con fotos, en hora local: `"2026-10"`.
+/// Un mes con fotos, en hora local: `"2026-10"`. En «Archivos grandes»
+/// (spec 028), un tramo de tamaño: `"t3"`, `"t2"` o `"t1"`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Month {
     pub month: String,
@@ -228,15 +301,19 @@ pub struct GridPhoto {
     pub id: i64,
     /// Nombre del archivo, sin carpetas, para el marcador "Sin vista previa".
     pub name: String,
+    /// Mes en que la agrupa la cuadrícula, `"2024-07"`, o su tramo de tamaño
+    /// en «Archivos grandes» (ver `day`).
     pub month: String,
     /// Día en que la agrupa la cuadrícula, `"2024-07-14"`: el de la hora local
     /// de captura (spec 022) o, en la Papelera, el del envío en la zona del
-    /// equipo.
+    /// equipo. En «Archivos grandes» (spec 028) es el tramo de tamaño:
+    /// `"t3"` (1 GiB o más), `"t2"` (100 MiB o más) o `"t1"` (el resto).
     pub day: String,
     /// Valor por el que se ordena la vista, para el cursor y los rangos de la
     /// selección: la hora local de captura en segundos leídos como UTC
-    /// ([`DATE`]) o, en la Papelera, el instante del envío. No es un instante
-    /// que se pueda mostrar con la zona del equipo: para eso está `day`.
+    /// ([`DATE`]), en la Papelera el instante del envío y en «Archivos
+    /// grandes» el tamaño en bytes. No es un instante que se pueda mostrar
+    /// con la zona del equipo: para eso está `day`.
     pub date: i64,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -254,6 +331,8 @@ pub struct GridPhoto {
     pub media_kind: String,
     /// Duración de un vídeo en milisegundos, si se conoce.
     pub duration_ms: Option<u64>,
+    /// Tamaño del original en bytes.
+    pub size_bytes: u64,
     /// La tarjeta es la portada de una pila (spec 023).
     pub stack: Option<StackBadge>,
     /// Lo que encontró la última comprobación de la biblioteca (spec 022):
@@ -276,6 +355,8 @@ pub struct StackBadge {
 /// Dónde sigue la página siguiente: justo después de esta foto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimelineCursor {
+    /// El valor por el que ordena la vista, como `GridPhoto::date`: una
+    /// fecha o, en «Archivos grandes», el tamaño en bytes.
     pub date: i64,
     pub id: i64,
 }
@@ -347,6 +428,7 @@ impl Library {
             params: vec![Value::from(stack)],
             order: DATE,
             ascending: true,
+            sections: Sections::Date,
         };
         let limit = limit.clamp(1, MAX_PAGE);
         match after {
@@ -359,6 +441,7 @@ impl Library {
                     params: vec![Value::from(stack)],
                     order: DATE,
                     ascending: true,
+                    sections: Sections::Date,
                 };
                 let mut page = self.page_where(&first, None, 1)?;
                 if limit == 1 {
@@ -384,13 +467,13 @@ impl Library {
     }
 
     pub(crate) fn months_where(&self, filter: &Filter) -> Result<Vec<Month>> {
-        let order = filter.order;
+        // Los tramos de tamaño se ordenan como texto igual que los meses.
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT strftime('%Y-%m', {wall}, 'unixepoch') AS month, count(*)
+            "SELECT {month} AS month, count(*)
              FROM photos WHERE 1 {} GROUP BY month ORDER BY month {dir}",
             filter.sql,
             dir = if filter.ascending { "ASC" } else { "DESC" },
-            wall = wall_sql(order)
+            month = filter.month_sql()
         ))?;
         let months = stmt
             .query_map(params_from_iter(&filter.params), |r| {
@@ -419,23 +502,25 @@ impl Library {
         let order = filter.order;
         // Se pide una de más para saber si hay página siguiente.
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, {order}, strftime('%Y-%m', {wall}, 'unixepoch'),
+            "SELECT id, {order}, {month},
                     width, height, coalesce(orientation, 1),
                     content_hash IN (SELECT content_hash FROM thumbnail_failures),
                     rel_path, favorite, archived_at IS NOT NULL, edit_version, content_hash,
-                    media_kind, duration_ms, strftime('%Y-%m-%d', {wall}, 'unixepoch'),
+                    media_kind, duration_ms, {day},
                     stack_id,
                     (SELECT count(*) FROM photos p WHERE p.stack_id = photos.stack_id),
                     (SELECT kind FROM stacks s WHERE s.id = photos.stack_id),
                     verify_problem,
                     motion_length IS NOT NULL AND live_manual = 0,
-                    (SELECT v.id FROM photos v WHERE v.live_photo_id = photos.id LIMIT 1)
+                    (SELECT v.id FROM photos v WHERE v.live_photo_id = photos.id LIMIT 1),
+                    size_bytes
              FROM photos
              WHERE ({order}, id) {cmp} (?, ?) {}
              ORDER BY {order} {dir}, id {dir}
              LIMIT ?",
             filter.sql,
-            wall = wall_sql(order)
+            month = filter.month_sql(),
+            day = filter.day_sql()
         ))?;
         let params = [Value::from(date), Value::from(id)]
             .into_iter()
@@ -489,6 +574,7 @@ impl Library {
                     stack,
                     verify_problem: r.get(18)?,
                     live,
+                    size_bytes: r.get(21)?,
                 };
                 Ok((photo, hash.filter(|_| edit_version.is_some())))
             })?
@@ -822,6 +908,57 @@ mod tests {
         let plan = plan.join(" ");
         assert!(plan.contains("photos_timeline"), "{plan}");
         assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+    }
+
+    /// Plan de la consulta de `page_where` (sin las columnas) para `view`.
+    fn plan_de_pagina(lib: &Library, view: View) -> String {
+        let filter = view.filter();
+        let order = filter.order;
+        let plan: Vec<String> = lib
+            .conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN SELECT id FROM photos WHERE ({order}, id) < (?, ?) {}
+                 ORDER BY {order} DESC, id DESC LIMIT 10",
+                filter.sql
+            ))
+            .unwrap()
+            .query_map(
+                params_from_iter(
+                    [Value::from(i64::MAX), Value::from(i64::MAX)]
+                        .into_iter()
+                        .chain(filter.params),
+                ),
+                |r| r.get(3),
+            )
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        plan.join(" ")
+    }
+
+    #[test]
+    fn archivos_grandes_usa_el_indice_por_tamano() {
+        let (_dir, lib) = library(&[]);
+        let view = View::Collection(Collection::Large);
+        assert_eq!(view.filter().order, "size_bytes");
+        let plan = plan_de_pagina(&lib, view);
+        assert!(plan.contains("photos_size"), "{plan}");
+        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        // Los tramos se cuentan recorriendo el mismo índice.
+        let filter = view.filter();
+        let plan: Vec<String> = lib
+            .conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN SELECT count(*) FROM photos WHERE 1 {}",
+                filter.sql
+            ))
+            .unwrap()
+            .query_map([], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let plan = plan.join(" ");
+        assert!(plan.contains("photos_size"), "{plan}");
     }
 
     #[test]

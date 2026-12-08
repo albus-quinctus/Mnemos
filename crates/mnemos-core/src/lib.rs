@@ -18,6 +18,7 @@ pub mod export;
 pub mod export_many;
 mod files;
 pub mod filters;
+pub mod folders;
 pub mod geodata;
 pub mod import;
 pub mod index;
@@ -31,6 +32,7 @@ pub mod places;
 pub mod search;
 pub mod selection;
 pub mod similar;
+pub mod slideshow;
 pub mod stacks;
 pub mod tags;
 mod taken;
@@ -42,7 +44,7 @@ pub mod verify;
 
 pub use albums::{Album, MAX_ALBUM_NAME};
 pub use backups::{BackupInfo, BackupKind, RestoreReport, list_backups, restore_backup};
-pub use collections::Collection;
+pub use collections::{Collection, LARGE_FILE_BYTES};
 pub use day_titles::{DayTitle, MAX_DAY_TITLE};
 pub use duplicates::{
     DuplicateCopy, DuplicateCursor, DuplicateGroup, DuplicatePage, DuplicateSummary,
@@ -54,10 +56,11 @@ pub use export::ExportSize;
 pub use filters::{
     CameraOption, FilterOptions, GroupOption, KindFilter, LensOption, SearchFilters,
 };
+pub use folders::{FolderKind, FolderNode, ImportInfo};
 pub use import::{ImportReport, Progreso};
 pub use index::{FileError, IndexReport};
 pub use jobs::{JobProgress, JobRun, JobStatus, JobStep, JobStop, MAX_ATTEMPTS};
-pub use library::{Library, LibraryInfo, MediaEdit, PhotoDetails, PhotoMedia};
+pub use library::{Library, LibraryInfo, MediaEdit, PhotoDetails, PhotoMedia, SourceFolderInfo};
 pub use live::{LiveBadge, LiveKind, LiveReport, LiveUndo, MotionMedia};
 pub use organize::{Movidas, Movimiento};
 pub use paths::RelPath;
@@ -68,6 +71,7 @@ pub use similar::{
     PerceptualProgress, PerceptualReport, PerceptualStatus, SimilarCursor, SimilarGroup,
     SimilarPage, SimilarPhoto, SimilarSummary, SimilarUndo,
 };
+pub use slideshow::{MAX_SLIDES, Slide};
 pub use stacks::{Alcance, StackKind, StackUndo};
 pub use tags::{MAX_TAG_NAME, Tag, TagUsage};
 pub use thumbnails::{ThumbnailEvent, ThumbnailJob, ThumbnailQueue, ThumbnailReport};

@@ -11,7 +11,7 @@ use rusqlite::types::Value;
 use crate::error::Result;
 use crate::library::Library;
 use crate::search::SearchQuery;
-use crate::timeline::{Filter, TimelineCursor, View, wall_sql};
+use crate::timeline::{Filter, TimelineCursor, View};
 
 /// Dónde se está seleccionando: una vista o los resultados de una búsqueda.
 #[derive(Debug, Clone, Copy)]
@@ -27,16 +27,12 @@ impl Library {
     }
 
     /// Las fotos de `scope` de un día, `"2024-10-12"`, como agrupa la
-    /// cuadrícula (`GridPhoto::day`). Un día mal escrito no da ninguna.
+    /// cuadrícula (`GridPhoto::day`; en «Archivos grandes», un tramo de
+    /// tamaño como `"t2"`). Un día mal escrito no da ninguna.
     pub fn select_day(&self, scope: Scope<'_>, day: &str) -> Result<Vec<i64>> {
         self.select_where(
             scope,
-            |order| {
-                format!(
-                    " AND strftime('%Y-%m-%d', {}, 'unixepoch') = ?",
-                    wall_sql(order)
-                )
-            },
+            |filter| format!(" AND {} = ?", filter.day_sql()),
             vec![Value::from(day.to_owned())],
         )
     }
@@ -57,7 +53,10 @@ impl Library {
         };
         self.select_where(
             scope,
-            |order| format!(" AND ({order}, id) <= (?, ?) AND ({order}, id) >= (?, ?)"),
+            |filter| {
+                let order = filter.order;
+                format!(" AND ({order}, id) <= (?, ?) AND ({order}, id) >= (?, ?)")
+            },
             vec![
                 Value::from(newer.date),
                 Value::from(newer.id),
@@ -67,12 +66,12 @@ impl Library {
         )
     }
 
-    /// `sql` recibe la fecha por la que ordena la vista (la de la Papelera no
-    /// es la de captura) y devuelve la condición extra.
+    /// `sql` recibe el filtro de la vista (con la columna por la que ordena y
+    /// cómo agrupa) y devuelve la condición extra.
     fn select_where(
         &self,
         scope: Scope<'_>,
-        sql: impl FnOnce(&str) -> String,
+        sql: impl FnOnce(&Filter) -> String,
         params: Vec<Value>,
     ) -> Result<Vec<i64>> {
         let filter = match scope {
@@ -82,13 +81,14 @@ impl Library {
                 None => return Ok(Vec::new()),
             },
         };
+        let sql = sql(&filter);
         let Filter {
             sql: scope_sql,
             params: scope_params,
             order,
             ascending,
+            ..
         } = filter;
-        let sql = sql(order);
         let dir = if ascending { "ASC" } else { "DESC" };
         let mut stmt = self.conn.prepare(&format!(
             "SELECT id FROM photos WHERE 1 {scope_sql} {sql} ORDER BY {order} {dir}, id {dir}"

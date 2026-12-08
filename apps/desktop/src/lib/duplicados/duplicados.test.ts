@@ -74,6 +74,7 @@ describe("duplicados", () => {
         edit_version: null,
         media_kind: "video",
         duration_ms: 42000,
+        size_bytes: 10,
         stack: null,
        
         verify_problem: null,

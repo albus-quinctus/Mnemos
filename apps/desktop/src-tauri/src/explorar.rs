@@ -73,7 +73,8 @@ mod tests {
                 "cover_duration_ms",
                 "cover_edit_version",
                 "last_import",
-                "photos"
+                "photos",
+                "total_bytes"
             ]
         );
         assert_eq!(json["places"], serde_json::json!([]));
