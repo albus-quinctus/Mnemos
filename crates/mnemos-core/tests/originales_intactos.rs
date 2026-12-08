@@ -1149,7 +1149,7 @@ fn las_parecidas_no_tocan_los_originales() {
             |r| r.get(0),
         )
         .unwrap();
-    let miniatura = lib.thumbnail_path(&hash);
+    let miniatura = lib.thumbnail_path(&hash).unwrap();
     if miniatura.is_file() {
         fs::remove_file(&miniatura).unwrap();
     }

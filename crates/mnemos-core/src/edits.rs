@@ -23,7 +23,7 @@ use serde::Serialize;
 use crate::error::{Error, Result};
 use crate::files::{hash_file, unix_secs};
 use crate::library::{DATA_DIR, Library, TMP_DIR};
-use crate::paths::RelPath;
+use crate::paths::{RelPath, is_content_hash};
 
 /// Carpeta de las recetas, relativa a la raíz.
 pub const EDITS_DIR: &str = ".mnemos/ediciones";
@@ -32,9 +32,16 @@ pub const EDITS_DIR: &str = ".mnemos/ediciones";
 const DAMAGED_SUFFIX: &str = ".danado";
 
 /// Ruta relativa de la receta de las fotos con esta huella.
-pub fn recipe_rel_path(content_hash: &str) -> String {
-    let prefix = content_hash.get(..2).unwrap_or("00");
-    format!("{EDITS_DIR}/{prefix}/{content_hash}.json")
+///
+/// La huella viene de la base de datos, que no es de fiar: si no es válida
+/// (ver [`is_content_hash`]), devuelve `None` y no hay receta (nunca una
+/// ruta fuera de `.mnemos/`).
+pub fn recipe_rel_path(content_hash: &str) -> Option<String> {
+    if !is_content_hash(content_hash) {
+        return None;
+    }
+    let prefix = &content_hash[..2];
+    Some(format!("{EDITS_DIR}/{prefix}/{content_hash}.json"))
 }
 
 /// Lo que hay en disco para una foto.
@@ -195,6 +202,10 @@ impl Library {
                 hash
             }
         };
+        // Con una huella no válida no se escribe ninguna receta.
+        if !is_content_hash(&hash) {
+            return Err(Error::InvalidContentHash(hash));
+        }
         let mut recipe = match read_recipe(&self.root, &hash)? {
             StoredRecipe::Valid(recipe) => recipe,
             StoredRecipe::None => Recipe::new(original_ref(&target, &path, &hash)),
@@ -257,7 +268,7 @@ impl Library {
                     .file_name()
                     .and_then(|n| n.to_str())
                     .and_then(|n| n.strip_suffix(".json"))
-                    .filter(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .filter(|h| is_content_hash(h))
                     .map(str::to_owned)
                 else {
                     continue;
@@ -321,9 +332,11 @@ fn set_cached_version(conn: &Connection, hash: &str, version: Option<u32>) -> Re
 /// a hacer falta, se regeneran. La del original no se toca nunca. Un fallo al
 /// borrar no importa.
 fn remove_stale_thumbnails(root: &Path, hash: &str, keep: Option<u32>) {
-    let dir = root
-        .join(crate::thumbnails::thumbnail_rel_path(hash))
-        .with_file_name("");
+    // Con una huella no válida no hay miniaturas suyas que borrar.
+    let Some(thumbnail) = crate::thumbnails::thumbnail_rel_path(hash) else {
+        return;
+    };
+    let dir = root.join(thumbnail).with_file_name("");
     let Ok(entries) = read_dir_or_empty(&dir) else {
         return;
     };
@@ -369,9 +382,13 @@ fn original_ref(target: &EditTarget, path: &Path, hash: &str) -> OriginalRef {
 }
 
 /// Lee la receta de una huella. Solo un fallo de lectura del disco es un
-/// error; un archivo que no se entiende es [`StoredRecipe::Damaged`].
+/// error; un archivo que no se entiende es [`StoredRecipe::Damaged`]. Con una
+/// huella no válida no hay receta: [`StoredRecipe::None`].
 pub(crate) fn read_recipe(root: &Path, hash: &str) -> io::Result<StoredRecipe> {
-    let bytes = match fs::read(root.join(recipe_rel_path(hash))) {
+    let Some(rel) = recipe_rel_path(hash) else {
+        return Ok(StoredRecipe::None);
+    };
+    let bytes = match fs::read(root.join(rel)) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(StoredRecipe::None),
         Err(err) => return Err(err),
@@ -389,7 +406,8 @@ pub(crate) fn read_recipe(root: &Path, hash: &str) -> io::Result<StoredRecipe> {
 fn write_recipe(root: &Path, hash: &str, recipe: &Recipe) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let json = recipe.to_json()?;
-    let dest = root.join(recipe_rel_path(hash));
+    let rel = recipe_rel_path(hash).ok_or_else(|| Error::InvalidContentHash(hash.to_owned()))?;
+    let dest = root.join(rel);
     let tmp_dir = root.join(DATA_DIR).join(TMP_DIR);
     fs::create_dir_all(&tmp_dir)?;
     let part = tmp_dir.join(format!(
@@ -411,7 +429,9 @@ fn write_recipe(root: &Path, hash: &str, recipe: &Recipe) -> Result<()> {
 /// Aparta una receta dañada con un nombre libre (`.json.danado`,
 /// `.json.danado-2`…) en vez de borrarla.
 fn set_aside(root: &Path, hash: &str) -> io::Result<PathBuf> {
-    let src = root.join(recipe_rel_path(hash));
+    let rel = recipe_rel_path(hash)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "la huella no es válida"))?;
+    let src = root.join(rel);
     let mut dest = src.with_extension(format!("json{DAMAGED_SUFFIX}"));
     let mut n = 2;
     while dest.exists() {
@@ -452,7 +472,7 @@ mod tests {
         }
 
         fn recipe_path(&self) -> PathBuf {
-            self.root().join(recipe_rel_path(&self.hash()))
+            self.root().join(recipe_rel_path(&self.hash()).unwrap())
         }
     }
 
@@ -697,7 +717,7 @@ mod tests {
         assert_eq!(s.lib.photo_recipe(s.id).unwrap(), StoredRecipe::None);
         s.lib.save_edit(s.id, giro()).unwrap();
         assert_eq!(s.hash(), hash);
-        assert!(s.root().join(recipe_rel_path(&hash)).is_file());
+        assert!(s.root().join(recipe_rel_path(&hash).unwrap()).is_file());
     }
 
     fn cached(s: &Setup) -> Option<u32> {
@@ -786,7 +806,7 @@ mod tests {
         let mut s = setup();
         s.lib.generate_thumbnails().unwrap();
         let hash = s.hash();
-        let original_thumb = s.root().join(thumbnail_rel_path(&hash));
+        let original_thumb = s.root().join(thumbnail_rel_path(&hash).unwrap());
         let (w, h) = image::image_dimensions(&original_thumb).unwrap();
         assert_eq!((w, h), (540, 360));
 
@@ -796,7 +816,9 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].edit_version, Some(1));
         s.lib.generate_thumbnails().unwrap();
-        let v1 = s.root().join(thumbnail_rel_path_for(&hash, Some(1)));
+        let v1 = s
+            .root()
+            .join(thumbnail_rel_path_for(&hash, Some(1)).unwrap());
         assert_eq!(image::image_dimensions(&v1).unwrap(), (240, 360));
         assert!(s.lib.pending_thumbnails().unwrap().is_empty());
 
@@ -804,7 +826,9 @@ mod tests {
         s.lib.save_edit(s.id, recorte()).unwrap();
         assert!(!v1.exists());
         s.lib.generate_thumbnails().unwrap();
-        let v2 = s.root().join(thumbnail_rel_path_for(&hash, Some(2)));
+        let v2 = s
+            .root()
+            .join(thumbnail_rel_path_for(&hash, Some(2)).unwrap());
         assert!(v2.is_file());
 
         // Volver al original borra la editada y usa la de siempre.
@@ -876,5 +900,68 @@ mod tests {
             s.lib.save_edit(s.id, giro()),
             Err(Error::OriginalMissing(_))
         ));
+    }
+
+    #[test]
+    fn la_ruta_de_la_receta_va_por_la_huella() {
+        let hash = "0f".repeat(32);
+        assert_eq!(
+            recipe_rel_path(&hash).unwrap(),
+            format!(".mnemos/ediciones/0f/{hash}.json")
+        );
+        for mala in [
+            "",
+            "0f",
+            "../../../victima",
+            "/tmp/victima",
+            "C:\\victima",
+            "..\\..\\victima",
+            &format!("../{}", &hash[3..]),
+            &hash.to_uppercase(),
+        ] {
+            assert_eq!(recipe_rel_path(mala), None, "{mala:?}");
+        }
+    }
+
+    /// S-02: con una huella manipulada en la base, editar no lee, ni aparta,
+    /// ni escribe recetas fuera de `.mnemos/ediciones/`.
+    #[test]
+    fn una_huella_manipulada_no_lee_ni_escribe_fuera() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("a").join("lib");
+        fs::create_dir_all(root.join(ORIGINALS_DIR)).unwrap();
+        let mut lib = Library::create(&root).unwrap();
+        image::RgbImage::new(20, 10)
+            .save_with_format(
+                root.join(ORIGINALS_DIR).join("a.jpg"),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        lib.index().unwrap();
+        fs::create_dir_all(root.join(EDITS_DIR)).unwrap();
+        fs::create_dir_all(root.join(crate::thumbnails::THUMBNAILS_DIR)).unwrap();
+        // Sería la receta de la huella `../../../victima`.
+        let victima = tmp.path().join("victima.json");
+        fs::write(&victima, b"ajeno").unwrap();
+        lib.connection()
+            .execute("UPDATE photos SET content_hash = '../../../victima'", [])
+            .unwrap();
+        let id: i64 = lib
+            .connection()
+            .query_row("SELECT id FROM photos", [], |r| r.get(0))
+            .unwrap();
+
+        assert_eq!(lib.photo_recipe(id).unwrap(), StoredRecipe::None);
+        assert!(matches!(
+            lib.save_edit(id, giro()),
+            Err(Error::InvalidContentHash(_))
+        ));
+        lib.set_edit_version(id, None).unwrap();
+        assert!(lib.set_edit_version(id, Some(1)).is_err());
+
+        assert_eq!(fs::read(&victima).unwrap(), b"ajeno");
+        let restos: Vec<_> = fs::read_dir(tmp.path()).unwrap().flatten().collect();
+        assert_eq!(restos.len(), 2, "{restos:?}");
+        assert_eq!(fs::read_dir(root.join(EDITS_DIR)).unwrap().count(), 0);
     }
 }

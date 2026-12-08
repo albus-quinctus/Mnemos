@@ -93,7 +93,12 @@ impl Library {
         let pending = self.pending_perceptual()?;
         let waiting_thumbnails = pending
             .iter()
-            .filter(|p| !self.thumbnail_path(&p.content_hash).is_file() && !p.edited)
+            .filter(|p| {
+                !self
+                    .thumbnail_path(&p.content_hash)
+                    .is_some_and(|t| t.is_file())
+                    && !p.edited
+            })
             .count() as u64;
         Ok(PerceptualStatus {
             total,
@@ -141,7 +146,8 @@ impl Library {
                 report.cancelled = true;
                 break;
             }
-            let thumb = self.thumbnail_path(&p.content_hash);
+            // Con una huella no válida no hay miniatura de la que partir.
+            let thumb = self.thumbnail_path(&p.content_hash).filter(|t| t.is_file());
             let failure: Option<String> = self
                 .conn
                 .query_row(
@@ -152,7 +158,7 @@ impl Library {
                 .ok();
             let result = if let Some(message) = failure {
                 Some(Err(message))
-            } else if thumb.is_file() {
+            } else if let Some(thumb) = thumb {
                 Some(mnemos_imaging::perceptual_hash_file(&thumb).map_err(|e| e.to_string()))
             } else if p.edited {
                 Some(self.hash_from_original(&p))

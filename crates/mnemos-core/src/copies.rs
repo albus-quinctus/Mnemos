@@ -601,7 +601,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert!(!s.dir.path().join(recipe_rel_path(&hash)).exists());
+        assert!(!s.dir.path().join(recipe_rel_path(&hash).unwrap()).exists());
 
         // La segunda copia toma el siguiente número.
         s.lib.save_edit_as_copy(s.id, &giro()).unwrap();
