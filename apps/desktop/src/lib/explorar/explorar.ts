@@ -1,8 +1,9 @@
 // Textos de la pantalla Explorar (spec 021), sin estado, para probarlos solos.
-import type { Coleccion, Vista } from "$lib/biblioteca";
+import type { Coleccion, Lugar, TarjetaLugar, Vista } from "$lib/biblioteca";
 import type { NombreIcono } from "$lib/componentes/Icono.svelte";
 
-const numero = (n: number) => n.toLocaleString("es");
+// «always»: en español los números de cuatro cifras no se agrupan por defecto.
+const numero = (n: number) => n.toLocaleString("es", { useGrouping: "always" });
 
 /** «Hace 1 año» o «Hace 3 años». */
 export function haceAnios(n: number): string {
@@ -72,7 +73,69 @@ export function coleccionDe(vista: Vista): Coleccion | null {
   return typeof vista === "object" && "coleccion" in vista ? vista.coleccion : null;
 }
 
-/** Vistas que se abren desde Explorar: una colección o un recuerdo. */
+/** Vistas que se abren desde Explorar: una colección, un recuerdo o un lugar. */
 export function esVistaExplorar(vista: Vista): boolean {
-  return typeof vista === "object" && ("coleccion" in vista || "rango" in vista);
+  return typeof vista === "object" && ("coleccion" in vista || "rango" in vista || "lugar" in vista);
 }
+
+// Lugares (spec 026).
+
+/** «Asturias, España»; sin región, solo el país. */
+export function subtituloLugar(lugar: Lugar): string {
+  return [lugar.region, lugar.country].filter((t) => t !== "").join(", ");
+}
+
+/** Bajo el nombre de una tarjeta: «Asturias, España · 128». */
+export function detalleTarjetaLugar(t: TarjetaLugar): string {
+  return `${subtituloLugar(t.place)} · ${numero(t.photos)}`;
+}
+
+/** «Oviedo, Asturias, España», para el panel Detalles. */
+export function lugarCompleto(lugar: Lugar): string {
+  return [lugar.name, subtituloLugar(lugar)].filter((t) => t !== "").join(", ");
+}
+
+/** Aviso bajo el título de la fila: «Buscando lugares… 1 200 de 10 000». */
+export function avisoBuscandoLugares(hechos: number, total: number): string {
+  return `Buscando lugares… ${numero(Math.min(hechos, total))} de ${numero(total)}`;
+}
+
+/** Tarjeta final de la fila: «27 lugares más»; sirve también para el botón. */
+export function textoLugares(n: number): string {
+  return `${numero(n)} ${n === 1 ? "lugar" : "lugares"}`;
+}
+
+export interface GrupoPais {
+  code: string;
+  country: string;
+  photos: number;
+  places: TarjetaLugar[];
+}
+
+/**
+ * Agrupa los lugares por país: países de más a menos fotos y, dentro, ciudades
+ * de más a menos (a igualdad, por nombre).
+ */
+export function agruparPorPais(tarjetas: TarjetaLugar[]): GrupoPais[] {
+  const grupos = new Map<string, GrupoPais>();
+  for (const t of tarjetas) {
+    const g = grupos.get(t.place.country_code) ?? {
+      code: t.place.country_code,
+      country: t.place.country,
+      photos: 0,
+      places: [],
+    };
+    g.photos += t.photos;
+    g.places.push(t);
+    grupos.set(t.place.country_code, g);
+  }
+  const porNombre = (a: string, b: string) => a.localeCompare(b, "es");
+  const lista = [...grupos.values()];
+  for (const g of lista) {
+    g.places.sort((a, b) => b.photos - a.photos || porNombre(a.place.name, b.place.name));
+  }
+  return lista.sort((a, b) => b.photos - a.photos || porNombre(a.country, b.country));
+}
+
+/** Cita de los datos de lugares, para Ajustes (CC BY 4.0). */
+export const CREDITO_LUGARES = "Datos de lugares: GeoNames (geonames.org), licencia CC BY 4.0";

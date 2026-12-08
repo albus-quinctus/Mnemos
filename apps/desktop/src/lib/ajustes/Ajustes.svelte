@@ -39,6 +39,7 @@
     textoRestante,
   } from "./comprobar";
   import { numero } from "./copias";
+  import { CREDITO_LUGARES } from "../explorar/explorar";
 
   // Al abrir se pregunta cómo va la comprobación (puede seguir de antes).
   $effect(() => {
@@ -316,6 +317,11 @@
         {#if comprobacion.error}
           <p class="error" role="alert">{comprobacion.error}</p>
         {/if}
+      </section>
+
+      <section>
+        <h3>Acerca de</h3>
+        <p class="pista creditos">{CREDITO_LUGARES}</p>
       </section>
 
       <footer>MNEMOS {version}</footer>
@@ -810,6 +816,10 @@
   .acciones button:disabled {
     opacity: 0.6;
     cursor: default;
+  }
+
+  .creditos {
+    margin: 0;
   }
 
   footer {
