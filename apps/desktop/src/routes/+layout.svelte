@@ -16,6 +16,7 @@
   import BarraSeleccion from "$lib/seleccion/BarraSeleccion.svelte";
   import Confirmar from "$lib/papelera/Confirmar.svelte";
   import { escucharMetadatos } from "$lib/metadatos/metadatos.svelte";
+  import { escucharMovimiento } from "$lib/movimiento/movimiento.svelte";
   import { escucharPapelera } from "$lib/papelera/papelera.svelte";
   import { haySeleccion } from "$lib/seleccion/seleccion.svelte";
   import { onMount } from "svelte";
@@ -26,6 +27,7 @@
     escucharImportacion();
     escucharPapelera();
     escucharMetadatos();
+    escucharMovimiento();
     escucharExportacion();
   });
 

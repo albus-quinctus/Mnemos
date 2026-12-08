@@ -8,6 +8,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import {
     abrirConOtraAplicacion,
+    abrirMovimientoFuera,
     camara as pedirCamara,
     copiarImagen,
     descargar as descargarFoto,
@@ -51,7 +52,8 @@
   import Editor from "$lib/editor/Editor.svelte";
   import EtiquetasFoto from "$lib/etiquetas/EtiquetasFoto.svelte";
   import { abrirEtiqueta, abrirPila } from "$lib/navegacion.svelte";
-  import { fotoUrl, miniaturaUrl, videoUrl } from "$lib/media";
+  import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "$lib/media";
+  import { fuenteMovimiento } from "$lib/movimiento/movimiento.svelte";
   import { describirErrorVideo } from "$lib/miniaturas-video/generador";
   import { accionVideo, aplicarAccion, sonido } from "./reproductor";
   import {
@@ -253,6 +255,72 @@
     }
   }
 
+  // Fotos con movimiento (spec 025): el botón Movimiento, `Espacio` o mantener
+  // pulsado el ratón reproducen el clip una vez, sin sonido, en el sitio de la
+  // foto; al acabar se vuelve a la foto.
+  const conMovimiento = $derived(!esVideo && !!foto?.live);
+  const srcMovimiento = $derived.by(() => {
+    if (!foto?.live) return "";
+    const f = fuenteMovimiento(foto.id, foto.live);
+    return f.tipo === "video" ? videoUrl(f.id) : movimientoUrl(f.id);
+  });
+  let estadoMovimiento = $state<"quieto" | "reproduciendo" | "no_reproducible">("quieto");
+  let avanceMovimiento = $state(0); // 0 a 1
+  let abriendoMovimiento = $state(false);
+  let manteniendo: ReturnType<typeof setTimeout> | undefined;
+  // Si el clip empezó por mantener pulsado, soltar lo para; si empezó con el
+  // botón o con `Espacio`, sigue hasta el final.
+  let porMantener = false;
+  $effect(() => {
+    void foto?.id;
+    estadoMovimiento = "quieto";
+    avanceMovimiento = 0;
+  });
+
+  function reproducirMovimiento() {
+    if (!conMovimiento) return;
+    if (estadoMovimiento === "reproduciendo") return pararMovimiento();
+    porMantener = false;
+    avanceMovimiento = 0;
+    estadoMovimiento = "reproduciendo";
+  }
+
+  function pararMovimiento() {
+    porMantener = false;
+    if (estadoMovimiento === "reproduciendo") estadoMovimiento = "quieto";
+  }
+
+  function alAvanzarMovimiento(v: HTMLVideoElement) {
+    if (v.duration > 0) avanceMovimiento = v.currentTime / v.duration;
+  }
+
+  // Mantener pulsado sobre la foto: se reproduce mientras se mantiene.
+  function alApretarFoto(e: PointerEvent) {
+    if (!conMovimiento || e.button !== 0 || estadoMovimiento !== "quieto") return;
+    manteniendo = setTimeout(() => {
+      manteniendo = undefined;
+      reproducirMovimiento();
+      porMantener = true;
+    }, 250);
+  }
+
+  function alSoltarFoto() {
+    if (manteniendo) clearTimeout(manteniendo);
+    else if (porMantener) pararMovimiento();
+    manteniendo = undefined;
+  }
+
+  async function abrirMovimiento() {
+    if (!foto || abriendoMovimiento) return;
+    abriendoMovimiento = true;
+    try {
+      await abrirMovimientoFuera(foto.id);
+    } catch (e) {
+      avisar(String(e), true);
+    } finally {
+      abriendoMovimiento = false;
+    }
+  }
   function alCargarVideo(video: HTMLVideoElement) {
     video.volume = sonido.volumen;
     video.muted = sonido.silencio;
@@ -727,6 +795,10 @@
       recorrerPila(e.key === "ArrowRight" ? 1 : -1);
     else if (pila && (e.key === "s" || e.key === "S") && !e.shiftKey) alternarTiraPila();
     else if (esVideo && reproductor && accionVideo(e)) aplicarAccion(reproductor, accionVideo(e));
+    else if (e.key === " " && conMovimiento) {
+      e.preventDefault();
+      reproducirMovimiento();
+    }
     else if ((e.key === "e" || e.key === "E") && !e.shiftKey && !esVideo) abrirEditor();
     else if ((e.key === "t" || e.key === "T") && !e.shiftKey && foto) irAEtiquetas();
     else if ((e.key === "f" || e.key === "F") && !e.shiftKey) alternarFavorita();
@@ -815,6 +887,22 @@
         <span>Eliminar para siempre</span>
       </button>
     {:else}
+    {#if conMovimiento}
+      <button
+        type="button"
+        class="boton movimiento"
+        class:activo={estadoMovimiento === "reproduciendo"}
+        class:apagado={estadoMovimiento === "no_reproducible"}
+        aria-label="Movimiento"
+        aria-pressed={estadoMovimiento === "reproduciendo"}
+        title={estadoMovimiento === "no_reproducible"
+          ? "No se puede reproducir"
+          : "Movimiento (Espacio, o mantén pulsada la foto)"}
+        onclick={reproducirMovimiento}
+      >
+        <Icono nombre="movimiento" />
+      </button>
+    {/if}
     {#if !esVideo}
     <button
       type="button"
@@ -985,12 +1073,57 @@
         <!-- La miniatura ampliada se ve al instante; la completa la tapa al cargar. -->
         <img
           class="miniatura"
+          class:apagada={estadoMovimiento === "no_reproducible"}
+          onpointerdown={alApretarFoto}
+          onpointerup={alSoltarFoto}
+          onpointerleave={alSoltarFoto}
           src={miniaturaUrl(foto.id, guardadas.get(foto.id))}
           alt=""
           draggable="false"
         />
         {#if completa?.estado === "lista"}
-          <img class="completa" src={completa.src} alt={foto.name} draggable="false" />
+          <img
+            class="completa"
+            class:apagada={estadoMovimiento === "no_reproducible"}
+            src={completa.src}
+            alt={foto.name}
+            draggable="false"
+            onpointerdown={alApretarFoto}
+            onpointerup={alSoltarFoto}
+            onpointerleave={alSoltarFoto}
+          />
+        {/if}
+        {#if estadoMovimiento === "reproduciendo"}
+          <!-- El clip, sin sonido, en el sitio de la foto. Al acabar se vuelve
+               a la foto (no al último fotograma). -->
+          <video
+            class="video clip"
+            src={srcMovimiento}
+            poster={completa?.estado === "lista" ? completa.src : miniaturaUrl(foto.id)}
+            muted
+            autoplay
+            playsinline
+            preload="auto"
+            ontimeupdate={(e) => alAvanzarMovimiento(e.currentTarget)}
+            onended={() => (estadoMovimiento = "quieto")}
+            onerror={() => (estadoMovimiento = "no_reproducible")}
+            onpointerup={alSoltarFoto}
+          ></video>
+          <span class="chip-movimiento"><Icono nombre="movimiento" tamano={14} grosor={2} />Movimiento</span>
+          <div class="avance-movimiento" style:--avance={avanceMovimiento}></div>
+        {:else if estadoMovimiento === "no_reproducible"}
+          <div class="no-reproducible" role="status">
+            <p>No se puede reproducir el movimiento</p>
+            <p class="detalle-error">El motor web de este equipo no abre este clip.</p>
+            <div class="acciones-no-reproducible">
+              <button type="button" class="texto" onclick={() => (estadoMovimiento = "quieto")}>
+                Volver a la foto
+              </button>
+              <button type="button" class="texto" disabled={abriendoMovimiento} onclick={abrirMovimiento}>
+                Abrir con otra aplicación
+              </button>
+            </div>
+          </div>
         {/if}
         {/if}
       {/key}
@@ -1448,6 +1581,72 @@
   /* Las acciones van a la derecha, empezando por Editar. */
   .editar {
     margin-left: auto;
+  }
+
+  /* Fotos con movimiento (spec 025). El botón abre el grupo de la derecha. */
+  .boton.movimiento {
+    margin-left: auto;
+  }
+
+  .boton.movimiento + .editar {
+    margin-left: 0;
+  }
+
+  .boton.movimiento.activo {
+    background: var(--visor-texto);
+    color: var(--visor-fondo);
+  }
+
+  .boton.movimiento.apagado {
+    color: var(--visor-texto-suave);
+  }
+
+  .escenario .clip {
+    pointer-events: none;
+  }
+
+  .chip-movimiento {
+    position: absolute;
+    top: 28px;
+    left: 50%;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px 4px 9px;
+    border-radius: 999px;
+    background: rgb(0 0 0 / 0.55);
+    color: #fff;
+    font-size: 0.8rem;
+    font-weight: 600;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+
+  /* Línea fina de avance del clip, bajo la foto. */
+  .avance-movimiento {
+    position: absolute;
+    right: 72px;
+    bottom: 8px;
+    left: 72px;
+    height: 3px;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.15);
+    overflow: hidden;
+  }
+
+  .avance-movimiento::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--visor-texto);
+    transform: scaleX(var(--avance));
+    transform-origin: left;
+  }
+
+  .acciones-no-reproducible {
+    display: flex;
+    gap: 8px;
   }
 
   .menu {

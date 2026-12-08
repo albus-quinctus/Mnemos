@@ -342,8 +342,9 @@ CREATE INDEX photos_live_content ON photos (live_content_id)
        `incluir_movimiento`; pruebas de cada fila de la tabla.
 7. [ ] Tauri: protocolo `movimiento/<id>` con `Range`, comandos, pasada
        pendiente al abrir, `incluir_movimiento`; pruebas.
-8. [ ] Interfaz: insignia en la cuadrícula, botón y reproducción en el visor
-       (ratón y `Espacio`), «No se puede reproducir»; pruebas.
+8. [x] Interfaz: insignia en la cuadrícula, botón y reproducción en el visor
+       (ratón y `Espacio`), «No se puede reproducir»; pruebas. (Hecho: la
+       cuadrícula se recarga con el evento `movimiento`.)
 9. [ ] Interfaz: línea en Detalles con Separar y deshacer, casilla en
        exportar, colección en Explorar; pruebas.
 10. [ ] `tests/originales_intactos.rs` y sección «Fotos con movimiento» en
