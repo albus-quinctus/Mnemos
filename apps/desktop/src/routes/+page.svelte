@@ -8,6 +8,8 @@
   import { olvidarTitulos } from "$lib/cuadricula/titulos.svelte";
   import Albumes from "$lib/albumes/Albumes.svelte";
   import CabeceraAlbum from "$lib/albumes/CabeceraAlbum.svelte";
+  import Carpetas from "$lib/carpetas/Carpetas.svelte";
+  import { olvidarArboles, vistaCarpetaAbierta } from "$lib/carpetas/estado.svelte";
   import Duplicados from "$lib/duplicados/Duplicados.svelte";
   import CabeceraEtiqueta from "$lib/etiquetas/CabeceraEtiqueta.svelte";
   import ConfirmarEtiqueta from "$lib/etiquetas/ConfirmarEtiqueta.svelte";
@@ -84,6 +86,9 @@
   // Una pila abierta (spec 023) tapa lo demás: solo su cuadrícula atiende las teclas.
   const conPila = $derived(navegacion.pila !== null);
 
+  // En Carpetas (spec 028), las fotos directas de la carpeta abierta.
+  const vistaCarpeta = $derived(vistaCarpetaAbierta());
+
   // La selección es de la vista o de la búsqueda que se ve: al cambiar de
   // sección, buscar o salir de la búsqueda, se pierde (spec 006).
   $effect(() => {
@@ -94,6 +99,7 @@
     const consulta = busqueda.consulta;
     const filtros = busqueda.aplicados;
     const pila = navegacion.pila;
+    const carpeta = vistaCarpeta;
     untrack(() => {
       if (pila !== null) cambiarAmbito({ vista: { pila } });
       else if (!sinFiltros(filtros)) cambiarAmbito({ busqueda: { texto: consulta, filtros } });
@@ -102,6 +108,7 @@
         cambiarAmbito({ vista: album === null ? "fotos" : { album } });
       else if (seccion === "etiquetas")
         cambiarAmbito({ vista: etiqueta === null ? "fotos" : { etiqueta } });
+      else if (seccion === "carpetas") cambiarAmbito({ vista: carpeta ?? "fotos" });
       else if (seccion === "explorar") cambiarAmbito({ vista: abiertoEnExplorar?.vista ?? "fotos" });
       else cambiarAmbito({ vista: seccion === "duplicados" ? "fotos" : seccion });
     });
@@ -113,6 +120,7 @@
     void info?.root;
     limpiarBusqueda();
     olvidarTitulos();
+    olvidarArboles();
   });
 
   onMount(async () => {
@@ -206,6 +214,14 @@
               </div>
             </div>
           {/if}
+        </div>
+      {/key}
+    {/if}
+    <!-- Carpetas (spec 028): pestañas, migas, subcarpetas y la misma cuadrícula. -->
+    {#if navegacion.seccion === "carpetas" && !buscando()}
+      {#key `${info.root}#${importacion.version}`}
+        <div class="capa encima carpetas">
+          <Carpetas version={cambios.version} activa={!buscando() && !conPila} />
         </div>
       {/key}
     {/if}
@@ -308,6 +324,11 @@
 
   .encima {
     overflow: auto;
+  }
+
+  /* Carpetas lleva su propio desplazamiento, en la cuadrícula o en las tarjetas. */
+  .encima.carpetas {
+    overflow: hidden;
   }
 
   .abrir {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, type Snippet } from "svelte";
   import { duracion } from "$lib/visor/formato";
   import {
     buscarFotos,
@@ -73,12 +73,15 @@
     vista = "fotos",
     activa = true,
     onSalir,
+    cabecera,
   }: {
     texto?: string;
     filtros?: Filtros;
     vista?: Vista;
     activa?: boolean;
     onSalir?: () => void;
+    /** Algo que se desplaza con las fotos, encima de ellas (las subcarpetas en Carpetas, spec 028). */
+    cabecera?: Snippet;
   } = $props();
 
   // Resultados de una búsqueda: con texto, con filtros o con las dos cosas.
@@ -145,6 +148,9 @@
   let ancho = $state(0);
   let altoVista = $state(0);
   let desplazamiento = $state(0);
+  // Alto de `cabecera`: el lienzo de las fotos empieza debajo.
+  let altoCabecera = $state(0);
+  const enLienzo = $derived(desplazamiento - altoCabecera);
 
   const opciones = $derived<Opciones>({
     ancho: Math.max(0, ancho - 24 - 64),
@@ -157,7 +163,7 @@
   });
   const disposicion = $derived(disponer(meses, fotos, opciones));
   const enPantalla = $derived(
-    visibles(disposicion.bloques, desplazamiento - MARGEN, desplazamiento + altoVista + MARGEN),
+    visibles(disposicion.bloques, enLienzo - MARGEN, enLienzo + altoVista + MARGEN),
   );
 
   // Ids cargados de cada día, para marcar la casilla de su cabecera.
@@ -265,12 +271,13 @@
     const bloque = disposicion.bloques.find(
       (b) => b.tipo === "fila" && b.celdas.some((c) => c.indice === indice),
     );
-    if (bloque && (bloque.y < desplazamiento || bloque.y + bloque.alto > desplazamiento + altoVista)) {
-      contenedor.scrollTo({ top: Math.max(0, bloque.y - altoVista / 3) });
+    if (bloque && (bloque.y < enLienzo || bloque.y + bloque.alto > enLienzo + altoVista)) {
+      contenedor.scrollTo({ top: Math.max(0, altoCabecera + bloque.y - altoVista / 3) });
       desplazamiento = contenedor.scrollTop;
     }
     await tick();
-    contenedor.querySelector<HTMLElement>(`[data-indice="${indice}"]`)?.focus();
+    // Si el visor llevó a otra vista (una etiqueta, una carpeta), ya no hay cuadrícula.
+    contenedor?.querySelector<HTMLElement>(`[data-indice="${indice}"]`)?.focus();
   }
 
   async function cargarPagina() {
@@ -460,6 +467,9 @@
   bind:clientHeight={altoVista}
   onscroll={alDesplazar}
 >
+  {#if cabecera}
+    <div bind:clientHeight={altoCabecera}>{@render cabecera()}</div>
+  {/if}
   {#if error}
     <p class="aviso" role="alert">{error}</p>
   {:else if listo && meses.length === 0}
@@ -496,6 +506,11 @@
       <div class="sin-resultados">
         <p class="titulo">Ninguna foto tiene esta etiqueta</p>
         <p>Ve a Fotos, selecciona algunas y pulsa «Etiquetar».</p>
+      </div>
+    {:else if typeof vista === "object" && ("carpeta" in vista || "carpeta_origen" in vista)}
+      <div class="sin-resultados">
+        <p class="titulo">Esta carpeta ya no tiene fotos</p>
+        <p>Las fotos enviadas a la papelera no salen en Carpetas.</p>
       </div>
     {:else if enPila}
       <div class="sin-resultados">
@@ -713,8 +728,8 @@
       marcas={disposicion.marcas}
       alto={disposicion.alto}
       {altoVista}
-      {desplazamiento}
-      onIr={(y) => contenedor?.scrollTo({ top: y })}
+      desplazamiento={Math.max(0, enLienzo)}
+      onIr={(y) => contenedor?.scrollTo({ top: altoCabecera + y })}
     />
   {/if}
 </div>
@@ -734,6 +749,11 @@
     onRestaurada={papelera ? quitarDelVisor : undefined}
     onEliminar={papelera ? (id) => pedirEliminar([id]) : undefined}
     pilaAbierta={enPila && typeof vista === "object" && "pila" in vista ? vista.pila : undefined}
+    origenPase={papelera
+      ? undefined
+      : resultados
+        ? { busqueda: sinFiltros(filtros) ? texto : { texto, filtros } }
+        : { vista }}
   />
 {/if}
 

@@ -21,6 +21,8 @@
   import { escucharPapelera } from "$lib/papelera/papelera.svelte";
   import { haySeleccion } from "$lib/seleccion/seleccion.svelte";
   import { onMount } from "svelte";
+  import Diapositivas from "$lib/diapositivas/Diapositivas.svelte";
+  import { cerrarPase, pase } from "$lib/diapositivas/abrir.svelte";
 
   let { children } = $props();
 
@@ -72,6 +74,12 @@
 <Ajustes />
 <Aviso />
 <Confirmar />
+<!-- El pase de diapositivas (spec 028), encima de todo. -->
+{#if pase.abierto}
+  {#key pase.abierto}
+    <Diapositivas lista={pase.abierto.lista} desde={pase.abierto.desde} onSalir={cerrarPase} />
+  {/key}
+{/if}
 
 <style>
   .galeria {

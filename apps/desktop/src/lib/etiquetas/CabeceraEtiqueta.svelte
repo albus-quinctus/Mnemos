@@ -4,7 +4,8 @@
   // y «Borrar». Borrar nunca borra fotos.
   import { tick } from "svelte";
   import Icono from "$lib/componentes/Icono.svelte";
-  import { irA } from "$lib/navegacion.svelte";
+  import BotonDiapositivas from "$lib/diapositivas/BotonDiapositivas.svelte";
+  import { irA, navegacion } from "$lib/navegacion.svelte";
   import { MAX_NOMBRE, nombreValido, textoFotos } from "./etiquetas";
   import { buscarEtiqueta, cargarEtiquetas, pedirBorrar, renombrar } from "./estado.svelte";
 
@@ -94,33 +95,41 @@
         <p class="error" role="alert">{error}</p>
       {/if}
     </div>
-    <div class="menu">
-      <button
-        type="button"
-        class="puntos"
-        aria-label="Más opciones de la etiqueta"
-        aria-haspopup="menu"
-        aria-expanded={menuAbierto}
-        onclick={() => (menuAbierto = !menuAbierto)}
-      >
-        <Icono nombre="puntos" grosor={3} />
-      </button>
-      {#if menuAbierto}
-        <div class="desplegable" role="menu">
-          <button type="button" role="menuitem" onclick={empezarAEditar}>Renombrar</button>
-          <button
-            type="button"
-            role="menuitem"
-            class="peligro"
-            onclick={() => {
-              menuAbierto = false;
-              if (etiqueta) pedirBorrar(etiqueta);
-            }}
-          >
-            Borrar etiqueta
-          </button>
-        </div>
-      {/if}
+    <div class="acciones-cab">
+      <BotonDiapositivas
+        vista={{ etiqueta: id }}
+        ayuda="Ver la etiqueta a pantalla completa"
+        {version}
+        tapada={navegacion.pila !== null || editando || menuAbierto}
+      />
+      <div class="menu">
+        <button
+          type="button"
+          class="puntos"
+          aria-label="Más opciones de la etiqueta"
+          aria-haspopup="menu"
+          aria-expanded={menuAbierto}
+          onclick={() => (menuAbierto = !menuAbierto)}
+        >
+          <Icono nombre="puntos" grosor={3} />
+        </button>
+        {#if menuAbierto}
+          <div class="desplegable" role="menu">
+            <button type="button" role="menuitem" onclick={empezarAEditar}>Renombrar</button>
+            <button
+              type="button"
+              role="menuitem"
+              class="peligro"
+              onclick={() => {
+                menuAbierto = false;
+                if (etiqueta) pedirBorrar(etiqueta);
+              }}
+            >
+              Borrar etiqueta
+            </button>
+          </div>
+        {/if}
+      </div>
     </div>
   </div>
 </header>
@@ -207,9 +216,15 @@
     color: var(--error);
   }
 
+  .acciones-cab {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.3rem;
+  }
+
   .menu {
     position: relative;
-    margin-top: 0.3rem;
   }
 
   .puntos {

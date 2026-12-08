@@ -1,6 +1,6 @@
 # 028 · Diapositivas, carpetas y archivos grandes
 
-- Estado: borrador
+- Estado: en curso (spec aprobada y núcleo y Tauri fusionados el 7 dic; capturas aprobadas el 8 dic; interfaz en PR)
 - Fase: F4
 
 ## Qué y por qué
@@ -94,7 +94,8 @@ colección es una consulta.
   **no se aplica la regla de pilas**: cada archivo sale por separado, porque lo
   que interesa es lo que ocupa cada uno.
 - **Orden.** Del más grande al más pequeño. En vez de cabeceras de día, la
-  cuadrícula va por tramos: «1 GB o más», «100 MB a 1 GB», «10 a 100 MB».
+  cuadrícula va por tramos: «1 GB o más», «100 MB a 1 GB», «10 a 100 MB»;
+  cada tramo empieza en una fila nueva.
   Cada miniatura lleva el tamaño abajo a la derecha («2,3 GB»).
 - Lo demás es igual que en cualquier colección: seleccionar, archivar, enviar
   a la Papelera, exportar. Al enviar a la Papelera no se libera espacio hasta
@@ -223,12 +224,12 @@ número, esta pasa al siguiente libre (se avisa al gestor).
 - Carpeta de origen para las fotos importadas antes de esta spec.
 - Elegir el umbral de «Archivos grandes» en Ajustes.
 
-## Decisiones pendientes (Paulo)
-1. **Vídeos en el pase**: propuesta, saltarlos por ahora. Alternativa:
-   reproducirlos enteros y seguir.
-2. **Umbral de «Archivos grandes»**: propuesta, 10 MB. Alternativa: todas las
-   fotos ordenadas por tamaño, sin umbral.
-3. **Orden aleatorio**: propuesta, incluirlo (es poco trabajo).
+## Decisiones de Paulo (8 dic)
+1. **Vídeos en el pase**: se saltan.
+2. **Umbral de «Archivos grandes»**: 10 MB.
+3. **Orden aleatorio**: sí.
+4. **Tramos de «Archivos grandes»**: cada tramo empieza en una fila nueva.
+5. Capturas del diseño `028-*` aprobadas.
 
 ## Coordinación con otras specs
 - 025, 026 y 027 se construyen a la vez: 026 y 027 también tocan
@@ -237,20 +238,20 @@ número, esta pasa al siguiente libre (se avisa al gestor).
 - Migración 0023, indicada por el gestor.
 
 ## Tareas (≤1 h cada una)
-1. [ ] Capturas del diseño (pase con barra, carpetas Biblioteca y Origen con
+1. [x] Capturas del diseño (pase con barra, carpetas Biblioteca y Origen con
        migas, «Archivos grandes» en Explorar y su cuadrícula por tramos), claro
        y oscuro, para aprobar.
-2. [ ] `mnemos-core`: migración 0023 con disparadores y relleno de
+2. [x] `mnemos-core`: migración 0023 con disparadores y relleno de
        `folders`; pruebas de la migración.
-3. [ ] `mnemos-core`: `import.rs` anota la importación y la carpeta de origen
+3. [x] `mnemos-core`: `import.rs` anota la importación y la carpeta de origen
        de cada foto; `PhotoDetails.source_folder`.
-4. [ ] `mnemos-core`: `folders.rs` (`folder_tree`, orden natural) y
+4. [x] `mnemos-core`: `folders.rs` (`folder_tree`, orden natural) y
        `View::Folder`/`View::SourceFolder`.
-5. [ ] `mnemos-core`: `Collection::Large`, secciones por tramo en `Filter`,
+5. [x] `mnemos-core`: `Collection::Large`, secciones por tramo en `Filter`,
        `GridPhoto.size_bytes`, `CollectionCard.total_bytes`.
-6. [ ] `mnemos-core`: `slideshow.rs` (`slides`, `search_slides`) y prueba de
+6. [x] `mnemos-core`: `slideshow.rs` (`slides`, `search_slides`) y prueba de
        rendimiento con 10 000 fotos.
-7. [ ] Tauri: comandos, configuración del pase y tipos TypeScript.
+7. [x] Tauri: comandos, configuración del pase y tipos TypeScript.
 8. [ ] Interfaz: pantalla del pase (estado, temporizador, precarga, teclado).
 9. [ ] Interfaz: botones «Diapositivas» y `F5` en visor, álbum, etiqueta,
        recuerdo y carpeta.

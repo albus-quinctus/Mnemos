@@ -41,6 +41,11 @@
 //! retomado, y de una foto editada sin miniatura del original), buscar
 //! parecidas y «No son parecidas» con su deshacer no tocan los originales, y
 //! dentro de `.mnemos/` solo cambian la base, `copias/` y `tmp/`.
+//!
+//! Spec 025, tarea 10: detectar el clip incrustado y emparejar Live Photos al
+//! importar, indexar y abrir, separar y deshacer, archivar, tirar y restaurar
+//! (el vídeo va con su foto) y exportar con el movimiento no tocan los
+//! originales, y ningún archivo aparece, cambia de sitio ni de nombre.
 
 #![cfg(test)]
 
@@ -1178,4 +1183,198 @@ fn las_parecidas_no_tocan_los_originales() {
         datos_antes,
         "Parecidas ha cambiado algo de .mnemos/ fuera de la base"
     );
+}
+
+fn caja(tipo: &[u8; 4], cuerpo: &[u8]) -> Vec<u8> {
+    let mut v = ((cuerpo.len() + 8) as u32).to_be_bytes().to_vec();
+    v.extend_from_slice(tipo);
+    v.extend_from_slice(cuerpo);
+    v
+}
+
+/// MP4 pequeño (`ftyp`, `moov` de 2,5 s y relleno) de más de 1 KB.
+fn mp4_corto() -> Vec<u8> {
+    let mut mvhd = vec![0u8; 100];
+    mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
+    mvhd[16..20].copy_from_slice(&2500u32.to_be_bytes());
+    [
+        caja(b"ftyp", b"mp42\0\0\0\0isom"),
+        caja(b"moov", &caja(b"mvhd", &mvhd)),
+        caja(b"free", &[0; 1200]),
+    ]
+    .concat()
+}
+
+/// XMP de Motion Photo 1.0 con un clip de `longitud` bytes al final.
+fn xmp_motion_photo(longitud: usize) -> String {
+    format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/" GCamera:MotionPhoto="1" GCamera:MotionPhotoVersion="1" GCamera:MotionPhotoPresentationTimestampUs="500000"><Container:Directory><rdf:Seq><rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary" Item:Length="0"/></rdf:li><rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="{longitud}"/></rdf:li></rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>"#
+    )
+}
+
+/// Vídeo emparejado con la foto `id`, sin pasar por la API.
+fn video_de(lib: &Library, foto: i64) -> Option<i64> {
+    lib.connection()
+        .query_row(
+            "SELECT id FROM photos WHERE live_photo_id = ?1",
+            [foto],
+            |r| r.get(0),
+        )
+        .ok()
+}
+
+fn sitio(lib: &Library, id: i64) -> (bool, bool) {
+    lib.connection()
+        .query_row(
+            "SELECT archived_at IS NOT NULL, trashed_at IS NOT NULL FROM photos WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn las_fotos_con_movimiento_no_tocan_los_originales() {
+    // Una foto con el clip incrustado (Motion Photo de Pixel), importada.
+    let origen = tempfile::tempdir().unwrap();
+    let base = fs::read(Path::new(FIXTURES).join("fecha-exif.jpg")).unwrap();
+    let clip = mp4_corto();
+    let motion = [
+        jpeg_con_xmp(&base, &xmp_motion_photo(clip.len())),
+        clip.clone(),
+    ]
+    .concat();
+    fs::write(origen.path().join("PXL_0001.MP.jpg"), &motion).unwrap();
+    let origen_antes = estado(origen.path());
+
+    let raiz = tempfile::tempdir().unwrap();
+    let mut lib = Library::create(raiz.path()).unwrap();
+    let informe = lib.import_from(origen.path()).unwrap();
+    assert_eq!(informe.copied, 1, "{:?}", informe.errors);
+    assert_eq!(informe.movimiento, 1);
+    assert_eq!(estado(origen.path()), origen_antes, "el origen ha cambiado");
+
+    // Una Live Photo (foto y vídeo con el mismo nombre en la misma carpeta),
+    // copiada a mano y encontrada al indexar.
+    let carpeta = raiz.path().join("Originales/2024/05");
+    fs::create_dir_all(&carpeta).unwrap();
+    fs::copy(
+        Path::new(FIXTURES).join("cmyk.jpg"),
+        carpeta.join("IMG_0001.JPG"),
+    )
+    .unwrap();
+    fs::write(carpeta.join("IMG_0001.MP4"), mp4_corto()).unwrap();
+    let informe = lib.index().unwrap();
+    assert_eq!((informe.added, informe.live_photos), (2, 1));
+
+    let antes = estado(raiz.path());
+    let rutas_antes = rutas(&lib);
+    assert_eq!(antes.len(), 3);
+    let comprobar = |lib: &Library, accion: &str| {
+        assert_eq!(
+            estado(raiz.path()),
+            antes,
+            "«{accion}» ha cambiado un original"
+        );
+        assert_eq!(rutas(lib), rutas_antes, "«{accion}» ha movido un archivo");
+    };
+
+    let pixel = id_de(&lib, "PXL_0001.MP.jpg");
+    let foto = id_de(&lib, "IMG_0001.JPG");
+    let video = id_de(&lib, "IMG_0001.MP4");
+    assert!(lib.embedded_clip(pixel).unwrap().is_some());
+    assert_eq!(video_de(&lib, foto), Some(video));
+    // El vídeo emparejado no sale en la cuadrícula.
+    let visibles: Vec<i64> = lib
+        .view_page(View::Photos, None, 100)
+        .unwrap()
+        .photos
+        .iter()
+        .map(|f| f.id)
+        .collect();
+    assert!(visibles.contains(&foto) && visibles.contains(&pixel));
+    assert!(!visibles.contains(&video));
+    comprobar(&lib, "importar e indexar");
+
+    // Otra pasada y reabrir no cambian nada.
+    assert_eq!(lib.live_pending().unwrap().examinadas, 0);
+    lib.index().unwrap();
+    drop(lib);
+    let mut lib = Library::open(raiz.path()).unwrap();
+    assert_eq!(video_de(&lib, foto), Some(video));
+    comprobar(&lib, "volver a examinar");
+
+    // Separar y deshacer, con vídeo emparejado y con clip incrustado.
+    let separada = lib.unlink_live(foto).unwrap();
+    assert_eq!(video_de(&lib, foto), None);
+    comprobar(&lib, "separar la Live Photo");
+    lib.restore_live(&separada).unwrap();
+    assert_eq!(video_de(&lib, foto), Some(video));
+    comprobar(&lib, "deshacer separar la Live Photo");
+    let separada = lib.unlink_live(pixel).unwrap();
+    assert_eq!(lib.embedded_clip(pixel).unwrap(), None);
+    comprobar(&lib, "separar el clip");
+    lib.restore_live(&separada).unwrap();
+    assert!(lib.embedded_clip(pixel).unwrap().is_some());
+    comprobar(&lib, "deshacer separar el clip");
+
+    // Archivar, tirar y restaurar: el vídeo va con su foto.
+    let cambiadas = lib.set_archived(&[foto, pixel], true).unwrap();
+    assert!(cambiadas.contains(&video));
+    assert_eq!(sitio(&lib, video), (true, false));
+    lib.set_archived(&[foto, pixel], false).unwrap();
+    assert_eq!(sitio(&lib, video), (false, false));
+    comprobar(&lib, "archivar y desarchivar");
+    let tiradas = lib.send_to_trash(&[foto, pixel]).unwrap();
+    assert!(tiradas.contains(&video));
+    assert_eq!(sitio(&lib, video), (false, true));
+    comprobar(&lib, "tirar a la Papelera");
+    lib.restore_from_trash(&[foto, pixel]).unwrap();
+    assert_eq!(sitio(&lib, video), (false, false));
+    assert_eq!(video_de(&lib, foto), Some(video));
+    comprobar(&lib, "restaurar de la Papelera");
+
+    // Exportar con el movimiento a una carpeta fuera de la biblioteca: la
+    // foto con su vídeo y la foto con su clip, uno a uno y en lote.
+    let destino = tempfile::tempdir().unwrap();
+    for (id, nombre) in [(foto, "uno"), (pixel, "otro")] {
+        let carpeta = destino.path().join(nombre);
+        fs::create_dir(&carpeta).unwrap();
+        lib.export_photo(id, &carpeta, ExportSize::Original, true)
+            .unwrap();
+        assert_eq!(fs::read_dir(&carpeta).unwrap().count(), 2);
+    }
+    assert_eq!(
+        fs::read(destino.path().join("uno/IMG_0001.MP4")).unwrap(),
+        mp4_corto()
+    );
+    let lote = destino.path().join("lote");
+    fs::create_dir(&lote).unwrap();
+    let items = lib.export_items(&[foto, pixel]).unwrap();
+    let nada = AtomicBool::new(false);
+    let informe = export_many(
+        raiz.path(),
+        &items,
+        &lote,
+        ExportSize::Original,
+        true,
+        &nada,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(informe.saved, 2, "{:?}", informe.skipped);
+    assert!(informe.skipped.is_empty());
+    let mut exportados: Vec<Vec<u8>> = fs::read_dir(&lote)
+        .unwrap()
+        .map(|e| fs::read(e.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(exportados.len(), 4);
+    exportados.retain(|datos| *datos == clip);
+    assert_eq!(exportados.len(), 2, "el vídeo y el clip, tal cual");
+    comprobar(&lib, "exportar con el movimiento");
+
+    drop(lib);
+    let lib = Library::open(raiz.path()).unwrap();
+    comprobar(&lib, "cerrar y abrir");
+    assert_eq!(estado(origen.path()), origen_antes, "el origen ha cambiado");
 }
