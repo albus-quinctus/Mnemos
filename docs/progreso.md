@@ -3,7 +3,7 @@
 > Lo primero que se lee en cada sesión. Mantener corto: estado, siguiente paso y pendientes. El detalle de cada funcionalidad está en su spec (`docs/specs/`).
 
 ## Estado (8 dic 2026)
-- **F0** cerrada el 2026-10-25. **F1** (0.1 alfa): specs 001–005 fusionadas; falta su criterio de salida (10 000 fotos reales fluidas desde el HDD, `docs/rendimiento.md`) y publicar la 0.1 alfa (guía en la rama `docs/preparar-0-1`).
+- **F0** cerrada el 2026-10-25. **F1** (0.1 alfa): specs 001–005 fusionadas; falta su criterio de salida (10 000 fotos reales fluidas desde el HDD, `docs/rendimiento.md`) y publicar la 0.1 alfa (guía en #236).
 - **F2 y F3**: specs 006–021 fusionadas. **022–028** implementadas en `develop`; faltan las pruebas de Paulo.
 - `develop` va 888 commits por delante de `main` (`git rev-list --count origin/main..origin/develop`; `main` = commit inicial). Sin etiquetas; versión 0.0.1.
 
@@ -22,9 +22,9 @@ Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 00
 
 ## Sesión del 8 dic
 - Fusionados (`develop` en `49f1195`, CI en verde): #231 `docs/estado-8-dic` (specs 025–028 al día), #230 `docs/seguridad-revision-0-5` (revisión previa a la 0.5: 2 altas, 4 bajas, 4 informativas), #229 `test/fixtures-basicos` (PNG, orientación 6, tildes y emoji, EXIF roto).
-- Ramas sin PR (por abrir, en orden de fusión; las tres primeras, de `22a2d47`, entran sin conflictos): `fix/seguridad-huella-rutas` (S-02, huella sin validar en rutas de miniaturas, recetas y Papelera), `fix/seguridad-abrir-con-windows` (S-01, `cmd /C start` → `explorer`), `chore/actualiza-dependencias` (parches y menores; arregla avisos de `kamadak-exif`, `@sveltejs/kit` y `adapter-static`), `test/rendimiento-025-028` (10 000 fotos, dentro de objetivo), `docs/preparar-0-1` (CHANGELOG y guía), `docs/005-senal-ctrl-c` (decisión 005 propuesta). Las dos últimas, quizá sin terminar.
+- PR abiertos, en orden de fusión (cada uno después del anterior): #232 `fix/seguridad-huella-rutas` (S-02, huella sin validar en rutas de miniaturas, recetas y Papelera), #233 `fix/seguridad-abrir-con-windows` (S-01, `cmd /C start` → `explorer`), #234 `chore/actualiza-dependencias` (parches y menores; avisos de `kamadak-exif`, `@sveltejs/kit` y `adapter-static`), #235 `test/rendimiento-025-028` (10 000 fotos, dentro de objetivo), #236 `docs/preparar-0-1` (CHANGELOG y guía), #237 `docs/005-senal-ctrl-c` (decisión 005 propuesta) y #238 (este progreso).
 
-**Siguiente paso:** que Paulo revise y fusione esas ramas en orden, apruebe las capturas de la 025 y haga las pruebas con el disco real (022–028 y 10 000 fotos para cerrar la F1). Después, publicar la 0.1 alfa con la guía.
+**Siguiente paso:** que Paulo revise y fusione #232–#238 en orden, apruebe las capturas de la 025 y haga las pruebas con el disco real (022–028 y 10 000 fotos para cerrar la F1). Después, publicar la 0.1 alfa con la guía.
 
 Decisiones de Paulo: 7 copias diarias de la base (23 nov); las acciones sobre una pila afectan a toda la pila (salvo dentro de ella); «Guardar como copia» apila la copia con su original; las palabras clave del XMP se importan como etiquetas; sin valoración con estrellas (6 dic).
 
