@@ -1,6 +1,7 @@
 // Textos de la pantalla Explorar (spec 021), sin estado, para probarlos solos.
 import type { Coleccion, Lugar, TarjetaLugar, Vista } from "$lib/biblioteca";
 import type { NombreIcono } from "$lib/componentes/Icono.svelte";
+import { tamano } from "$lib/visor/formato";
 
 // «always»: en español los números de cuatro cifras no se agrupan por defecto.
 const numero = (n: number) => n.toLocaleString("es", { useGrouping: "always" });
@@ -13,6 +14,32 @@ export function haceAnios(n: number): string {
 /** «42 elementos» o «1 elemento». */
 export function textoElementos(n: number): string {
   return `${numero(n)} ${n === 1 ? "elemento" : "elementos"}`;
+}
+
+/** «86 archivos» o «1 archivo». */
+export function textoArchivos(n: number): string {
+  return `${numero(n)} ${n === 1 ? "archivo" : "archivos"}`;
+}
+
+/** Tarjeta y cabecera de «Archivos grandes» (spec 028): «86 archivos · 23,4 GB». */
+export function textoGrandes(archivos: number, bytes: number): string {
+  return `${textoArchivos(archivos)} · ${tamano(bytes)}`;
+}
+
+const TRAMOS: Record<string, string> = {
+  t3: "1 GB o más",
+  t2: "100 MB a 1 GB",
+  t1: "10 a 100 MB",
+};
+
+/** Cabecera de un tramo de «Archivos grandes»: "t3" → «1 GB o más». */
+export function nombreTramo(tramo: string): string {
+  return TRAMOS[tramo] ?? tramo;
+}
+
+/** Etiqueta de cada miniatura de «Archivos grandes»: «2,3 GB». */
+export function etiquetaTamano(bytes: number): string {
+  return tamano(bytes);
 }
 
 const mesCorto = (d: Date) => d.toLocaleDateString("es", { month: "short" }).replace(/\./g, "");
