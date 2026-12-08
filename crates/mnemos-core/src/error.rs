@@ -71,6 +71,9 @@ pub enum Error {
     #[error("la miniatura del vídeo no es un JPEG del tamaño de una miniatura")]
     InvalidThumbnail,
 
+    #[error("la huella {0:?} de la base de datos no es válida")]
+    InvalidContentHash(String),
+
     #[error("el archivo {0} no está en el disco")]
     OriginalMissing(String),
 

@@ -418,9 +418,15 @@ fn refuse(rel_path: &str, why: &str) -> Error {
 /// Borra la receta y todas las miniaturas (la del original y las editadas)
 /// de una huella que ya no tiene ninguna foto. Son datos de `.mnemos/`, no
 /// originales; un fallo no importa, como en las demás cachés.
+///
+/// La huella viene de la base de datos, que no es de fiar: si no es válida,
+/// no hay receta ni miniaturas suyas y no se borra nada (S-02).
 fn remove_hash_files(root: &Path, hash: &str) {
-    let _ = fs::remove_file(root.join(recipe_rel_path(hash)));
-    let thumbnail = root.join(thumbnail_rel_path(hash));
+    let (Some(recipe), Some(thumbnail)) = (recipe_rel_path(hash), thumbnail_rel_path(hash)) else {
+        return;
+    };
+    let _ = fs::remove_file(root.join(recipe));
+    let thumbnail = root.join(thumbnail);
     let _ = fs::remove_file(&thumbnail);
     let Some(dir) = thumbnail.parent() else {
         return;
@@ -965,18 +971,20 @@ mod borrado {
         let mut s = setup();
         let (a, copia) = (s.id("a.png"), s.id("copia de a.png"));
         let hash = s.hash("a.png");
-        let recipe = s.root().join(recipe_rel_path(&hash));
+        let recipe = s.root().join(recipe_rel_path(&hash).unwrap());
         let thumbs = [
-            s.root().join(thumbnail_rel_path(&hash)),
-            s.root().join(thumbnail_rel_path_for(&hash, Some(1))),
-            s.root().join(thumbnail_rel_path_for(&hash, Some(2))),
+            s.root().join(thumbnail_rel_path(&hash).unwrap()),
+            s.root()
+                .join(thumbnail_rel_path_for(&hash, Some(1)).unwrap()),
+            s.root()
+                .join(thumbnail_rel_path_for(&hash, Some(2)).unwrap()),
         ];
         for path in thumbs.iter().chain([&recipe]) {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, b"x").unwrap();
         }
         // La miniatura de otra huella en la misma carpeta no se toca.
-        let other = s.root().join(thumbnail_rel_path(&s.hash("b.png")));
+        let other = s.root().join(thumbnail_rel_path(&s.hash("b.png")).unwrap());
         fs::create_dir_all(other.parent().unwrap()).unwrap();
         fs::write(&other, b"x").unwrap();
 

@@ -97,10 +97,15 @@ pub fn respond(
     }
     match kind {
         Kind::Thumbnail => {
-            let Some(hash) = media.content_hash.as_deref() else {
+            // Sin huella, o con una que no es válida, no hay miniatura.
+            let Some(rel) = media
+                .content_hash
+                .as_deref()
+                .and_then(|hash| thumbnail_rel_path_for(hash, version))
+            else {
                 return status(StatusCode::NOT_FOUND);
             };
-            match fs::read(root.join(thumbnail_rel_path_for(hash, version))) {
+            match fs::read(root.join(rel)) {
                 Ok(jpeg) => build(StatusCode::OK, Some("image/jpeg"), etag, jpeg),
                 // Aún no generada: la interfaz muestra el hueco.
                 Err(_) => status(StatusCode::NOT_FOUND),
@@ -427,6 +432,32 @@ mod tests {
         let response = respond(dir.path(), Kind::Thumbnail, &media, None);
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+    }
+
+    /// S-02: la huella viene de la base, que no es de fiar. Con una
+    /// manipulada no se sirve un `.jpg` de fuera de `.mnemos/miniaturas/`.
+    #[test]
+    fn una_huella_manipulada_no_sirve_archivos_de_fuera() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("lib");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut lib = Library::create(&root).unwrap();
+        image::RgbImage::new(10, 10)
+            .save_with_format(root.join("Originales/a.png"), image::ImageFormat::Png)
+            .unwrap();
+        lib.index().unwrap();
+        lib.generate_thumbnails().unwrap();
+        fs::write(tmp.path().join("victima.jpg"), b"ajeno").unwrap();
+        let id = lib
+            .connection()
+            .query_row("SELECT id FROM photos", [], |r| r.get(0))
+            .unwrap();
+        let mut media = lib.photo_media(id).unwrap().unwrap();
+        media.content_hash = Some("../../../victima".into());
+        assert_eq!(
+            respond(&root, Kind::Thumbnail, &media, None).status(),
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[test]

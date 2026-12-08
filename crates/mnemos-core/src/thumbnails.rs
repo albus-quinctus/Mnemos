@@ -22,7 +22,7 @@ use crate::db;
 use crate::edits::StoredRecipe;
 use crate::error::Result;
 use crate::library::{DATA_DIR, DB_FILE, Library, TMP_DIR};
-use crate::paths::RelPath;
+use crate::paths::{RelPath, is_content_hash};
 
 /// Carpeta de las miniaturas, relativa a la raíz. `v1` cambia si cambia su
 /// tamaño o su calidad, para regenerarlas todas.
@@ -44,8 +44,9 @@ pub struct ThumbnailJob {
 }
 
 impl ThumbnailJob {
-    /// Ruta relativa de la miniatura que genera este trabajo.
-    pub fn rel_path_of_thumbnail(&self) -> String {
+    /// Ruta relativa de la miniatura que genera este trabajo, o `None` si
+    /// su huella no es válida.
+    pub fn rel_path_of_thumbnail(&self) -> Option<String> {
         thumbnail_rel_path_for(&self.content_hash, self.edit_version)
     }
 }
@@ -75,26 +76,34 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// Ruta relativa de la miniatura de una foto con esta huella.
-pub fn thumbnail_rel_path(content_hash: &str) -> String {
+/// Ruta relativa de la miniatura de una foto con esta huella, o `None` si
+/// la huella no es válida (ver [`is_content_hash`]).
+pub fn thumbnail_rel_path(content_hash: &str) -> Option<String> {
     thumbnail_rel_path_for(content_hash, None)
 }
 
 /// Ruta relativa de la miniatura de una huella tal como se ve: la del
 /// original, o `<huella>-e<versión>.jpg` si se ve una versión editada (spec
 /// 009). La del original se conserva siempre.
-pub fn thumbnail_rel_path_for(content_hash: &str, edit_version: Option<u32>) -> String {
-    let prefix = content_hash.get(..2).unwrap_or("00");
-    match edit_version {
+///
+/// La huella viene de la base de datos, que no es de fiar: si no es válida,
+/// devuelve `None` y no hay miniatura (nunca una ruta fuera de `.mnemos/`).
+pub fn thumbnail_rel_path_for(content_hash: &str, edit_version: Option<u32>) -> Option<String> {
+    if !is_content_hash(content_hash) {
+        return None;
+    }
+    let prefix = &content_hash[..2];
+    Some(match edit_version {
         Some(v) => format!("{THUMBNAILS_DIR}/{prefix}/{content_hash}-e{v}.jpg"),
         None => format!("{THUMBNAILS_DIR}/{prefix}/{content_hash}.jpg"),
-    }
+    })
 }
 
 impl Library {
-    /// Ruta absoluta de la miniatura de una foto con esta huella.
-    pub fn thumbnail_path(&self, content_hash: &str) -> PathBuf {
-        self.root.join(thumbnail_rel_path(content_hash))
+    /// Ruta absoluta de la miniatura de una foto con esta huella, o `None`
+    /// si la huella no es válida.
+    pub fn thumbnail_path(&self, content_hash: &str) -> Option<PathBuf> {
+        thumbnail_rel_path(content_hash).map(|rel| self.root.join(rel))
     }
 
     /// Fotos sin miniatura en disco, sin contar las que ya fallaron con su
@@ -133,11 +142,12 @@ impl Library {
         let mut jobs = Vec::new();
         for row in rows {
             let (photo_id, rel_path, content_hash, orientation, edit_version) = row?;
+            // Con una huella no válida no hay miniatura que generar.
+            let Some(thumbnail) = thumbnail_rel_path_for(&content_hash, edit_version) else {
+                continue;
+            };
             if !seen.insert((content_hash.clone(), edit_version))
-                || self
-                    .root
-                    .join(thumbnail_rel_path_for(&content_hash, edit_version))
-                    .is_file()
+                || self.root.join(thumbnail).is_file()
             {
                 continue;
             }
@@ -193,7 +203,10 @@ pub struct ThumbnailReport {
 /// `.mnemos/ediciones/`; si esa versión ya no existe o la receta está dañada,
 /// el trabajo falla (y no se anota: la miniatura del original sigue).
 pub fn make_thumbnail(root: &Path, job: &ThumbnailJob) -> io::Result<Outcome> {
-    let dest = root.join(job.rel_path_of_thumbnail());
+    let Some(rel) = job.rel_path_of_thumbnail() else {
+        return Ok(Outcome::Failed("la huella de la foto no es válida".into()));
+    };
+    let dest = root.join(rel);
     if dest.is_file() {
         return Ok(Outcome::AlreadyThere);
     }
@@ -264,7 +277,10 @@ impl Library {
             if ids.len() >= limit as usize {
                 break;
             }
-            if seen.insert(hash.clone()) && !self.root.join(thumbnail_rel_path(&hash)).is_file() {
+            // Con una huella no válida no hay miniatura que pedir.
+            if seen.insert(hash.clone())
+                && thumbnail_rel_path(&hash).is_some_and(|t| !self.root.join(t).is_file())
+            {
                 ids.push(id);
             }
         }
@@ -273,8 +289,9 @@ impl Library {
 
     /// Guarda la miniatura que la interfaz ha sacado del vídeo `id` y devuelve
     /// los ids de todas las copias que la comparten. Devuelve `None` si `id`
-    /// no es un vídeo de la biblioteca; falla si los bytes no son un JPEG del
-    /// tamaño de una miniatura.
+    /// no es un vídeo de la biblioteca o si su huella no es válida (entonces
+    /// no se escribe nada); falla si los bytes no son un JPEG del tamaño de
+    /// una miniatura.
     pub fn save_video_thumbnail(&self, id: i64, jpeg: &[u8]) -> Result<Option<Vec<i64>>> {
         let hash: Option<String> = self
             .conn
@@ -286,6 +303,9 @@ impl Library {
             .optional()?
             .flatten();
         let Some(hash) = hash else { return Ok(None) };
+        let Some(rel) = thumbnail_rel_path(&hash) else {
+            return Ok(None);
+        };
         let valid = jpeg.len() <= MAX_VIDEO_THUMBNAIL
             && mnemos_imaging::jpeg_size(jpeg).is_some_and(|(w, h)| {
                 (1..=mnemos_imaging::THUMBNAIL_MAX_WIDTH).contains(&w)
@@ -294,7 +314,7 @@ impl Library {
         if !valid {
             return Err(crate::error::Error::InvalidThumbnail);
         }
-        let dest = self.root.join(thumbnail_rel_path(&hash));
+        let dest = self.root.join(rel);
         write_thumbnail(&self.root, &dest, &hash, jpeg)?;
         Ok(Some(photos_with_hash(&self.conn, &hash)?))
     }
@@ -552,10 +572,62 @@ mod tests {
 
     #[test]
     fn la_ruta_va_por_la_huella() {
+        let hash = "abcdef".repeat(10) + "0123";
         assert_eq!(
-            thumbnail_rel_path("abcdef"),
-            ".mnemos/miniaturas/v1/ab/abcdef.jpg"
+            thumbnail_rel_path(&hash).unwrap(),
+            format!(".mnemos/miniaturas/v1/ab/{hash}.jpg")
         );
+        assert_eq!(
+            thumbnail_rel_path_for(&hash, Some(3)).unwrap(),
+            format!(".mnemos/miniaturas/v1/ab/{hash}-e3.jpg")
+        );
+    }
+
+    /// S-02: una huella de la base que no es BLAKE3 en hexadecimal no da
+    /// ninguna ruta, así que nunca sale de `.mnemos/miniaturas/`.
+    #[test]
+    fn una_huella_no_valida_no_tiene_miniatura() {
+        let buena = "ab".repeat(32);
+        for mala in [
+            "",
+            "abcdef",
+            "../../../victima",
+            "/etc/passwd",
+            "C:\\Windows\\victima",
+            "..\\..\\victima",
+            &format!("../{}", &buena[3..]),
+            &format!("{}/x", &buena[..62]),
+            &buena.to_uppercase(),
+            &format!("{buena}0"),
+        ] {
+            assert_eq!(thumbnail_rel_path(mala), None, "{mala:?}");
+            assert_eq!(thumbnail_rel_path_for(mala, Some(1)), None, "{mala:?}");
+        }
+    }
+
+    #[test]
+    fn con_una_huella_manipulada_no_genera_ni_guarda_miniaturas() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("lib");
+        fs::create_dir_all(root.join("Originales")).unwrap();
+        let mut lib = Library::create(&root).unwrap();
+        write_image(&root.join("Originales/a.png"), 50, 50, 1);
+        lib.index().unwrap();
+        fs::create_dir_all(root.join(THUMBNAILS_DIR)).unwrap();
+        lib.connection()
+            .execute("UPDATE photos SET content_hash = '../../../victima'", [])
+            .unwrap();
+        let fuera = tmp.path().join("victima.jpg");
+
+        assert!(lib.pending_thumbnails().unwrap().is_empty());
+        let mut trabajo = job(1, "../../../victima");
+        trabajo.rel_path = RelPath::new("Originales/a.png").unwrap();
+        assert!(matches!(
+            make_thumbnail(&root, &trabajo).unwrap(),
+            Outcome::Failed(_)
+        ));
+        assert_eq!(lib.generate_thumbnails().unwrap().written, 0);
+        assert!(!fuera.exists());
     }
 
     #[test]
@@ -753,7 +825,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            fs::read(dir.path().join(thumbnail_rel_path(&hash))).unwrap(),
+            fs::read(dir.path().join(thumbnail_rel_path(&hash).unwrap())).unwrap(),
             thumb
         );
         assert_eq!(lib.pending_video_thumbnails(10).unwrap(), vec![ids[2]]);
@@ -778,5 +850,24 @@ mod tests {
         // Un id que no existe o que no es un vídeo no escribe nada.
         assert_eq!(lib.save_video_thumbnail(9999, &jpeg(10, 10)).unwrap(), None);
         assert!(!dir.path().join(THUMBNAILS_DIR).exists());
+    }
+
+    #[test]
+    fn un_video_con_la_huella_manipulada_no_pide_ni_guarda_miniatura() {
+        let (dir, lib, ids) = biblioteca_con_videos();
+        lib.connection()
+            .execute(
+                "UPDATE photos SET content_hash = '../../../victima' WHERE id = ?1",
+                [ids[2]],
+            )
+            .unwrap();
+        assert!(!lib.pending_video_thumbnails(10).unwrap().contains(&ids[2]));
+        assert_eq!(
+            lib.save_video_thumbnail(ids[2], &jpeg(10, 10)).unwrap(),
+            None
+        );
+        assert!(!dir.path().join(THUMBNAILS_DIR).exists());
+        let tmp = dir.path().join(".mnemos/tmp");
+        assert_eq!(fs::read_dir(tmp).map(|d| d.count()).unwrap_or(0), 0);
     }
 }

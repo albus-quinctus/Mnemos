@@ -3,6 +3,18 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::{Error, Result};
 
+/// Indica si `s` es una huella de contenido tal como la escribe MNEMOS:
+/// BLAKE3 en hexadecimal, 64 caracteres `0-9a-f`.
+///
+/// La huella se lee de la base de datos, que viaja con la biblioteca y no es
+/// de fiar (puede venir de una copia ajena). Es el único punto de control
+/// antes de usarla para construir una ruta en `.mnemos/`: con una huella que
+/// no cumple, no hay miniatura ni receta, y nunca se escribe ni se borra
+/// nada con ella.
+pub fn is_content_hash(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Ruta relativa a la raíz de la biblioteca.
 ///
 /// Es la única forma de guardar rutas en la base de datos: siempre usa `/`
@@ -77,6 +89,33 @@ impl fmt::Display for RelPath {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solo_acepta_huellas_blake3_en_hexadecimal() {
+        let buena = "0123456789abcdef".repeat(4);
+        assert!(is_content_hash(&buena));
+        assert!(is_content_hash(blake3::hash(b"foto").to_hex().as_str()));
+        let mala = |cambio: &str| format!("{cambio}{}", &buena[cambio.len()..]);
+        for mal in [
+            String::new(),
+            "abcdef".to_owned(),
+            buena[..63].to_owned(),
+            format!("{buena}0"),
+            buena.to_uppercase(),
+            mala("../"),
+            mala("..\\"),
+            mala("/"),
+            mala("\\"),
+            mala("C:"),
+            mala("g"),
+            mala(" "),
+            mala("é"),
+            "../../../victima".to_owned(),
+            format!("../{}", &buena[3..]),
+        ] {
+            assert!(!is_content_hash(&mal), "{mal:?}");
+        }
+    }
 
     #[test]
     fn normaliza_separadores_y_puntos() {
