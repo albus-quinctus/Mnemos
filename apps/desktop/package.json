@@ -21,8 +21,8 @@
     "@tauri-apps/plugin-dialog": "^2.8.3"
   },
   "devDependencies": {
-    "@sveltejs/adapter-static": "^3.0.10",
-    "@sveltejs/kit": "^2.65.1",
+    "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/kit": "^3.5.2",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
     "@tauri-apps/cli": "^2",
     "svelte": "^5.56.3",
@@ -32,12 +32,5 @@
     "vitest": "^4.1.12"
   },
   "private": true,
-  "packageManager": "pnpm@10.28.0",
-  "pnpm": {
-    "auditConfig": {
-      "ignoreGhsas": [
-        "GHSA-3r8g-jcqq-3p5j"
-      ]
-    }
-  }
+  "packageManager": "pnpm@10.28.0"
 }
