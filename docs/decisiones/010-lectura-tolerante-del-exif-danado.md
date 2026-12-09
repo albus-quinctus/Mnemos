@@ -1,7 +1,7 @@
 # 010 · Lectura tolerante del EXIF dañado
 
 - Fecha: 2026-12-09
-- Estado: propuesta
+- Estado: aceptada (9 dic 2026)
 
 ## Contexto
 Todos los lectores de EXIF de `crates/mnemos-imaging` hacen lo mismo: `exif::Reader::new().read_from_container(r).ok()?`. Cualquier error de `kamadak-exif` (0.6.2 en `Cargo.lock`) devuelve `None` y se pierde el EXIF entero, también lo que ya se había leído bien. Son seis:

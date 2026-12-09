@@ -1,7 +1,7 @@
 # 011 · La Papelera a los 30 días: ¿por pila o por foto?
 
 - Fecha: 2026-12-09
-- Estado: propuesta
+- Estado: aceptada (9 dic 2026)
 
 ## Contexto
 La spec 015 promete que una foto enviada a la Papelera se puede recuperar durante 30 días y que solo después se borra del disco. Es la única excepción a la regla 1. La spec 023 (decisión de Paulo) dice que las acciones sobre una pila afectan a toda la pila, salvo dentro de ella. También dice que en la Papelera «Restaurar» y «Eliminar para siempre» actúan sobre toda la pila, y que «el vaciado automático de los 30 días también».

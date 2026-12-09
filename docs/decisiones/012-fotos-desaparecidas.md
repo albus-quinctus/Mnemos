@@ -1,7 +1,7 @@
 # 012 · Las fotos desaparecidas: qué hacer con ellas además de contarlas
 
 - Fecha: 2026-12-09
-- Estado: propuesta
+- Estado: aceptada (9 dic 2026)
 
 ## Contexto
 Una foto desaparecida es una fila de `photos` cuyo archivo ya no está en su ruta. Las specs 001 y 002 dejaron para más adelante qué hacer con ellas. Hoy:
