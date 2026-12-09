@@ -174,8 +174,12 @@ mod tests {
 
     #[test]
     fn una_biblioteca_fuera_del_disco_se_recuerda_entera() {
-        let raiz = Path::new("/media/u/DISCO");
-        let fuera = Path::new("/home/u/Fotos");
+        // Rutas absolutas de cada sistema: en Windows `/home/u` no lo es.
+        let (raiz, fuera) = if cfg!(windows) {
+            (Path::new(r"E:\"), Path::new(r"C:\Users\u\Fotos"))
+        } else {
+            (Path::new("/media/u/DISCO"), Path::new("/home/u/Fotos"))
+        };
         assert_eq!(resolver(raiz, &para_guardar(raiz, fuera)), fuera);
     }
 
