@@ -24,8 +24,9 @@ En los ejemplos, `0.1.0` es la versión nueva y `0.0.1` la anterior.
    cd apps/desktop && pnpm audit
    ```
    Lo que salga se corrige o se anota en las notas con su motivo. Las
-   excepciones que ya existen están en `deny.toml` y en `auditConfig` de
-   `apps/desktop/package.json`.
+   excepciones que ya existen están en `deny.toml`; `pnpm audit` no tiene
+   ninguna (si hiciera falta, irían en `pnpm.auditConfig` de
+   `apps/desktop/package.json`).
 5. Copia local al día:
    ```
    git fetch origin
