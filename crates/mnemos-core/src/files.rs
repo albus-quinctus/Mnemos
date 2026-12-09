@@ -1,7 +1,7 @@
 //! Utilidades de archivos compartidas por el indexado y la importación.
 
-use std::fs::File;
-use std::io;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -55,6 +55,26 @@ pub(crate) fn is_hidden(entry: &DirEntry) -> bool {
     entry.depth() > 0 && entry.file_name().to_string_lossy().starts_with('.')
 }
 
+/// Crea `path` con `bytes` y lo lleva al disco con el mismo descriptor con el
+/// que se ha escrito, antes de devolver.
+///
+/// No se reabre para leer y volcar: en Windows `FlushFileBuffers` (lo que hay
+/// debajo de [`File::sync_all`]) exige permiso de escritura y, con un archivo
+/// abierto solo para leer, falla con «Access is denied».
+pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Lleva al disco un archivo que ya está escrito (por ejemplo, por SQLite o
+/// por [`std::fs::copy`]). Se abre para escribir, sin truncar ni cambiar nada,
+/// porque en Windows volcar un archivo abierto solo para leer falla con
+/// «Access is denied». Es solo para archivos temporales de `.mnemos/`.
+pub(crate) fn sync_file(path: &Path) -> io::Result<()> {
+    OpenOptions::new().write(true).open(path)?.sync_all()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,5 +95,19 @@ mod tests {
         assert_eq!(days_from_civil(1969, 12, 31), -1);
         assert_eq!(days_from_civil(2000, 2, 29) * 86_400, 951_782_400);
         assert_eq!(days_from_civil(2024, 1, 1) * 86_400, 1_704_067_200);
+    }
+
+    #[test]
+    fn escribe_y_vuelca_sin_tocar_el_contenido() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.part");
+        write_synced(&path, b"hola").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"hola");
+        // Volcar otra vez no trunca ni cambia nada.
+        sync_file(&path).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"hola");
+        // Uno que no existe es un error, no un archivo nuevo.
+        assert!(sync_file(&dir.path().join("no")).is_err());
+        assert!(!dir.path().join("no").exists());
     }
 }

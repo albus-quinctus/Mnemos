@@ -21,6 +21,7 @@ use mnemos_imaging::recipe::Geometry;
 use crate::db;
 use crate::edits::StoredRecipe;
 use crate::error::Result;
+use crate::files::write_synced;
 use crate::library::{DATA_DIR, DB_FILE, Library, TMP_DIR};
 use crate::paths::{RelPath, is_content_hash};
 
@@ -244,8 +245,7 @@ fn write_thumbnail(root: &Path, dest: &Path, content_hash: &str, jpeg: &[u8]) ->
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let written = fs::write(&part, jpeg)
-        .and_then(|()| fs::File::open(&part)?.sync_all())
+    let written = write_synced(&part, jpeg)
         .and_then(|()| fs::create_dir_all(dest.parent().unwrap_or(root)))
         .and_then(|()| fs::rename(&part, dest));
     if let Err(err) = written {
