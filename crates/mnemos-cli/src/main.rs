@@ -1,5 +1,9 @@
 //! `mnemos`: herramienta de línea de órdenes para gestionar bibliotecas.
+//!
+//! Todo nombre o ruta que sale de la biblioteca o de un archivo se imprime
+//! con [`mostrar`]: un nombre con secuencias de escape no altera la terminal.
 
+use std::borrow::Cow;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -82,7 +86,7 @@ fn main() -> ExitCode {
         // La operación terminó, pero algunos archivos no se pudieron procesar.
         Ok(false) => ExitCode::FAILURE,
         Err(err @ mnemos_core::Error::DatabaseDamaged(_)) => {
-            eprintln!("Error: {err}.");
+            eprintln!("Error: {}.", mostrar(&err.to_string()));
             eprintln!(
                 "Hay copias de la base en la carpeta .mnemos/copias/ de la biblioteca. \
                  MNEMOS no ha tocado la base dañada."
@@ -94,7 +98,7 @@ fn main() -> ExitCode {
             ExitCode::from(3)
         }
         Err(err) => {
-            eprintln!("Error: {err}");
+            eprintln!("Error: {}", mostrar(&err.to_string()));
             ExitCode::FAILURE
         }
     }
@@ -105,13 +109,16 @@ fn main() -> ExitCode {
 fn abrir(ruta: impl AsRef<Path>) -> Result<Library> {
     let lib = Library::open(ruta.as_ref())?;
     if let Err(err) = lib.daily_backup() {
-        eprintln!("Aviso: no se pudo guardar la copia diaria de la base: {err}");
+        eprintln!(
+            "Aviso: no se pudo guardar la copia diaria de la base: {}",
+            mostrar(&err.to_string())
+        );
     }
     Ok(lib)
 }
 
 fn print_info(info: &LibraryInfo) -> Result<bool> {
-    println!("Biblioteca: {}", info.root);
+    println!("Biblioteca: {}", mostrar(&info.root));
     println!("Esquema:    v{}", info.schema_version);
     println!("Fotos:      {}", info.photos);
     println!("Álbumes:    {}", info.albums);
@@ -152,7 +159,7 @@ fn print_thumbnails(r: &ThumbnailReport) -> bool {
     println!("Generadas:      {}", r.written);
     println!("Sin miniatura:  {}", r.failed.len());
     for (path, message) in &r.failed {
-        eprintln!("  {path}: {message}");
+        eprintln!("  {}: {}", mostrar(path), mostrar(message));
     }
     // Un formato sin miniatura no es un error de la orden.
     true
@@ -167,7 +174,7 @@ fn print_tags(lib: &Library) -> Result<bool> {
     }
     for tag in &tags {
         let fotos = if tag.photos == 1 { "foto" } else { "fotos" };
-        println!("{:>7} {fotos:<5}  {}", tag.photos, tag.name);
+        println!("{:>7} {fotos:<5}  {}", tag.photos, mostrar(&tag.name));
     }
     Ok(true)
 }
@@ -191,7 +198,7 @@ fn print_duplicates(lib: &Library) -> Result<bool> {
                 "{} copias · {} · {}",
                 g.copies.len(),
                 human_bytes(size),
-                &g.content_hash[..g.content_hash.len().min(12)]
+                mostrar(&g.content_hash[..g.content_hash.len().min(12)])
             );
             for c in &g.copies {
                 let mut notes = Vec::new();
@@ -205,9 +212,9 @@ fn print_duplicates(lib: &Library) -> Result<bool> {
                     notes.push("desaparecida");
                 }
                 if notes.is_empty() {
-                    println!("  {}", c.rel_path);
+                    println!("  {}", mostrar(&c.rel_path));
                 } else {
-                    println!("  {} ({})", c.rel_path, notes.join(", "));
+                    println!("  {} ({})", mostrar(&c.rel_path), notes.join(", "));
                 }
             }
         }
@@ -290,7 +297,7 @@ fn similar(root: &str, max_distance: u32) -> Result<bool> {
                 };
                 println!(
                     "  {} · {} · {}{}",
-                    p.rel_path,
+                    mostrar(&p.rel_path),
                     size,
                     human_bytes(p.size_bytes),
                     notes
@@ -477,7 +484,7 @@ fn print_verify_list(title: &str, paths: &[mnemos_core::RelPath]) {
     }
     println!("{title}: {}", paths.len());
     for p in paths.iter().take(MAX_LISTED) {
-        println!("  {p}");
+        println!("  {}", mostrar(p.as_str()));
     }
     if paths.len() > MAX_LISTED {
         println!("  y {} más", paths.len() - MAX_LISTED);
@@ -523,7 +530,11 @@ fn print_trash(lib: &Library) -> Result<bool> {
     }
     println!("En la papelera: {}", entries.len());
     for e in &entries {
-        println!("  {}  se elimina el {}", e.rel_path, e.deletes_on);
+        println!(
+            "  {}  se elimina el {}",
+            mostrar(&e.rel_path),
+            mostrar(&e.deletes_on)
+        );
     }
     Ok(true)
 }
@@ -564,7 +575,7 @@ fn print_delete(r: &DeleteReport) -> bool {
         r.failed.len()
     );
     for f in &r.failed {
-        eprintln!("  {}: {}", f.rel_path, f.reason);
+        eprintln!("  {}: {}", mostrar(&f.rel_path), mostrar(&f.reason));
     }
     false
 }
@@ -595,7 +606,7 @@ fn print_backups(root: &Path) -> Result<bool> {
         if !b.ok {
             line.push_str(" (dañada)");
         }
-        println!("{line}");
+        println!("{}", mostrar(&line));
     }
     Ok(true)
 }
@@ -650,13 +661,13 @@ fn restore(root: &Path, name: &str, confirmed: bool) -> Result<bool> {
         return Ok(true);
     }
     let report = restore_backup(root, name)?;
-    println!("Restaurada: {}.", report.restored);
+    println!("Restaurada: {}.", mostrar(&report.restored));
     if let Some(safety) = &report.safety {
         let shown = safety.file_name().map_or_else(
             || safety.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        println!("Copia de la base anterior: {shown}.");
+        println!("Copia de la base anterior: {}.", mostrar(&shown));
     }
     if let Some(v) = report.migrated_from {
         println!("La copia era del esquema v{v} y se ha actualizado.");
@@ -671,8 +682,8 @@ fn describe_restore(b: &BackupInfo) {
         .map_or(String::new(), |n| format!(" con {n} fotos"));
     println!(
         "Se restaurará la copia {} ({}){fotos}.",
-        b.name,
-        fecha_legible(&b.fecha)
+        mostrar(&b.name),
+        mostrar(&fecha_legible(&b.fecha))
     );
     println!("La base actual se guardará antes en .mnemos/copias/. Tus fotos no se tocan.");
     println!("No se ha cambiado nada. Para restaurar de verdad, añade --confirmar.");
@@ -698,8 +709,48 @@ fn print_errors(errors: &[FileError]) -> bool {
     if !errors.is_empty() {
         eprintln!("Errores:    {}", errors.len());
         for e in errors {
-            eprintln!("  {}: {}", e.path, e.message);
+            eprintln!("  {}: {}", mostrar(&e.path), mostrar(&e.message));
         }
     }
     errors.is_empty()
+}
+
+/// `s` con los caracteres de control escapados (`\u{1b}`, `\n`, `\t`…), para
+/// que un nombre no pueda mover el cursor, borrar la pantalla ni cambiar el
+/// título de la terminal. Las tildes y los emoji salen tal cual.
+fn mostrar(s: &str) -> Cow<'_, str> {
+    if !s.contains(char::is_control) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        if c.is_control() {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn los_caracteres_de_control_salen_escapados() {
+        assert_eq!(mostrar("borra\x1b[2J.jpg"), "borra\\u{1b}[2J.jpg");
+        assert_eq!(mostrar("a\nb\tc\rd"), "a\\nb\\tc\\rd");
+        // C1: CSI de un byte y fin de cadena OSC.
+        assert_eq!(mostrar("x\u{9b}31m\u{7}"), "x\\u{9b}31m\\u{7}");
+        assert_eq!(mostrar("\u{7f}"), "\\u{7f}");
+    }
+
+    #[test]
+    fn las_tildes_y_los_emoji_no_cambian() {
+        for s in ["Año nuevo 🎉.jpg", "Ñandú/çà ü.heic", "家族 👨‍👩‍👧.png", ""]
+        {
+            assert!(matches!(mostrar(s), Cow::Borrowed(b) if b == s), "{s}");
+        }
+    }
 }
