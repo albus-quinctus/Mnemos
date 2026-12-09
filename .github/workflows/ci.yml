@@ -105,3 +105,10 @@ jobs:
       # Solo comprueba que compila en cada sistema; el empaquetado portátil llega más adelante.
       - run: pnpm tauri build --no-bundle
         working-directory: apps/desktop
+      # Las pruebas de la app de escritorio tienen código propio de Windows
+      # (abrir vídeos con `explorer`, accesos directos `.lnk`) que el trabajo
+      # `rust` no ejecuta. Van después del build, que deja la interfaz en
+      # `apps/desktop/build` para `tauri::generate_context!`.
+      - name: Pruebas de mnemos-desktop (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test -p mnemos-desktop --locked
