@@ -1474,12 +1474,18 @@ pub(crate) mod tests {
         assert!(dato(&lib, video, "trashed_at").is_none());
 
         assert_eq!(lib.send_to_trash(&[foto]).unwrap(), [foto, video]);
+        for (id, at) in [(foto, 1_000), (video, 2_000)] {
+            lib.conn
+                .execute("UPDATE photos SET trashed_at = ?2 WHERE id = ?1", [id, at])
+                .unwrap();
+        }
         let movidas = lib.restore_from_trash_in(&[foto], Alcance::Pila).unwrap();
         assert_eq!(movidas.changed, [foto, video]);
         assert!(dato(&lib, video, "trashed_at").is_none());
         lib.deshacer_movidas(&movidas).unwrap();
-        assert!(dato(&lib, foto, "trashed_at").is_some());
-        assert!(dato(&lib, video, "trashed_at").is_some());
+        // Cada uno vuelve con su fecha de envío (spec 015).
+        assert_eq!(dato(&lib, foto, "trashed_at"), Some(1_000));
+        assert_eq!(dato(&lib, video, "trashed_at"), Some(2_000));
     }
 
     #[test]

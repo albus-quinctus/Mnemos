@@ -215,8 +215,9 @@ impl Library {
         let report = if expired.is_empty() {
             DeleteReport::default()
         } else {
-            // Sin expandir las pilas: solo se borra lo que ya caducó, aunque
-            // otra foto de su pila lleve menos tiempo en la Papelera.
+            // `expired_trash` ya da las pilas enteras (las fotos de cada pila
+            // que están en la Papelera) y solo cuando caducó la más reciente.
+            // Sin expandir aquí: se borra exactamente lo que caducó.
             self.delete_permanently_in(&expired, Alcance::Foto, progress)?
         };
         // La última apertura nunca va hacia atrás: un equipo con la fecha
@@ -231,12 +232,23 @@ impl Library {
         Ok(AutoEmpty::Emptied(report))
     }
 
-    /// Fotos que llevan [`TRASH_DAYS`] días o más en la Papelera a fecha de
-    /// `now`, de la más antigua a la más reciente.
+    /// Fotos que han caducado en la Papelera a fecha de `now`, de la más
+    /// antigua a la más reciente (spec 015).
+    ///
+    /// Una foto suelta caduca cuando lleva [`TRASH_DAYS`] días o más. Una foto
+    /// apilada, cuando los lleva **la más reciente** de las fotos de su pila
+    /// que están en la Papelera: la pila caduca entera de una vez y ninguna
+    /// foto se borra antes de cumplir sus 30 días; como mucho, alguna espera
+    /// más. Los miembros que no están en la Papelera no cuentan.
     pub fn expired_trash(&self, now: i64) -> Result<Vec<i64>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id FROM photos WHERE trashed_at IS NOT NULL AND trashed_at <= ?1
-             ORDER BY trashed_at, id",
+            "SELECT p.id FROM photos p
+             WHERE p.trashed_at IS NOT NULL AND p.trashed_at <= ?1
+               AND NOT EXISTS (
+                   SELECT 1 FROM photos q
+                   WHERE p.stack_id IS NOT NULL AND q.stack_id = p.stack_id
+                     AND q.trashed_at > ?1)
+             ORDER BY p.trashed_at, p.id",
         )?;
         let ids = stmt
             .query_map([now - TRASH_DAYS * DAY], |r| r.get(0))?
@@ -245,13 +257,20 @@ impl Library {
     }
 
     /// Lo que hay en la Papelera, de lo enviado más tarde a lo más antiguo,
-    /// con el día en que se eliminará cada foto.
+    /// con el día en que se eliminará cada foto: para una foto apilada, el de
+    /// la más reciente de su pila en la Papelera (ver
+    /// [`Library::expired_trash`]).
     pub fn trash_entries(&self) -> Result<Vec<TrashEntry>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, rel_path, trashed_at,
-                    strftime('%Y-%m-%d', trashed_at + ?1, 'unixepoch', 'localtime')
-             FROM photos WHERE trashed_at IS NOT NULL
-             ORDER BY trashed_at DESC, id DESC",
+            "SELECT p.id, p.rel_path, p.trashed_at,
+                    strftime('%Y-%m-%d',
+                             coalesce((SELECT max(q.trashed_at) FROM photos q
+                                       WHERE p.stack_id IS NOT NULL
+                                         AND q.stack_id = p.stack_id),
+                                      p.trashed_at) + ?1,
+                             'unixepoch', 'localtime')
+             FROM photos p WHERE p.trashed_at IS NOT NULL
+             ORDER BY p.trashed_at DESC, p.id DESC",
         )?;
         let entries = stmt
             .query_map([TRASH_DAYS * DAY], |r| {
@@ -455,6 +474,7 @@ mod tests {
     use crate::library::Library;
     use crate::search::SearchQuery;
     use crate::selection::Scope;
+    use crate::stacks::Alcance;
     use crate::timeline::View;
 
     /// Seis fotos: la 1 y la 2 duplicadas, la 3 favorita, la 4 archivada, la
@@ -587,6 +607,78 @@ mod tests {
         };
         assert_eq!(fecha(2), 100);
         assert!(fecha(6) > 1_700_000_000);
+    }
+
+    fn enviada_el(lib: &Library, id: i64) -> Option<i64> {
+        lib.conn
+            .query_row("SELECT trashed_at FROM photos WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    }
+
+    /// «Deshacer» un «Restaurar» devuelve a cada foto la fecha de envío que
+    /// tenía: si pusiera la de hoy, los 30 días volverían a empezar.
+    #[test]
+    fn deshacer_restaurar_conserva_la_fecha_de_envio() {
+        for alcance in [Alcance::Pila, Alcance::Foto] {
+            let (_dir, mut lib) = library();
+            for (id, at) in [(2, 300), (3, 100), (4, 400), (5, 200)] {
+                lib.conn
+                    .execute("UPDATE photos SET trashed_at = ?2 WHERE id = ?1", [id, at])
+                    .unwrap();
+            }
+            // La 1 no estaba en la Papelera: no cambia ni se apunta.
+            let movidas = lib.restore_from_trash_in(&[1, 2, 3, 5], alcance).unwrap();
+            assert_eq!(movidas.changed, [2, 3, 5], "{alcance:?}");
+            assert_eq!(enviada_el(&lib, 2), None);
+
+            lib.deshacer_movidas(&movidas).unwrap();
+            for (id, at) in [(2, 300), (3, 100), (4, 400), (5, 200)] {
+                assert_eq!(enviada_el(&lib, id), Some(at), "{alcance:?}: foto {id}");
+            }
+            assert_eq!(enviada_el(&lib, 1), None, "{alcance:?}");
+        }
+    }
+
+    /// Las «Movidas» viajan a la interfaz y vuelven: la fecha también.
+    #[test]
+    fn la_fecha_para_deshacer_sobrevive_al_viaje_por_la_interfaz() {
+        let (_dir, mut lib) = library();
+        let movidas = lib.restore_from_trash_in(&[2], Alcance::Foto).unwrap();
+        let json = serde_json::to_string(&movidas).unwrap();
+        let vuelta: crate::organize::Movidas = serde_json::from_str(&json).unwrap();
+        assert_eq!(vuelta, movidas);
+        lib.deshacer_movidas(&vuelta).unwrap();
+        assert_eq!(enviada_el(&lib, 2), Some(100));
+    }
+
+    /// Si la foto ya ha vuelto a la Papelera antes de «Deshacer», conserva la
+    /// fecha del último envío: nunca se adelanta su borrado.
+    #[test]
+    fn deshacer_no_adelanta_la_fecha_de_una_foto_que_ya_volvio() {
+        let (_dir, mut lib) = library();
+        let movidas = lib.restore_from_trash_in(&[2], Alcance::Foto).unwrap();
+        lib.send_to_trash(&[2]).unwrap();
+        let reenviada = enviada_el(&lib, 2).unwrap();
+        assert!(reenviada > 1_700_000_000);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(enviada_el(&lib, 2), Some(reenviada));
+    }
+
+    /// Deshacer otras acciones no toca las fechas de la Papelera.
+    #[test]
+    fn deshacer_enviar_y_archivar_no_cambia_como_antes() {
+        let (_dir, mut lib) = library();
+        let movidas = lib.send_to_trash_in(&[1], Alcance::Foto).unwrap();
+        assert!(enviada_el(&lib, 1).is_some());
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(enviada_el(&lib, 1), None);
+        assert_eq!(enviada_el(&lib, 2), Some(100));
+
+        let movidas = lib.set_archived_in(&[6], true, Alcance::Foto).unwrap();
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(enviada_el(&lib, 6), None);
     }
 
     #[test]
@@ -1285,17 +1377,177 @@ mod vaciado {
                 .unwrap()
         };
         let (vieja, reciente) = (id(&lib, "vieja.png"), id(&lib, "reciente.png"));
+        let justa = id(&lib, "justa.png");
         apilar(&lib, &[vieja, reciente]);
         set_last_open(&lib, HOY - DAY);
         let report = emptied(lib.empty_expired_trash(HOY, false, |_, _| {}).unwrap());
-        assert!(report.deleted.contains(&vieja));
-        assert!(!report.deleted.contains(&reciente));
+        // La pila cuenta por la más reciente (spec 015): no se va ninguna, ni
+        // siquiera la que ya lleva 31 días. La suelta caducada sí.
+        assert_eq!(report.deleted, [justa]);
+        assert!(file(&dir, "vieja.png").exists());
         assert!(file(&dir, "reciente.png").exists());
         let stacks: i64 = lib
             .conn
             .query_row("SELECT count(*) FROM stacks", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(stacks, 0);
+        assert_eq!(stacks, 1);
+        sin_problemas(&lib);
+    }
+
+    fn id_de(lib: &Library, name: &str) -> i64 {
+        lib.conn
+            .query_row(
+                "SELECT id FROM photos WHERE rel_path = ?1",
+                [format!("{ORIGINALS_DIR}/{name}")],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn enviada_el(lib: &Library, id: i64) -> Option<i64> {
+        lib.conn
+            .query_row("SELECT trashed_at FROM photos WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    }
+
+    fn poner_fecha(lib: &Library, id: i64, at: i64) {
+        lib.conn
+            .execute("UPDATE photos SET trashed_at = ?2 WHERE id = ?1", [id, at])
+            .unwrap();
+    }
+
+    fn pilas(lib: &Library) -> i64 {
+        lib.conn
+            .query_row("SELECT count(*) FROM stacks", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn dia_local(lib: &Library, at: i64) -> String {
+        lib.conn
+            .query_row(
+                "SELECT strftime('%Y-%m-%d', ?1, 'unixepoch', 'localtime')",
+                [at],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    /// Decisión de la spec 015 para las pilas: una pila cuyas fotos entraron
+    /// en días distintos espera a que la última cumpla los 30 días y entonces
+    /// se va entera. Nada se borra antes de sus 30 días.
+    #[test]
+    fn una_pila_con_fechas_distintas_espera_a_la_ultima_y_se_va_entera() {
+        let (dir, mut lib) = setup();
+        let primera = id_de(&lib, "vieja.png");
+        let ultima = id_de(&lib, "reciente.png");
+        let suelta = id_de(&lib, "justa.png");
+        let t0 = HOY - 100 * DAY;
+        poner_fecha(&lib, primera, t0);
+        poner_fecha(&lib, ultima, t0 + 5 * DAY);
+        poner_fecha(&lib, suelta, t0);
+        apilar(&lib, &[primera, ultima]);
+
+        // La Papelera anuncia para toda la pila el día de la última.
+        let caduca = t0 + 5 * DAY + TRASH_DAYS * DAY;
+        let entries = lib.trash_entries().unwrap();
+        for id in [primera, ultima] {
+            let entry = entries.iter().find(|e| e.id == id).unwrap();
+            assert_eq!(entry.deletes_on, dia_local(&lib, caduca), "foto {id}");
+        }
+        let entry = entries.iter().find(|e| e.id == suelta).unwrap();
+        assert_eq!(entry.deletes_on, dia_local(&lib, t0 + TRASH_DAYS * DAY));
+
+        // Día 31 de la primera: la suelta se va como siempre; la pila, no.
+        let dia_31_primera = t0 + 31 * DAY;
+        assert_eq!(lib.expired_trash(dia_31_primera).unwrap(), [suelta]);
+        set_last_open(&lib, dia_31_primera - DAY);
+        let report = emptied(
+            lib.empty_expired_trash(dia_31_primera, false, |_, _| {})
+                .unwrap(),
+        );
+        assert_eq!(report.deleted, [suelta]);
+        assert!(!file(&dir, "justa.png").exists());
+        assert!(file(&dir, "vieja.png").exists());
+        assert!(file(&dir, "reciente.png").exists());
+        assert_eq!(enviada_el(&lib, primera), Some(t0));
+        assert_eq!(pilas(&lib), 1);
+        sin_problemas(&lib);
+
+        // Un segundo antes de que la última cumpla 30 días, tampoco.
+        assert!(lib.expired_trash(caduca - 1).unwrap().is_empty());
+
+        // Día 31 de la última: se va la pila entera, sin dejar huérfanos.
+        let dia_31_ultima = t0 + 5 * DAY + 31 * DAY;
+        assert_eq!(lib.expired_trash(dia_31_ultima).unwrap(), [primera, ultima]);
+        set_last_open(&lib, dia_31_ultima - DAY);
+        let report = emptied(
+            lib.empty_expired_trash(dia_31_ultima, false, |_, _| {})
+                .unwrap(),
+        );
+        let mut deleted = report.deleted.clone();
+        deleted.sort_unstable();
+        assert_eq!(deleted, [primera.min(ultima), primera.max(ultima)]);
+        assert!(report.failed.is_empty());
+        assert!(!file(&dir, "vieja.png").exists());
+        assert!(!file(&dir, "reciente.png").exists());
+        assert!(file(&dir, "fuera.png").exists());
+        assert_eq!(pilas(&lib), 0);
+        sin_problemas(&lib);
+    }
+
+    /// Un miembro de la pila que no está en la Papelera no retrasa ni
+    /// adelanta nada: solo cuentan las fechas de las que están en ella.
+    #[test]
+    fn un_miembro_fuera_de_la_papelera_no_cuenta_para_el_plazo() {
+        let (dir, mut lib) = setup();
+        let vieja = id_de(&lib, "vieja.png");
+        let fuera = id_de(&lib, "fuera.png");
+        apilar(&lib, &[vieja, fuera]);
+        assert!(lib.expired_trash(HOY).unwrap().contains(&vieja));
+        let report = emptied(lib.empty_expired_trash(HOY, true, |_, _| {}).unwrap());
+        assert!(report.deleted.contains(&vieja));
+        assert!(!report.deleted.contains(&fuera));
+        assert!(file(&dir, "fuera.png").exists());
+        assert_eq!(enviada_el(&lib, fuera), None);
+    }
+
+    /// El camino que creaba pilas con fechas mezcladas: en la Papelera se
+    /// restaura una foto de una pila (sale de ella) y se pulsa «Deshacer».
+    /// Vuelve a la pila con su fecha de envío, no con la de hoy, y la pila
+    /// caduca entera el día que le tocaba.
+    #[test]
+    fn deshacer_restaurar_una_foto_de_la_pila_conserva_su_fecha() {
+        let (dir, mut lib) = setup();
+        let vieja = id_de(&lib, "vieja.png");
+        let justa = id_de(&lib, "justa.png");
+        // Hace 25 años: con la fecha de hoy, la pila no caducaría.
+        let t0 = 1_000_000_000;
+        poner_fecha(&lib, vieja, t0);
+        poner_fecha(&lib, justa, t0);
+        apilar(&lib, &[vieja, justa]);
+
+        let movidas = lib.restore_from_trash_in(&[justa], Alcance::Foto).unwrap();
+        assert_eq!(movidas.changed, [justa]);
+        assert_eq!(enviada_el(&lib, justa), None);
+        assert_eq!(pilas(&lib), 0);
+
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(enviada_el(&lib, justa), Some(t0));
+        assert_eq!(enviada_el(&lib, vieja), Some(t0));
+        assert_eq!(pilas(&lib), 1);
+        sin_problemas(&lib);
+
+        let ahora = t0 + 31 * DAY;
+        set_last_open(&lib, ahora - DAY);
+        let report = emptied(lib.empty_expired_trash(ahora, false, |_, _| {}).unwrap());
+        let mut deleted = report.deleted.clone();
+        deleted.sort_unstable();
+        assert_eq!(deleted, [vieja.min(justa), vieja.max(justa)]);
+        assert!(!file(&dir, "vieja.png").exists());
+        assert!(!file(&dir, "justa.png").exists());
+        assert_eq!(pilas(&lib), 0);
         sin_problemas(&lib);
     }
 
