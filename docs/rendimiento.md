@@ -6,6 +6,7 @@ Mediciones de la spec 002 (tarea 15) y de la búsqueda de la spec 003 (tarea 3) 
 - Núcleo: `cargo test --release -p mnemos-core --test rendimiento -- --ignored --nocapture`. `MNEMOS_FOTOS=50000` cambia el tamaño.
 - Disposición de la cuadrícula: `pnpm test`. Las pruebas de 10 000 fotos están en `apps/desktop/src/lib/cuadricula/disposicion.test.ts` y corren siempre, con límites holgados.
 - Cuadrícula y visor en el navegador: se sirve la interfaz con `pnpm build && pnpm preview` y Playwright simula la API de Tauri con 10 000 fotos. Mide los fotogramas durante 3 s de desplazamiento continuo y el tiempo hasta que el visor pinta la foto.
+- En el equipo real, con la biblioteca del disco externo: guía `docs/guias/medir-en-el-equipo-real.md` (todas las órdenes y una tabla en blanco para los resultados).
 
 ## Resultados del 2026-10-26
 Equipo: contenedor Linux con 4 núcleos Xeon a 2,1 GHz, disco SSD y Chromium sin pantalla. Las fotos son JPEG de 450 a 1024 px repartidas en tres años.
