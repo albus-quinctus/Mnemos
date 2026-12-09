@@ -5,7 +5,7 @@
 ## Estado (9 dic 2026)
 - **F0** cerrada el 2026-10-25. **F1** (0.1 alfa): specs 001–005 fusionadas; falta su criterio de salida (10 000 fotos reales fluidas desde el HDD, `docs/rendimiento.md`) y publicar la 0.1 alfa (`docs/guias/publicar-una-version.md`).
 - **F2 y F3**: specs 006–021 fusionadas. **022–028** implementadas en `develop`; faltan las pruebas de Paulo.
-- `develop` en `45ceaf7` (CI en verde) va 496 commits por delante de `main` (`git rev-list --count origin/main..origin/develop`; `main` = commit inicial). Sin etiquetas; versión 0.0.1.
+- `develop` en `45ceaf7` (CI en verde) va 909 commits por delante de `main` (`gh api repos/albus-quinctus/mnemos/compare/main...develop --jq .ahead_by`; `main` = commit inicial). Sin etiquetas; versión 0.0.1.
 - Seguridad: S-01 y S-02 fusionadas; S-03 a S-10 en los PR del 9 dic; S-07 queda como informativo (sin uso real). Ver `docs/seguridad/2026-12-revision-0.5.md`, «Estado».
 
 ## Cimientos y funciones inspiradas en Immich
