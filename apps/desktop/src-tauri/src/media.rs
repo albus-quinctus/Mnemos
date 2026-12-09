@@ -254,9 +254,41 @@ fn video_response(code: StatusCode, mime: &str) -> tauri::http::response::Builde
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "no-cache")
         .header("X-Content-Type-Options", "nosniff")
-        // Para que la interfaz pueda pintar un fotograma en un `<canvas>` y
-        // guardarlo como miniatura (spec 019).
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+}
+
+/// Orígenes de la interfaz de la app: `tauri://localhost` en Linux y macOS,
+/// `http(s)://tauri.localhost` en Windows.
+const APP_ORIGINS: [&str; 3] = [
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+];
+
+/// El valor de `Access-Control-Allow-Origin` para una petición con la
+/// cabecera `Origin` `origin`: el mismo origen si es el de la app, o el del
+/// servidor de desarrollo `dev_origin` (solo se pasa en las compilaciones de
+/// depuración); para cualquier otro, ninguno.
+pub fn allowed_origin<'a>(origin: Option<&'a str>, dev_origin: Option<&str>) -> Option<&'a str> {
+    origin.filter(|o| APP_ORIGINS.contains(o) || Some(*o) == dev_origin)
+}
+
+/// Abre la respuesta de un vídeo al origen de la app, para que la interfaz
+/// pueda pintar un fotograma en un `<canvas>` y guardarlo como miniatura
+/// (spec 019). A cualquier otro origen no se le pone la cabecera, y el
+/// navegador no le deja leer el vídeo.
+pub fn allow_origin(
+    response: &mut Response<Vec<u8>>,
+    origin: Option<&str>,
+    dev_origin: Option<&str>,
+) {
+    let value =
+        allowed_origin(origin, dev_origin).and_then(|o| header::HeaderValue::from_str(o).ok());
+    let headers = response.headers_mut();
+    headers.insert(header::VARY, header::HeaderValue::from_static("origin"));
+    match value {
+        Some(value) => headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value),
+        None => headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+    };
 }
 
 /// Tipo MIME de un vídeo según su extensión, o `None` si no es un vídeo.
@@ -575,7 +607,13 @@ mod tests {
         assert_eq!(header_of(&r, header::CONTENT_RANGE), "bytes 100-199/10000");
         assert_eq!(header_of(&r, header::CONTENT_TYPE), "video/mp4");
         assert_eq!(header_of(&r, header::ACCEPT_RANGES), "bytes");
-        assert_eq!(header_of(&r, header::ACCESS_CONTROL_ALLOW_ORIGIN), "*");
+        // El origen permitido lo pone `serve` según la petición
+        // ([`allow_origin`]): el vídeo no sale abierto a cualquiera.
+        assert!(
+            r.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none()
+        );
 
         // Desde un punto hasta el final y los últimos bytes.
         let r = respond_video(&path, Some("bytes=9990-"));
@@ -665,7 +703,13 @@ mod tests {
         assert_eq!(header_of(&r, header::CONTENT_RANGE), "bytes 100-199/10000");
         assert_eq!(header_of(&r, header::CONTENT_TYPE), "video/mp4");
         assert_eq!(header_of(&r, header::ACCEPT_RANGES), "bytes");
-        assert_eq!(header_of(&r, header::ACCESS_CONTROL_ALLOW_ORIGIN), "*");
+        // El origen permitido lo pone `serve` según la petición
+        // ([`allow_origin`]): el vídeo no sale abierto a cualquiera.
+        assert!(
+            r.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none()
+        );
         // Los últimos bytes son los del clip, no los de detrás.
         let r = respond_clip(&path, 1000, 10_000, Some("bytes=-10"));
         assert_eq!(r.body(), &clip[9990..]);
@@ -712,5 +756,61 @@ mod tests {
         assert_eq!(header_of(&r, header::CONTENT_TYPE), "video/quicktime");
         let r = respond_clip(&path, 1000, total, Some(&format!("bytes={VIDEO_CHUNK}-")));
         assert_eq!(r.body(), &clip[VIDEO_CHUNK as usize..]);
+    }
+
+    #[test]
+    fn solo_el_origen_de_la_app_puede_leer_los_videos() {
+        let dev = Some("http://localhost:1420");
+        for app in APP_ORIGINS {
+            assert_eq!(allowed_origin(Some(app), None), Some(app));
+            assert_eq!(allowed_origin(Some(app), dev), Some(app));
+        }
+        // El servidor de desarrollo, solo si se pasa (compilación de depuración).
+        assert_eq!(allowed_origin(dev, dev), dev);
+        assert_eq!(allowed_origin(dev, None), None);
+        for other in [
+            "https://example.com",
+            "null",
+            "",
+            "*",
+            "tauri://localhost.example.com",
+            "http://tauri.localhost:8080",
+            "http://localhost:1421",
+            "TAURI://LOCALHOST",
+        ] {
+            assert_eq!(allowed_origin(Some(other), dev), None, "{other}");
+        }
+        assert_eq!(allowed_origin(None, dev), None);
+    }
+
+    #[test]
+    fn la_respuesta_del_video_lleva_el_origen_de_la_app_y_vary() {
+        let (_dir, path, _) = video_file(100);
+        let mut r = respond_video(&path, Some("bytes=0-9"));
+        allow_origin(&mut r, Some("http://tauri.localhost"), None);
+        assert_eq!(
+            header_of(&r, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            "http://tauri.localhost"
+        );
+        assert_eq!(header_of(&r, header::VARY), "origin");
+
+        let mut r = respond_video(&path, Some("bytes=0-9"));
+        allow_origin(&mut r, Some("https://example.com"), None);
+        assert!(
+            r.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none()
+        );
+        assert_eq!(header_of(&r, header::VARY), "origin");
+
+        // Sin `Origin` (el `<video>` sin `crossorigin`), tampoco.
+        let mut r = respond_video(&path, None);
+        allow_origin(&mut r, None, None);
+        assert!(
+            r.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none()
+        );
+        assert_eq!(r.status(), StatusCode::OK);
     }
 }
