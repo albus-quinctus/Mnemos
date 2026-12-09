@@ -1,7 +1,7 @@
 # 006 · `deny.toml` y las crates sin mantener (RUSTSEC-2024-0370)
 
 - Fecha: 2026-12-09
-- Estado: propuesta
+- Estado: aceptada (9 dic 2026)
 
 ## Contexto
 `deny.toml` ignora RUSTSEC-2024-0370 (`proc-macro-error` sin mantener), que llega por `glib-macros` 0.18.5 ← `glib` 0.18.5 ← `gtk` 0.18, la pila GTK 3 que Tauri 2 usa en Linux. Con cargo-deny 0.22.3, `cargo deny check` sale en verde (`advisories ok, bans ok, licenses ok, sources ok`), pero avisa:

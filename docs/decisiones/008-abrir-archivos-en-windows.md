@@ -1,7 +1,7 @@
 # 008 · Cómo abrir archivos con su programa en Windows
 
 - Fecha: 2026-12-09
-- Estado: propuesta
+- Estado: aceptada (9 dic 2026)
 
 ## Contexto
 «Abrir con otra aplicación» (vídeos, `videos.rs:abrir_con_otra_aplicacion`) y el vídeo de una foto con movimiento (`movimiento.rs:abrir_movimiento_fuera`) usan `videos.rs:orden_abrir`. Desde el arreglo de S-01 (`docs/seguridad/2026-12-revision-0.5.md`), en Windows se lanza `explorer "<ruta>"`: `raw_arg` con la ruta entre comillas, y se rechaza una ruta con `"` o caracteres de control (en Windows un nombre no puede llevar comillas). En macOS se usa `open` y en Linux `xdg-open`, sin el entorno de la AppImage. La orden se lanza con `spawn()` y no se espera.

@@ -1,7 +1,7 @@
 # 009 · Pasar a SvelteKit 3
 
 - Fecha: 2026-12-09
-- Estado: propuesta
+- Estado: aceptada (9 dic 2026)
 
 ## Contexto
 La interfaz usa `@sveltejs/kit` 2.70.4 con `@sveltejs/adapter-static` 3.0.11 (SPA, `fallback: "index.html"`, `ssr = false`), Svelte 5.60.2, Vite 8.4.2, `@sveltejs/vite-plugin-svelte` 7.3.3 y TypeScript 6.0.3 (`pnpm-lock.yaml`). Desde #138, `package.json` → `pnpm.auditConfig.ignoreGhsas` omite GHSA-3r8g-jcqq-3p5j «hasta SvelteKit 3» (`docs/progreso.md`), y la CI pasa `pnpm audit --audit-level high` gracias a esa omisión.

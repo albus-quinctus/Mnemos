@@ -1,7 +1,7 @@
 # 007 · Subir `rust-version` para actualizar Tauri
 
 - Fecha: 2026-12-09
-- Estado: propuesta
+- Estado: aceptada (9 dic 2026)
 
 ## Contexto
 El `Cargo.toml` raíz declara `rust-version = "1.90"` y `resolver = "3"`. Con el resolvedor 3, Cargo no elige versiones que pidan un Rust más nuevo que `rust-version`. `cargo update --dry-run --verbose` (sin tocar `Cargo.lock`) lo muestra:
