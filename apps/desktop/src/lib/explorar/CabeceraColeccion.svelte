@@ -1,13 +1,25 @@
 <script lang="ts">
   // Cabecera de una colección o un recuerdo abierto desde Explorar (spec 021):
   // volver a Explorar, el nombre y «N elementos». No se puede renombrar ni
-  // borrar. En «Archivos grandes» (spec 028): «N archivos · 23,4 GB».
+  // borrar. En «Archivos grandes» (spec 028): «N archivos · 23,4 GB». En «Con
+  // problemas» (decisión 012), el filtro «Todas · Faltan · Dañadas».
   import { explorar, vistaMeses } from "$lib/biblioteca";
   import Icono from "$lib/componentes/Icono.svelte";
   import BotonDiapositivas from "$lib/diapositivas/BotonDiapositivas.svelte";
   import { abrirAjustes } from "$lib/ajustes/estado.svelte";
-  import { irA, navegacion, type AbiertoEnExplorar } from "$lib/navegacion.svelte";
-  import { coleccionDe, textoElementos, textoGrandes } from "./explorar";
+  import {
+    abrirEnExplorar,
+    irA,
+    navegacion,
+    type AbiertoEnExplorar,
+  } from "$lib/navegacion.svelte";
+  import {
+    coleccionDe,
+    esConProblemas,
+    FILTROS_PROBLEMAS,
+    textoElementos,
+    textoGrandes,
+  } from "./explorar";
 
   let { abierto, version = 0 }: { abierto: AbiertoEnExplorar; version?: number } = $props();
 
@@ -44,6 +56,11 @@
     }
   }
 
+  // Cada filtro de «Con problemas» es su propia vista; cambiarlo quita la
+  // selección, como cambiar de vista.
+  const conProblemas = $derived(esConProblemas(abierto.vista));
+  const filtro = $derived(coleccionDe(abierto.vista));
+
   // El pase de diapositivas (spec 028) se ofrece en los recuerdos.
   const recuerdo = $derived(typeof abierto.vista === "object" && "rango" in abierto.vista);
 
@@ -78,6 +95,22 @@
       </div>
     {/if}
   </div>
+  {#if conProblemas}
+    <div class="seg" role="radiogroup" aria-label="Qué problemas enseñar">
+      {#each FILTROS_PROBLEMAS as f (f.coleccion)}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={filtro === f.coleccion}
+          onclick={() =>
+            filtro !== f.coleccion &&
+            abrirEnExplorar({ ...abierto, vista: { coleccion: f.coleccion } })}
+        >
+          {f.texto}
+        </button>
+      {/each}
+    </div>
+  {/if}
 </header>
 
 <style>
@@ -135,5 +168,35 @@
   .subtitulo {
     margin: 0.15rem 0 0;
     color: var(--texto-suave);
+  }
+
+  /* Como el «Tipo» del panel de filtros de la búsqueda (spec 024). */
+  .seg {
+    display: inline-flex;
+    margin-top: 0.6rem;
+    border: 1px solid var(--borde);
+    border-radius: var(--radio);
+    overflow: hidden;
+  }
+
+  .seg button {
+    min-height: 2.4rem;
+    padding: 0 0.9rem;
+    border: 0;
+    border-right: 1px solid var(--borde);
+    background: var(--superficie);
+    color: var(--texto);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .seg button:last-child {
+    border-right: 0;
+  }
+
+  .seg button[aria-checked="true"] {
+    background: var(--acento-suave);
+    color: var(--acento);
+    font-weight: 600;
   }
 </style>

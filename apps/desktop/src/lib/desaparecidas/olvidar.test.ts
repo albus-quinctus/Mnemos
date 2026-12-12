@@ -84,6 +84,15 @@ describe("«Olvidar» en «Con problemas»", () => {
     for (const id of [1, 2, 3]) seleccion.ids.add(id);
   });
 
+  it("en el filtro «Faltan» cuentan también las no cargadas; en «Dañadas», ninguna", () => {
+    cambiarAmbito({ vista: { coleccion: "faltan" } });
+    for (const id of [1, 3, 7]) seleccion.ids.add(id);
+    expect(olvidables()).toEqual([1, 3, 7]);
+    cambiarAmbito({ vista: { coleccion: "danadas" } });
+    for (const id of [2, 7]) seleccion.ids.add(id);
+    expect(olvidables()).toEqual([]);
+  });
+
   it("fuera de «Con problemas» no se ofrece", () => {
     cambiarAmbito({ vista: "fotos" });
     seleccion.ids.add(1);

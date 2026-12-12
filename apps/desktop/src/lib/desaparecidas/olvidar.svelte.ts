@@ -4,21 +4,20 @@
 
 import { olvidarDesaparecidas } from "../biblioteca";
 import { avisarCambio } from "../cambios.svelte";
-import { esConProblemas } from "../explorar/explorar";
+import { coleccionDe, esConProblemas } from "../explorar/explorar";
 import { confirmacion } from "../papelera/papelera.svelte";
 import { conocida, ejecutar, mostrarAviso } from "../seleccion/acciones.svelte";
 import { limpiarSeleccion, seleccion } from "../seleccion/seleccion.svelte";
 import { avisoOlvidadas, confirmacionOlvidar, idsOlvidables } from "./olvidar";
 
-/** Si la selección está en «Con problemas». */
-export function enConProblemas(): boolean {
-  return "vista" in seleccion.ambito && esConProblemas(seleccion.ambito.vista);
-}
-
-/** Las fotos seleccionadas que se pueden olvidar; vacío fuera de «Con problemas». */
+/**
+ * Las fotos seleccionadas que se pueden olvidar; vacío fuera de «Con
+ * problemas». En el filtro «Faltan» todas lo son, también las no cargadas.
+ */
 export function olvidables(): number[] {
-  if (!enConProblemas()) return [];
-  return idsOlvidables(seleccion.ids, conocida, false);
+  const ambito = seleccion.ambito;
+  if (!("vista" in ambito) || !esConProblemas(ambito.vista)) return [];
+  return idsOlvidables(seleccion.ids, conocida, coleccionDe(ambito.vista) === "faltan");
 }
 
 /** «Olvidar»: pide confirmación y, si se acepta, quita las filas. */

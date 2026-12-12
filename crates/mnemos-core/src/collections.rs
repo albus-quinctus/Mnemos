@@ -40,6 +40,15 @@ pub enum Collection {
     /// Explorar, se abre desde Ajustes.
     #[serde(rename = "con_problemas")]
     Problems,
+    /// Filtro «Faltan» de «Con problemas» (decisión 012): solo las que la
+    /// última comprobación no encontró en el disco. Tampoco está en
+    /// [`Collection::ALL`].
+    #[serde(rename = "faltan")]
+    Missing,
+    /// Filtro «Dañadas» de «Con problemas» (decisión 012): solo las que no
+    /// cuadran con su huella. Tampoco está en [`Collection::ALL`].
+    #[serde(rename = "danadas")]
+    Damaged,
     /// Fotos y vídeos de [`LARGE_FILE_BYTES`] o más (spec 028), del más
     /// grande al más pequeño y sin la regla de pilas: cada archivo sale por
     /// separado. En esta colección, `GridPhoto::date` (y el cursor) es el
@@ -102,9 +111,16 @@ impl Collection {
                 };
             }
             // Salen también las archivadas: un original dañado importa igual.
-            Collection::Problems => {
+            // Los filtros «Faltan» y «Dañadas» son la misma colección con un
+            // solo tipo de problema.
+            Collection::Problems | Collection::Missing | Collection::Damaged => {
+                let problem = match self {
+                    Collection::Missing => "= 'falta'",
+                    Collection::Damaged => "= 'danada'",
+                    _ => "IS NOT NULL",
+                };
                 return Filter {
-                    sql: " AND trashed_at IS NULL AND verify_problem IS NOT NULL".to_owned(),
+                    sql: format!(" AND trashed_at IS NULL AND verify_problem {problem}"),
                     ..Filter::default()
                 };
             }
@@ -275,6 +291,38 @@ mod tests {
             .collect();
         assert_eq!(marcas, [Some("danada"), Some("falta"), Some("falta")]);
         assert!(!Collection::ALL.contains(&Collection::Problems));
+
+        // Filtros «Faltan» y «Dañadas» (decisión 012), también sin la Papelera.
+        assert_eq!(
+            nombres(&lib, Collection::Missing),
+            ["falta.jpg", "archivada.jpg"]
+        );
+        assert_eq!(nombres(&lib, Collection::Damaged), ["rota.jpg"]);
+        let meses = |c| {
+            lib.view_months(View::Collection(c))
+                .unwrap()
+                .iter()
+                .map(|m| m.photos)
+                .sum::<u64>()
+        };
+        assert_eq!(
+            (
+                meses(Collection::Problems),
+                meses(Collection::Missing),
+                meses(Collection::Damaged)
+            ),
+            (3, 2, 1)
+        );
+        assert!(!Collection::ALL.contains(&Collection::Missing));
+        assert!(!Collection::ALL.contains(&Collection::Damaged));
+        assert_eq!(
+            serde_json::to_string(&View::Collection(Collection::Missing)).unwrap(),
+            r#"{"coleccion":"faltan"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<View>(r#"{"coleccion":"danadas"}"#).unwrap(),
+            View::Collection(Collection::Damaged)
+        );
     }
 
     #[test]

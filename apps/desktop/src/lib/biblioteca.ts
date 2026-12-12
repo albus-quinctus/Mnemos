@@ -93,6 +93,8 @@ export type Coleccion =
   | "raw"
   | "recientes"
   | "con_problemas" // dañadas o que faltan según la última comprobación (spec 022)
+  | "faltan" // filtro «Faltan» de «Con problemas» (decisión 012)
+  | "danadas" // filtro «Dañadas» de «Con problemas» (decisión 012)
   | "grandes"; // archivos de 10 MB o más, por tamaño y sin pilas (spec 028)
 
 // Filtros del panel de la búsqueda (`mnemos_core::SearchFilters`); todos son

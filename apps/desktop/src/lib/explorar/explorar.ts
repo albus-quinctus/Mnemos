@@ -91,6 +91,8 @@ export const COLECCIONES: Record<Coleccion, { nombre: string; icono: NombreIcono
   raw: { nombre: "RAW", icono: "raw" },
   recientes: { nombre: "Añadidas recientemente", icono: "reciente" },
   con_problemas: { nombre: "Con problemas", icono: "aviso" },
+  faltan: { nombre: "Faltan", icono: "aviso" },
+  danadas: { nombre: "Dañadas", icono: "aviso" },
   grandes: { nombre: "Archivos grandes", icono: "grandes" },
 };
 
@@ -99,9 +101,37 @@ export function coleccionDe(vista: Vista): Coleccion | null {
   return typeof vista === "object" && "coleccion" in vista ? vista.coleccion : null;
 }
 
-/** La colección «Con problemas» (spec 022), que se abre desde Ajustes. */
+/** Filtros de «Con problemas» (decisión 012): cada uno es su propia vista. */
+export const FILTROS_PROBLEMAS = [
+  { coleccion: "con_problemas", texto: "Todas" },
+  { coleccion: "faltan", texto: "Faltan" },
+  { coleccion: "danadas", texto: "Dañadas" },
+] as const satisfies readonly { coleccion: Coleccion; texto: string }[];
+
+/** La colección «Con problemas» (spec 022), con o sin filtro. */
 export function esConProblemas(vista: Vista): boolean {
-  return coleccionDe(vista) === "con_problemas";
+  return FILTROS_PROBLEMAS.some((f) => f.coleccion === coleccionDe(vista));
+}
+
+/** Qué decir cuando «Con problemas» (o uno de sus filtros) queda vacía. */
+export function vacioProblemas(vista: Vista): { titulo: string; texto: string } {
+  switch (coleccionDe(vista)) {
+    case "faltan":
+      return {
+        titulo: "No falta ningún archivo",
+        texto: "Las fotos olvidadas o encontradas en otra carpeta ya no salen aquí.",
+      };
+    case "danadas":
+      return {
+        titulo: "No hay archivos dañados",
+        texto: "La última comprobación no encontró ningún archivo dañado.",
+      };
+    default:
+      return {
+        titulo: "No hay archivos con problemas",
+        texto: "La última comprobación no encontró nada dañado ni que falte.",
+      };
+  }
 }
 
 /** Vistas que se abren desde Explorar: una colección, un recuerdo o un lugar. */
