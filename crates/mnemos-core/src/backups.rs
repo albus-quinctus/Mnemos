@@ -751,7 +751,8 @@ mod tests {
         #[cfg(unix)]
         assert!(dir.path().join("fuera.db").exists());
         assert_eq!(fs::read(data.join("mnemos.db")).unwrap(), b"base");
-        assert_eq!(nombres(dir.path()).len(), 9 + 2);
+        // Las 9 sueltas, `.mnemos` y, en Unix, `fuera.db`.
+        assert_eq!(nombres(dir.path()).len(), 9 + 1 + usize::from(cfg!(unix)));
         assert_eq!(
             nombres(&data)
                 .iter()
