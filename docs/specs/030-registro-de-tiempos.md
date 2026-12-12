@@ -1,6 +1,6 @@
 # 030 · Registro de tiempos
 
-- Estado: borrador
+- Estado: en curso (falta medir en un equipo real)
 - Fase: F4
 
 ## Qué y por qué
@@ -30,8 +30,8 @@ parte.
 
 - **Arranque**: cuando empieza `run()`. En Linux la app puede volver a
   ejecutarse con otro entorno (`entorno_linux`); se cuenta desde la segunda.
-- **Biblioteca abierta**: al terminar «Abrir» o «Crear» (con la copia diaria
-  de la base y la cola de miniaturas en marcha).
+- **Biblioteca abierta**: al terminar «Abrir» (con la copia diaria de la
+  base) o «Crear», con la cola de miniaturas ya en marcha.
 - **Primera página de la cuadrícula**: la primera que sirven `fotos`,
   `vista_fotos` o `buscar_fotos` tras cada apertura.
 - **Primera cuadrícula pintada**: la interfaz avisa con el comando
@@ -57,15 +57,15 @@ parte.
 - Disco desconectado: la cola se para (`Stopped`) y el recuento con ella.
 
 ## Criterios de aceptación
-- [ ] Sin `MNEMOS_REGISTRO_TIEMPOS` no se escribe nada ni arranca ningún
+- [x] Sin `MNEMOS_REGISTRO_TIEMPOS` no se escribe nada ni arranca ningún
       hilo (prueba de activación en Rust).
-- [ ] Sin la variable, la interfaz no llama a `anotar_tiempo` (prueba en
+- [x] Sin la variable, la interfaz no llama a `anotar_tiempo` (prueba en
       vitest).
-- [ ] Las líneas llevan milisegundos y la ruta relativa, nunca absoluta
+- [x] Las líneas llevan milisegundos y la ruta relativa, nunca absoluta
       (pruebas del formato en Rust).
-- [ ] Nada se escribe en la biblioteca, en otro archivo ni en la red.
+- [x] Nada se escribe en la biblioteca, en otro archivo ni en la red.
 - [ ] Medido en un equipo real siguiendo `docs/guias/medir-en-el-equipo-real.md`.
-- [ ] Los originales no se modifican: el registro solo lee la base.
+- [x] Los originales no se modifican: el registro solo lee la base.
 
 ## Fuera de alcance
 - Guardar los tiempos en un archivo o enseñarlos en la interfaz.
@@ -73,7 +73,7 @@ parte.
 - Medir la memoria (`ps`).
 
 ## Tareas (≤1 h cada una)
-1. [ ] Spec.
-2. [ ] Módulo `tiempos` en Tauri: activación, formato, marcas del núcleo y
+1. [x] Spec.
+2. [x] Módulo `tiempos` en Tauri: activación, formato, marcas del núcleo y
        recuento de la cola, con pruebas.
-3. [ ] Interfaz: `tiempos.ts`, aviso de la cuadrícula y del visor, con pruebas.
+3. [x] Interfaz: `tiempos.ts`, aviso de la cuadrícula y del visor, con pruebas.
