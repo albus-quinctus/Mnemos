@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -11,6 +11,7 @@ use walkdir::WalkDir;
 use crate::error::Result;
 use crate::files::{hash_file, is_hidden, unix_secs};
 use crate::library::{Library, ORIGINALS_DIR};
+use crate::missing::{Found, Lost, relocate, unique_pairs};
 use crate::paths::RelPath;
 use crate::taken::{Taken, refine_local, set_taken, taken_at_sql, taken_local_sql};
 
@@ -22,6 +23,9 @@ pub struct IndexReport {
     pub unchanged: u64,
     /// Fotos registradas que ya no están en el disco. Su registro se conserva.
     pub missing: u64,
+    /// Desaparecidas que estaban en otra ruta de `Originales/` y se han
+    /// reubicado: conservan su id y lo que cuelga de ellas (decisión 012).
+    pub relocated: u64,
     /// Fotos con un clip incrustado encontradas en esta pasada (spec 025).
     pub movimiento: u64,
     /// Live Photos emparejadas en esta pasada (spec 025).
@@ -46,9 +50,22 @@ impl FileError {
 }
 
 enum Outcome {
-    Added,
+    /// Archivo sin fila: se registra (o se reubica) al terminar el recorrido.
+    New(Box<Fresh>),
     Updated,
     Unchanged,
+}
+
+/// Un archivo sin fila, ya leído, a la espera de saber si es una foto
+/// desaparecida que se ha movido.
+struct Fresh {
+    path: PathBuf,
+    rel: RelPath,
+    size: i64,
+    modified: i64,
+    hash: String,
+    props: MediaProps,
+    taken: Taken,
 }
 
 impl Library {
@@ -56,6 +73,7 @@ impl Library {
     pub fn index(&mut self) -> Result<IndexReport> {
         let known = known_files(&self.conn)?;
         let mut seen = HashSet::new();
+        let mut fresh_files = Vec::new();
         let mut report = IndexReport::default();
 
         let tx = self.conn.transaction()?;
@@ -83,12 +101,49 @@ impl Library {
                 }
             };
             match index_file(&tx, entry.path(), &rel, known.get(rel.as_str())) {
-                Ok(Outcome::Added) => report.added += 1,
+                Ok(Outcome::New(fresh)) => fresh_files.push(*fresh),
                 Ok(Outcome::Updated) => report.updated += 1,
                 Ok(Outcome::Unchanged) => report.unchanged += 1,
                 Err(err) => report.errors.push(FileError::new(entry.path(), err)),
             }
             seen.insert(rel.as_str().to_owned());
+        }
+        // Los archivos nuevos se registran al final: antes se mira si alguno
+        // es una foto desaparecida que se ha movido (decisión 012).
+        let lost: Vec<Lost> = known
+            .iter()
+            .filter(|(rel, _)| !seen.contains(*rel))
+            .filter_map(|(rel, k)| {
+                k.hash.as_ref().map(|hash| Lost {
+                    id: k.id,
+                    rel_path: rel.clone(),
+                    size: k.size,
+                    hash: hash.clone(),
+                })
+            })
+            .collect();
+        let found: Vec<Found> = fresh_files
+            .iter()
+            .map(|f| Found {
+                size: f.size,
+                hash: &f.hash,
+            })
+            .collect();
+        let pairs: HashMap<usize, usize> = unique_pairs(&tx, &lost, &found)?
+            .into_iter()
+            .map(|(i, j)| (j, i))
+            .collect();
+        for (j, fresh) in fresh_files.into_iter().enumerate() {
+            let result = match pairs.get(&j) {
+                Some(&i) => relocate(&tx, lost[i].id, &fresh.rel, fresh.modified)
+                    .map(|()| report.relocated += 1),
+                None => {
+                    insert_photo(&tx, &fresh.rel, &fresh.new_photo()).map(|_| report.added += 1)
+                }
+            };
+            if let Err(err) = result {
+                report.errors.push(FileError::new(&fresh.path, err));
+            }
         }
         // Las ediciones viven en `.mnemos/ediciones/`; la base de datos solo
         // guarda qué versión se ve, y se recalcula aquí (spec 009).
@@ -104,7 +159,8 @@ impl Library {
         // Pilas automáticas (spec 023), después de leer los metadatos.
         self.auto_stack_pending()?;
 
-        report.missing = known.keys().filter(|k| !seen.contains(*k)).count() as u64;
+        report.missing =
+            known.keys().filter(|k| !seen.contains(*k)).count() as u64 - report.relocated;
         Ok(report)
     }
 }
@@ -112,6 +168,9 @@ impl Library {
 /// Lo que el indexado necesita saber de una foto ya registrada.
 #[derive(Debug, PartialEq, Eq)]
 struct Known {
+    id: i64,
+    /// Huella guardada; con ella se reubica la foto si desaparece.
+    hash: Option<String>,
     size: i64,
     modified: i64,
     has_orientation: bool,
@@ -125,13 +184,15 @@ struct Known {
 fn known_files(conn: &Connection) -> Result<HashMap<String, Known>> {
     let mut stmt = conn.prepare(
         "SELECT rel_path, size_bytes, modified_at, orientation IS NOT NULL,
-                taken_source IS NOT NULL, taken_local_pending
+                taken_source IS NOT NULL, taken_local_pending, id, content_hash
          FROM photos",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
             r.get(0)?,
             Known {
+                id: r.get(6)?,
+                hash: r.get(7)?,
                 size: r.get(1)?,
                 modified: r.get(2)?,
                 has_orientation: r.get(3)?,
@@ -271,15 +332,27 @@ fn index_file(
         )?;
         Ok(Outcome::Updated)
     } else {
-        let photo = NewPhoto {
+        Ok(Outcome::New(Box::new(Fresh {
+            path: path.to_owned(),
+            rel: rel.clone(),
             size,
             modified,
-            hash: &hash,
+            hash,
             props,
             taken,
-        };
-        insert_photo(conn, rel, &photo)?;
-        Ok(Outcome::Added)
+        })))
+    }
+}
+
+impl Fresh {
+    fn new_photo(&self) -> NewPhoto<'_> {
+        NewPhoto {
+            size: self.size,
+            modified: self.modified,
+            hash: &self.hash,
+            props: self.props,
+            taken: self.taken,
+        }
     }
 }
 
@@ -420,17 +493,70 @@ pub(crate) mod tests {
         assert_eq!(hits, 1);
     }
 
-    #[test]
-    fn una_foto_movida_se_encuentra_por_su_ruta_nueva() {
-        let (dir, mut lib) = library();
-        let vieja = dir.path().join("Originales/Varios/a.png");
-        write_png(&vieja, 1, 1, b"a");
-        lib.index().unwrap();
-        let nueva = dir.path().join("Originales/Vacaciones/a.png");
-        fs::create_dir_all(nueva.parent().unwrap()).unwrap();
-        fs::rename(&vieja, &nueva).unwrap();
-        lib.index().unwrap();
+    fn id_of(lib: &Library, rel: &str) -> Option<i64> {
+        lib.connection()
+            .query_row("SELECT id FROM photos WHERE rel_path = ?1", [rel], |r| {
+                r.get(0)
+            })
+            .optional()
+            .unwrap()
+    }
 
+    fn mover(dir: &Path, de: &str, a: &str) {
+        let a = dir.join(a);
+        fs::create_dir_all(a.parent().unwrap()).unwrap();
+        fs::rename(dir.join(de), a).unwrap();
+    }
+
+    #[test]
+    fn una_foto_movida_se_reubica_con_todo_lo_suyo() {
+        let (dir, mut lib) = library();
+        write_png(&dir.path().join("Originales/Varios/a.png"), 1, 1, b"a");
+        write_png(&dir.path().join("Originales/Varios/b.png"), 1, 1, b"b");
+        lib.index().unwrap();
+        let id = id_of(&lib, "Originales/Varios/a.png").unwrap();
+        let album = lib.create_album("Viaje").unwrap();
+        lib.add_to_album(album, &[id]).unwrap();
+        let tag = lib.create_tag("playa").unwrap();
+        lib.add_tag(&[id], tag.id).unwrap();
+        lib.set_favorite(&[id], true).unwrap();
+        lib.set_manual_taken(id, "2001-01-01 12:00").unwrap();
+
+        mover(
+            dir.path(),
+            "Originales/Varios/a.png",
+            "Originales/Vacaciones/a2.png",
+        );
+        let report = lib.index().unwrap();
+        assert_eq!(
+            (
+                report.added,
+                report.relocated,
+                report.missing,
+                report.unchanged
+            ),
+            (0, 1, 0, 1)
+        );
+        assert_eq!(id_of(&lib, "Originales/Vacaciones/a2.png"), Some(id));
+        assert_eq!(id_of(&lib, "Originales/Varios/a.png"), None);
+        assert_eq!(lib.info().unwrap().photos, 2);
+        let fila: (bool, String, i64, i64, String) = lib
+            .connection()
+            .query_row(
+                "SELECT favorite, taken_source,
+                        (SELECT count(*) FROM album_photos WHERE photo_id = p.id),
+                        (SELECT count(*) FROM photo_tags WHERE photo_id = p.id),
+                        (SELECT path FROM folders WHERE id = p.folder_id)
+                 FROM photos p WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            fila,
+            (true, "manual".into(), 1, 1, "Originales/Vacaciones".into())
+        );
+        // La búsqueda la encuentra por la ruta nueva y no por la vieja.
         let rutas = |palabra: &str| -> Vec<String> {
             let mut stmt = lib
                 .connection()
@@ -444,9 +570,62 @@ pub(crate) mod tests {
                 .collect::<rusqlite::Result<_>>()
                 .unwrap()
         };
-        assert_eq!(rutas("vacaciones"), ["Originales/Vacaciones/a.png"]);
-        // La ruta vieja sigue como foto desaparecida, igual que en la cuadrícula.
-        assert_eq!(rutas("varios"), ["Originales/Varios/a.png"]);
+        assert_eq!(rutas("vacaciones"), ["Originales/Vacaciones/a2.png"]);
+        assert!(rutas("a").is_empty());
+        // Nada repetido en Duplicados, y otra pasada ya no cambia nada.
+        assert_eq!(lib.duplicate_summary().unwrap().groups, 0);
+        let again = lib.index().unwrap();
+        assert_eq!((again.added, again.relocated, again.unchanged), (0, 0, 2));
+    }
+
+    #[test]
+    fn con_dos_candidatas_no_se_reubica() {
+        let (dir, mut lib) = library();
+        write_png(&dir.path().join("Originales/a.png"), 1, 1, b"a");
+        lib.index().unwrap();
+        let id = id_of(&lib, "Originales/a.png").unwrap();
+
+        // La foto se mueve y aparece además otra copia exacta: dos candidatas.
+        mover(dir.path(), "Originales/a.png", "Originales/x/a.png");
+        fs::copy(
+            dir.path().join("Originales/x/a.png"),
+            dir.path().join("Originales/y.png"),
+        )
+        .unwrap();
+        let report = lib.index().unwrap();
+        assert_eq!((report.added, report.relocated, report.missing), (2, 0, 1));
+        assert_eq!(id_of(&lib, "Originales/a.png"), Some(id));
+    }
+
+    #[test]
+    fn con_dos_desaparecidas_iguales_no_se_reubica() {
+        let (dir, mut lib) = library();
+        write_png(&dir.path().join("Originales/a.png"), 1, 1, b"a");
+        fs::copy(
+            dir.path().join("Originales/a.png"),
+            dir.path().join("Originales/b.png"),
+        )
+        .unwrap();
+        lib.index().unwrap();
+        mover(dir.path(), "Originales/a.png", "Originales/x/a.png");
+        fs::remove_file(dir.path().join("Originales/b.png")).unwrap();
+        let report = lib.index().unwrap();
+        assert_eq!((report.added, report.relocated, report.missing), (1, 0, 2));
+    }
+
+    #[test]
+    fn con_una_copia_exacta_en_su_sitio_no_se_reubica() {
+        let (dir, mut lib) = library();
+        write_png(&dir.path().join("Originales/a.png"), 1, 1, b"a");
+        fs::copy(
+            dir.path().join("Originales/a.png"),
+            dir.path().join("Originales/copia.png"),
+        )
+        .unwrap();
+        lib.index().unwrap();
+        mover(dir.path(), "Originales/a.png", "Originales/x/a.png");
+        let report = lib.index().unwrap();
+        assert_eq!((report.added, report.relocated, report.missing), (1, 0, 1));
     }
 
     #[test]

@@ -124,6 +124,9 @@ fn print_index(r: &IndexReport) -> bool {
     println!("Actualizadas:  {}", r.updated);
     println!("Sin cambios:   {}", r.unchanged);
     println!("Desaparecidas: {}", r.missing);
+    if r.relocated > 0 {
+        println!("Reubicadas:    {}", r.relocated);
+    }
     if r.movimiento > 0 || r.live_photos > 0 {
         println!(
             "{} fotos con movimiento, {} Live Photos emparejadas",
@@ -488,6 +491,28 @@ fn print_verify_list(title: &str, paths: &[mnemos_core::RelPath]) {
 fn print_verify(r: &VerifyReport, total: u64) -> bool {
     if r.cancelled {
         eprintln!("Comprobación detenida. Vuelve a lanzar la orden para continuar.");
+    }
+    if !r.relocated.is_empty() {
+        let n = r.relocated.len();
+        println!(
+            "{n} {} en otra ruta y {}:",
+            if n == 1 {
+                "foto estaba"
+            } else {
+                "fotos estaban"
+            },
+            if n == 1 {
+                "se ha reubicado"
+            } else {
+                "se han reubicado"
+            }
+        );
+        for m in r.relocated.iter().take(MAX_LISTED) {
+            println!("  {} -> {}", m.from, m.to);
+        }
+        if n > MAX_LISTED {
+            println!("  y {} más", n - MAX_LISTED);
+        }
     }
     print_verify_list("Dañados", &r.damaged);
     print_verify_list("Que faltan", &r.missing);

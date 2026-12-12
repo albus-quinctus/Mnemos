@@ -69,6 +69,7 @@ function evento(extra: Partial<EventoComprobacion>): EventoComprobacion {
     bytes_total: 0,
     segundos_restantes: null,
     resumen: null,
+    reubicadas: 0,
     mensaje: null,
     ...extra,
   };
@@ -84,6 +85,7 @@ beforeEach(() => {
   comprobacion.ultima = null;
   comprobacion.error = "";
   comprobacion.raiz = "";
+  comprobacion.reubicadas = 0;
 });
 
 describe("comprobar la biblioteca desde Ajustes", () => {
@@ -112,6 +114,14 @@ describe("comprobar la biblioteca desde Ajustes", () => {
     expect(comprobacion.evento).toBeNull();
     expect(comprobacion.ultima).toEqual(resumen);
     expect(cambios.version).toBe(antes + 1);
+  });
+
+  it("guarda las reubicadas de la vuelta terminada y las olvida al empezar otra", async () => {
+    await cargarComprobacion();
+    alEvento?.({ payload: evento({ estado: "terminada", resumen, reubicadas: 2 }) });
+    expect(comprobacion.reubicadas).toBe(2);
+    await empezarComprobacion(true);
+    expect(comprobacion.reubicadas).toBe(0);
   });
 
   it("una comprobación fallida enseña su mensaje", async () => {

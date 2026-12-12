@@ -21,6 +21,7 @@ use crate::error::Result;
 use crate::files::{is_hidden, unix_secs};
 use crate::index::FileError;
 use crate::library::{DATA_DIR, Library, ORIGINALS_DIR};
+use crate::missing::{Relocated, relocate_extras};
 use crate::paths::RelPath;
 
 /// Archivo con la vuelta en curso, dentro de `.mnemos/`.
@@ -92,6 +93,10 @@ pub struct VerifyReport {
     pub missing: Vec<RelPath>,
     /// Que sobran: archivos de `Originales/` que no están en la base.
     pub extra: Vec<RelPath>,
+    /// Fotos que faltaban y estaban en otra ruta: un archivo que sobraba con
+    /// su huella y su tamaño, sin más candidatos (decisión 012). Ya no salen
+    /// en `missing` ni en `extra`.
+    pub relocated: Vec<Relocated>,
     /// Archivos que no se pudieron comprobar. No cuentan como dañados.
     pub errors: Vec<FileError>,
     /// La comprobación se detuvo antes de terminar; lo hecho queda guardado.
@@ -274,16 +279,26 @@ impl Library {
         flush(&mut self.conn, &mut batch, started)?;
         // «Que sobran» solo sale de una vuelta completa y no se guarda: la
         // vuelta que termina la calcula con lo que hay en ese momento.
-        let extra = if cancelled {
-            Vec::new()
+        // Las que faltan y están en otra ruta se reubican, también solo al
+        // terminar la vuelta: hace falta la lista completa de las que faltan.
+        let (extra, relocated) = if cancelled {
+            (Vec::new(), Vec::new())
         } else {
             round.finished_at = Some(now().max(started));
             write_round(&root, &round)?;
-            find_extra(&self.conn, &root, &mut errors)?
+            let mut extra = find_extra(&self.conn, &root, &mut errors)?;
+            let relocated = if originals_readable(&root) {
+                let at = now().max(started);
+                relocate_extras(&mut self.conn, &root, &mut extra, &mut errors, at)?
+            } else {
+                Vec::new()
+            };
+            (extra, relocated)
         };
         progress(&state.snapshot());
         let mut report = self.report(round, cancelled, errors)?;
         report.extra = extra;
+        report.relocated = relocated;
         Ok(report)
     }
 
@@ -309,6 +324,7 @@ impl Library {
             damaged: list("danada")?,
             missing: list("falta")?,
             extra: Vec::new(),
+            relocated: Vec::new(),
             errors,
             cancelled,
             started_at: round.started_at,
@@ -539,6 +555,7 @@ fn cancelled_without_writing() -> VerifyReport {
         damaged: Vec::new(),
         missing: Vec::new(),
         extra: Vec::new(),
+        relocated: Vec::new(),
         errors: Vec::new(),
         cancelled: true,
         started_at: now(),
@@ -913,5 +930,85 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"aaaa");
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), antes);
+    }
+
+    fn id_de(lib: &Library, rel: &str) -> Option<i64> {
+        use rusqlite::OptionalExtension;
+        lib.conn
+            .query_row("SELECT id FROM photos WHERE rel_path = ?1", [rel], |r| {
+                r.get(0)
+            })
+            .optional()
+            .unwrap()
+    }
+
+    #[test]
+    fn reubica_la_que_falta_si_sobra_un_archivo_con_su_huella() {
+        let (dir, mut lib) =
+            biblioteca(&[("Originales/a.jpg", b"aaaa"), ("Originales/b.jpg", b"bbbb")]);
+        let id = id_de(&lib, "Originales/a.jpg").unwrap();
+        let o = dir.path().join("Originales");
+        fs::create_dir_all(o.join("2024")).unwrap();
+        fs::rename(o.join("a.jpg"), o.join("2024/a.jpg")).unwrap();
+        // Del mismo tamaño pero con otra huella: se lee y no es pareja.
+        fs::write(o.join("otra.jpg"), b"zzzz").unwrap();
+        // Uno que no es foto ni vídeo no se lee.
+        fs::write(o.join("notas.txt"), b"aaaa").unwrap();
+
+        let r = lib
+            .verify(VerifyOptions::default(), &nunca(), |_| {})
+            .unwrap();
+        assert_eq!(r.relocated.len(), 1);
+        assert_eq!(
+            (
+                r.relocated[0].id,
+                r.relocated[0].from.as_str(),
+                r.relocated[0].to.as_str()
+            ),
+            (id, "Originales/a.jpg", "Originales/2024/a.jpg")
+        );
+        assert!(r.missing.is_empty(), "{:?}", r.missing);
+        assert_eq!(
+            rels(&r.extra),
+            ["Originales/notas.txt", "Originales/otra.jpg"]
+        );
+        assert_eq!(id_de(&lib, "Originales/2024/a.jpg"), Some(id));
+        assert_eq!(problema(&lib, "Originales/2024/a.jpg"), None);
+        // Queda comprobada, y el resumen ya no cuenta ninguna que falte.
+        let o = lib.verify_overview().unwrap().unwrap();
+        assert_eq!((o.missing, o.checked, o.total), (0, 2, 2));
+        assert_eq!(o.extra.len(), 2);
+    }
+
+    #[test]
+    fn con_dos_archivos_que_sobran_iguales_no_reubica() {
+        let (dir, mut lib) = biblioteca(&[("Originales/a.jpg", b"aaaa")]);
+        let o = dir.path().join("Originales");
+        fs::rename(o.join("a.jpg"), o.join("x.jpg")).unwrap();
+        fs::write(o.join("y.jpg"), b"aaaa").unwrap();
+
+        let r = lib
+            .verify(VerifyOptions::default(), &nunca(), |_| {})
+            .unwrap();
+        assert!(r.relocated.is_empty());
+        assert_eq!(rels(&r.missing), ["Originales/a.jpg"]);
+        assert_eq!(rels(&r.extra), ["Originales/x.jpg", "Originales/y.jpg"]);
+    }
+
+    #[test]
+    fn con_otra_fila_con_la_misma_huella_no_reubica() {
+        let (dir, mut lib) = biblioteca(&[
+            ("Originales/a.jpg", b"aaaa"),
+            ("Originales/copia.jpg", b"aaaa"),
+        ]);
+        let o = dir.path().join("Originales");
+        fs::rename(o.join("a.jpg"), o.join("x.jpg")).unwrap();
+
+        let r = lib
+            .verify(VerifyOptions::default(), &nunca(), |_| {})
+            .unwrap();
+        assert!(r.relocated.is_empty());
+        assert_eq!(rels(&r.missing), ["Originales/a.jpg"]);
+        assert_eq!(rels(&r.extra), ["Originales/x.jpg"]);
     }
 }

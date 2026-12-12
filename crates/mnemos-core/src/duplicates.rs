@@ -563,18 +563,20 @@ mod tests {
         let (dir, mut lib) = library();
         let o = originals(&dir);
         write_png(&o.join("antes/foto.png"), 1, 1, b"x");
+        write_png(&o.join("despues/foto.png"), 1, 1, b"x");
         lib.index().unwrap();
-        // Movida a mano fuera de la aplicación y vuelta a indexar.
-        fs::create_dir_all(o.join("despues")).unwrap();
-        fs::rename(o.join("antes/foto.png"), o.join("despues/foto.png")).unwrap();
+        // Una copia borrada a mano fuera de la aplicación y vuelta a indexar.
+        // (Si solo se hubiera movido, se reubicaría: decisión 012.)
+        fs::remove_file(o.join("antes/foto.png")).unwrap();
         lib.index().unwrap();
 
         let g = &lib.duplicate_groups(None, 10).unwrap().groups[0];
-        let estado: Vec<_> = g
+        let mut estado: Vec<_> = g
             .copies
             .iter()
             .map(|c| (c.rel_path.as_str(), c.exists))
             .collect();
+        estado.sort();
         assert_eq!(
             estado,
             [

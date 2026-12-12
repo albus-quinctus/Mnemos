@@ -69,6 +69,9 @@ pub struct EventoComprobacion {
     pub segundos_restantes: Option<u64>,
     /// Con `terminada` y `cancelada`: cómo queda la última vuelta.
     pub resumen: Option<Resumen>,
+    /// Con `terminada`: fotos que faltaban y se han reubicado porque estaban
+    /// en otra ruta (decisión 012).
+    pub reubicadas: u64,
     pub mensaje: Option<String>,
 }
 
@@ -82,6 +85,7 @@ impl EventoComprobacion {
             bytes_total: p.bytes_total,
             segundos_restantes: p.eta.map(|d| d.as_secs()),
             resumen: None,
+            reubicadas: 0,
             mensaje: None,
         }
     }
@@ -90,12 +94,14 @@ impl EventoComprobacion {
         estado: &'static str,
         anterior: &EventoComprobacion,
         resumen: Option<Resumen>,
+        reubicadas: u64,
         mensaje: Option<String>,
     ) -> Self {
         EventoComprobacion {
             estado,
             segundos_restantes: None,
             resumen,
+            reubicadas,
             mensaje,
             ..anterior.clone()
         }
@@ -170,7 +176,8 @@ pub fn comprobar(
                 ultimo_aviso = Some(Instant::now());
                 let _ = emisor.emit("comprobacion", evento);
             })?;
-            Ok((informe.cancelled, lib.verify_overview()?))
+            let reubicadas = informe.relocated.len() as u64;
+            Ok((informe.cancelled, reubicadas, lib.verify_overview()?))
         });
         let anterior = lock(&emisor.state::<Comprobacion>().0)
             .as_ref()
@@ -185,13 +192,16 @@ pub fn comprobar(
                 })
             });
         let evento = match resultado {
-            Ok((cancelada, resumen)) => EventoComprobacion::final_(
+            Ok((cancelada, reubicadas, resumen)) => EventoComprobacion::final_(
                 if cancelada { "cancelada" } else { "terminada" },
                 &anterior,
                 resumen.map(Resumen::from),
+                reubicadas,
                 None,
             ),
-            Err(e) => EventoComprobacion::final_("fallida", &anterior, None, Some(e.to_string())),
+            Err(e) => {
+                EventoComprobacion::final_("fallida", &anterior, None, 0, Some(e.to_string()))
+            }
         };
         // Se libera antes de avisar, para poder empezar otra al recibirlo.
         lock(&emisor.state::<Comprobacion>().0).take();
@@ -223,7 +233,7 @@ mod pruebas {
         };
         let en_curso = EventoComprobacion::en_curso(&p);
         assert_eq!(en_curso.segundos_restantes, Some(360));
-        let fin = EventoComprobacion::final_("cancelada", &en_curso, None, None);
+        let fin = EventoComprobacion::final_("cancelada", &en_curso, None, 0, None);
         assert_eq!(
             (fin.estado, fin.comprobadas, fin.total),
             ("cancelada", 612, 1547)
