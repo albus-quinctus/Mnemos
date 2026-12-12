@@ -75,7 +75,7 @@
     max-width: min(calc(100% - 160px), 960px);
     padding: 6px 8px 6px 14px;
     border-radius: 14px;
-    background: rgba(20, 20, 24, 0.88);
+    background: var(--visor-flotante);
     color: var(--visor-texto);
     transform: translateX(-50%);
   }
@@ -117,7 +117,7 @@
   }
 
   .foto.actual {
-    border-color: #fff;
+    border-color: var(--visor-resalte);
     opacity: 1;
   }
 
@@ -135,8 +135,8 @@
     left: 1px;
     padding: 0 4px;
     border-radius: 4px;
-    background: rgba(0, 0, 0, 0.7);
-    color: #fff;
+    background: var(--visor-insignia);
+    color: var(--visor-texto-sobre-foto);
     font-size: 9px;
     line-height: 13px;
   }

@@ -47,10 +47,12 @@ describe("estilos del visor", () => {
   });
 });
 
-// El visor, y el editor y las etiquetas de la foto que se abren sobre él, solo
-// usan los tokens del visor, sin colores fijos, para que cambien todos a la vez.
+// El visor, y el editor, las etiquetas de la foto y la tira de la pila que se
+// abren sobre él, solo usan los tokens del visor, sin colores fijos, para que
+// cambien todos a la vez.
 describe.each([
   ["Visor.svelte", "./Visor.svelte"],
+  ["TiraPila.svelte", "../pilas/TiraPila.svelte"],
   ["Editor.svelte", "../editor/Editor.svelte"],
   ["EtiquetasFoto.svelte", "../etiquetas/EtiquetasFoto.svelte"],
 ])("estilos de %s", (nombre, ruta) => {

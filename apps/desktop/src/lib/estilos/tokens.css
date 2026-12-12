@@ -26,6 +26,7 @@
   --aviso: #8a5a00;
   --aviso-suave: #fbf0d9;
   --bien: #1e7a3c;
+  --velo: rgba(0, 0, 0, 0.4); /* tras los diálogos; igual en los dos temas */
 
   /* Cuarto oscuro: el visor es oscuro en los dos modos. */
   --visor-fondo: #0d0d0e;
@@ -51,6 +52,8 @@
   --visor-flotante: rgba(20, 20, 24, 0.88);
   --visor-texto-sobre-foto: #fff;
   --visor-favorita: #ffd45c;
+  --visor-resalte: #fff;
+  --visor-insignia: rgba(0, 0, 0, 0.7);
   /* Recorte del editor: marco, máscara, guías y tiradores sobre la foto. */
   --visor-recorte-marco: rgb(255 255 255 / 0.95);
   --visor-recorte-mascara: rgb(0 0 0 / 0.62);
