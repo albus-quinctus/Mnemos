@@ -35,6 +35,22 @@
   --visor-error: #f2938c;
   --visor-acento: #7aa7f5; /* el --acento del tema oscuro */
   --visor-acento-texto: #0d1a33;
+  --visor-superficie-alta: #232327;
+  --visor-borde: #3a3b40;
+  --visor-separador: #2c2d31;
+  --visor-relleno: rgb(255 255 255 / 0.05);
+  --visor-relleno-activo: rgb(255 255 255 / 0.08);
+  --visor-pastilla: rgb(255 255 255 / 0.1);
+  --visor-pastilla-activa: rgb(255 255 255 / 0.12);
+  --visor-trazo: rgb(255 255 255 / 0.3);
+  --visor-trazo-activo: rgb(255 255 255 / 0.5);
+  --visor-sombra: rgb(0 0 0 / 0.5);
+  --visor-velo: rgb(0 0 0 / 0.55);
+  /* Recorte del editor: marco, máscara, guías y tiradores sobre la foto. */
+  --visor-recorte-marco: rgb(255 255 255 / 0.95);
+  --visor-recorte-mascara: rgb(0 0 0 / 0.62);
+  --visor-recorte-guia: rgb(255 255 255 / 0.45);
+  --visor-recorte-tirador: #fff;
 
   --radio: 8px;
   --objetivo: 44px; /* tamaño mínimo de clic */

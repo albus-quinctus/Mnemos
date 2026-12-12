@@ -490,7 +490,7 @@
     gap: 6px;
     height: 36px;
     padding: 0 16px;
-    border: 1px solid #3a3b40;
+    border: 1px solid var(--visor-borde);
     border-radius: 18px;
     background: transparent;
     color: var(--visor-texto);
@@ -498,9 +498,9 @@
   }
 
   .pildora.principal {
-    border-color: #7aa7f5;
-    background: #7aa7f5; /* --acento del tema oscuro: el visor siempre es oscuro */
-    color: #0d1a33;
+    border-color: var(--visor-acento);
+    background: var(--visor-acento);
+    color: var(--visor-acento-texto);
     font-weight: 600;
   }
 
@@ -525,7 +525,7 @@
     padding: 6px;
     border-radius: var(--radio);
     background: var(--visor-superficie);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+    box-shadow: 0 8px 24px var(--visor-sombra);
   }
 
   .menu button {
@@ -544,7 +544,7 @@
 
   .menu button:hover:not(:disabled),
   .menu button:focus-visible {
-    background: #232327;
+    background: var(--visor-superficie-alta);
     outline: none;
   }
 
@@ -578,14 +578,14 @@
 
   .marco {
     position: absolute;
-    border: 1px solid rgb(255 255 255 / 0.95);
-    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.62);
+    border: 1px solid var(--visor-recorte-marco);
+    box-shadow: 0 0 0 100vmax var(--visor-recorte-mascara);
     cursor: move;
   }
 
   .tercio {
     position: absolute;
-    background: rgb(255 255 255 / 0.45);
+    background: var(--visor-recorte-guia);
     pointer-events: none;
   }
 
@@ -605,7 +605,7 @@
     position: absolute;
     width: 26px;
     height: 26px;
-    border: 0 solid #fff;
+    border: 0 solid var(--visor-recorte-tirador);
   }
 
   .esquina.no {
@@ -648,7 +648,7 @@
   .lado::after {
     content: "";
     position: absolute;
-    background: #fff;
+    background: var(--visor-recorte-tirador);
     border-radius: 2px;
   }
 
@@ -735,7 +735,7 @@
     z-index: 5;
     display: grid;
     place-items: center;
-    background: rgb(0 0 0 / 0.55);
+    background: var(--visor-velo);
   }
 
   .dialogo {
@@ -743,7 +743,7 @@
     padding: 22px 22px 16px;
     border-radius: 12px;
     background: var(--visor-superficie);
-    box-shadow: 0 16px 40px rgb(0 0 0 / 0.5);
+    box-shadow: 0 16px 40px var(--visor-sombra);
   }
 
   .dialogo h2 {
@@ -767,7 +767,7 @@
     margin: -8px 0 18px;
     padding: 10px 12px;
     border-radius: 8px;
-    background: rgb(255 255 255 / 0.05);
+    background: var(--visor-relleno);
     list-style: none;
     font-size: 0.86rem;
   }
@@ -813,7 +813,7 @@
     width: 1px;
     height: 28px;
     margin: 0 6px;
-    background: #2c2d31;
+    background: var(--visor-separador);
   }
 
   .herramienta {
@@ -831,8 +831,8 @@
   }
 
   .herramienta[aria-pressed="true"] {
-    background: #ececee;
-    color: #0d0d0e;
+    background: var(--visor-texto);
+    color: var(--visor-fondo);
   }
 
   .chips {
@@ -855,8 +855,8 @@
   }
 
   .chip.elegida {
-    background: #ececee;
-    color: #0d0d0e;
+    background: var(--visor-texto);
+    color: var(--visor-fondo);
     font-weight: 600;
   }
 

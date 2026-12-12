@@ -46,3 +46,30 @@ describe("estilos del visor", () => {
     );
   });
 });
+
+// El editor y las etiquetas de la foto se abren sobre el visor: solo usan sus
+// tokens, sin colores fijos, para que cambien todos a la vez.
+describe.each([
+  ["Editor.svelte", "../editor/Editor.svelte"],
+  ["EtiquetasFoto.svelte", "../etiquetas/EtiquetasFoto.svelte"],
+])("estilos de %s", (nombre, ruta) => {
+  const fuente = leer(ruta);
+  const css = fuente.slice(fuente.indexOf("<style>"));
+
+  it("no tiene colores fijos", () => {
+    expect(css).toContain("var(--visor-");
+    expect(css, nombre).not.toMatch(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/i);
+  });
+
+  it("no usa ningún token que cambie con el tema", () => {
+    for (const [, token] of oscuro.matchAll(/(--[\w-]+):/g)) {
+      expect(css, `${token} en ${nombre}`).not.toMatch(new RegExp(`var\\(${token}\\)`));
+    }
+  });
+
+  it("solo usa tokens --visor-* definidos", () => {
+    for (const [, token] of css.matchAll(/var\((--visor-[\w-]+)\)/g)) {
+      expect(valor(raiz, token), token).toBeDefined();
+    }
+  });
+});
