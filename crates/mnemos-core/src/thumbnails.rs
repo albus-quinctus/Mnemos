@@ -359,6 +359,8 @@ struct Jobs {
     queue: VecDeque<ThumbnailJob>,
     /// Huella y versión de cada trabajo en la cola, para no repetirlos.
     hashes: HashSet<(String, Option<u32>)>,
+    /// Trabajos sacados de la cola cuyo evento aún no se ha avisado.
+    in_flight: usize,
     stopped: bool,
 }
 
@@ -451,6 +453,13 @@ impl ThumbnailQueue {
         lock(&self.shared.jobs).queue.len()
     }
 
+    /// Trabajos que esperan o están en curso. Cuando es cero, el evento de
+    /// cada trabajo ya se ha avisado.
+    pub fn unfinished(&self) -> usize {
+        let jobs = lock(&self.shared.jobs);
+        jobs.queue.len() + jobs.in_flight
+    }
+
     /// Espera a que se vacíe la cola y se paran los hilos. Los trabajos en
     /// curso terminan.
     pub fn finish(mut self) {
@@ -484,13 +493,24 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Un trabajo en curso: deja de contar al soltarlo, después de avisar de su
+/// evento (o si el hilo acaba antes).
+struct InFlight<'a>(&'a Shared);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.jobs).in_flight -= 1;
+    }
+}
+
 fn work(shared: &Shared) {
     loop {
-        let job = {
+        let (job, _in_flight) = {
             let mut jobs = lock(&shared.jobs);
             loop {
                 if let Some(job) = jobs.pop() {
-                    break job;
+                    jobs.in_flight += 1;
+                    break (job, InFlight(shared));
                 }
                 if jobs.stopped {
                     return;
@@ -739,6 +759,54 @@ mod tests {
         assert_eq!((ready, failed), (5, 1), "{events:?}");
         // El fallo quedó anotado por la conexión de la cola.
         assert!(lib.pending_thumbnails().unwrap().is_empty());
+    }
+
+    #[test]
+    fn un_trabajo_cuenta_hasta_que_se_avisa_su_evento() {
+        let (dir, mut lib) = library();
+        write_image(&dir.path().join("Originales/a.png"), 300, 200, 1);
+        lib.index().unwrap();
+
+        // El evento se queda esperando hasta que la prueba lo suelta.
+        let (dentro_tx, dentro_rx) = mpsc::channel();
+        let (soltar_tx, soltar_rx) = mpsc::channel::<()>();
+        let canales = Mutex::new((dentro_tx, soltar_rx));
+        let queue = ThumbnailQueue::start(dir.path(), 1, move |_| {
+            let canales = lock(&canales);
+            canales.0.send(()).unwrap();
+            canales.1.recv().unwrap();
+        })
+        .unwrap();
+        queue.push(lib.pending_thumbnails().unwrap());
+
+        dentro_rx.recv().unwrap();
+        assert_eq!(queue.pending(), 0);
+        assert_eq!(queue.unfinished(), 1);
+        soltar_tx.send(()).unwrap();
+        queue.finish();
+    }
+
+    #[test]
+    fn sin_trabajos_no_queda_ninguno_sin_terminar() {
+        let (dir, mut lib) = library();
+        write_image(&dir.path().join("Originales/a.png"), 300, 200, 1);
+        lib.index().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let queue = ThumbnailQueue::start(dir.path(), DEFAULT_WORKERS, move |event| {
+            lock(&tx).send(event).unwrap();
+        })
+        .unwrap();
+        assert_eq!(queue.unfinished(), 0);
+        queue.push(lib.pending_thumbnails().unwrap());
+        rx.recv().unwrap();
+        // El contador baja justo después de avisar: se espera un poco.
+        let hasta = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while queue.unfinished() > 0 && std::time::Instant::now() < hasta {
+            std::thread::yield_now();
+        }
+        assert_eq!(queue.unfinished(), 0);
+        queue.finish();
     }
 
     #[test]

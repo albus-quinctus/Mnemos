@@ -212,12 +212,14 @@ pub fn por_hacer(reloj: Option<Instant>, cuantas: usize) {
 pub fn vigilar_cola(recuento: &Recuento, cola: &Weak<ThumbnailQueue>) {
     let mut vigilancia = Vigilancia::new(Instant::now());
     loop {
-        let Some(pendientes) = cola.upgrade().map(|cola| cola.pending()) else {
+        // Primero lo que queda: la cola descuenta un trabajo después de
+        // avisar de su evento, así que el recuento leído después ya lo tiene.
+        let Some(sin_terminar) = cola.upgrade().map(|cola| cola.unfinished()) else {
             return;
         };
         let hechas = recuento.hechas.load(Ordering::Relaxed);
         let fallidas = recuento.fallidas.load(Ordering::Relaxed);
-        for texto in vigilancia.paso(Instant::now(), hechas, fallidas, pendientes) {
+        for texto in vigilancia.paso(Instant::now(), hechas, fallidas, sin_terminar) {
             escribir(&texto);
         }
         std::thread::sleep(CADA);
@@ -234,8 +236,6 @@ struct Vigilancia {
     /// Cuándo empezó el minuto y cuántas había terminadas entonces.
     minuto: Instant,
     al_empezar_minuto: usize,
-    /// Terminadas en la mirada anterior.
-    previo: usize,
 }
 
 impl Vigilancia {
@@ -245,7 +245,6 @@ impl Vigilancia {
             desde: None,
             minuto: ahora,
             al_empezar_minuto: 0,
-            previo: 0,
         }
     }
 
@@ -254,13 +253,13 @@ impl Vigilancia {
         ahora: Instant,
         hechas: usize,
         fallidas: usize,
-        pendientes: usize,
+        sin_terminar: usize,
     ) -> Vec<String> {
         let total = hechas + fallidas;
         let mut textos = Vec::new();
         match self.desde {
             None => {
-                if pendientes > 0 || total > self.base {
+                if sin_terminar > 0 || total > self.base {
                     self.desde = Some(ahora);
                     self.minuto = ahora;
                     self.al_empezar_minuto = self.base;
@@ -269,15 +268,14 @@ impl Vigilancia {
             Some(desde) => {
                 if ahora.duration_since(self.minuto) >= MINUTO {
                     textos.push(format!(
-                        "miniaturas: {} en el último minuto ({hechas} hechas, {fallidas} fallidas, {pendientes} en cola)",
+                        "miniaturas: {} en el último minuto ({hechas} hechas, {fallidas} fallidas, {sin_terminar} por hacer)",
                         total - self.al_empezar_minuto
                     ));
                     self.minuto = ahora;
                     self.al_empezar_minuto = total;
                 }
-                // Sin nada en cola ni terminada en el último segundo: los
-                // hilos están parados (o con una foto muy lenta; es aproximado).
-                if pendientes == 0 && total == self.previo && total > self.base {
+                // Nada en cola ni en curso: los hilos han terminado.
+                if sin_terminar == 0 && total > self.base {
                     textos.push(texto_cola_vacia(
                         total - self.base,
                         ahora.duration_since(desde),
@@ -287,7 +285,6 @@ impl Vigilancia {
                 }
             }
         }
-        self.previo = total;
         textos
     }
 }
@@ -401,20 +398,18 @@ mod pruebas {
         assert!(v.paso(s(30), 50, 0, 150).is_empty());
         assert_eq!(
             v.paso(s(61), 99, 1, 100),
-            ["miniaturas: 100 en el último minuto (99 hechas, 1 fallidas, 100 en cola)"]
+            ["miniaturas: 100 en el último minuto (99 hechas, 1 fallidas, 100 por hacer)"]
         );
-        // La cola se vacía; se da por vacía cuando un segundo después no ha
-        // terminado ninguna más.
-        assert!(v.paso(s(110), 199, 1, 0).is_empty());
+        // Ya no queda nada en cola, pero una sigue en curso: no está vacía.
+        assert!(v.paso(s(109), 198, 1, 1).is_empty());
         assert_eq!(
-            v.paso(s(111), 199, 1, 0),
-            ["miniaturas: cola vacía, 200 en 110 s (109 por minuto)"]
+            v.paso(s(110), 199, 1, 0),
+            ["miniaturas: cola vacía, 200 en 109 s (110 por minuto)"]
         );
         // Ya no se repite.
-        assert!(v.paso(s(112), 199, 1, 0).is_empty());
+        assert!(v.paso(s(111), 199, 1, 0).is_empty());
         // Una edición encola otra más tarde: tramo nuevo, contado desde ahí.
         assert!(v.paso(s(500), 199, 1, 1).is_empty());
-        assert!(v.paso(s(501), 200, 1, 0).is_empty());
         assert_eq!(
             v.paso(s(502), 200, 1, 0),
             ["miniaturas: cola vacía, 1 en 2 s (30 por minuto)"]
