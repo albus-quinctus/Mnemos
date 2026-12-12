@@ -275,8 +275,8 @@ pub struct BackupInfo {
     pub schema: Option<u32>,
     /// Fotos que cuenta la copia (también las de la Papelera).
     pub photos: Option<u64>,
-    /// `false` si la copia no pasa `PRAGMA quick_check` o tiene huellas no
-    /// válidas.
+    /// `false` si la copia no pasa `PRAGMA quick_check`, no tiene los objetos
+    /// de su versión de esquema o tiene huellas no válidas.
     pub ok: bool,
 }
 
@@ -305,15 +305,26 @@ fn fecha_de(kind: BackupKind, key: &str) -> String {
     }
 }
 
-/// Lee una copia en solo lectura: (versión, fotos, buena). Una copia con
-/// huellas no válidas no es buena: restaurarla se rechazaría.
+/// Comprueba una copia antes de usarla, que no es de fiar: pasa
+/// `PRAGMA quick_check`, es una base de MNEMOS (versión 1 o más), tiene
+/// exactamente los objetos de su versión de esquema
+/// ([`crate::db::schema_valid`]: sin disparadores, vistas, índices ni tablas
+/// ajenos, y sin que le falte ninguno propio) y sus huellas son válidas
+/// ([`crate::db::hashes_valid`]). MNEMOS nunca guarda copias de la versión 0.
+fn backup_good(conn: &Connection) -> Result<bool> {
+    Ok(quick_check(conn)?
+        && crate::db::schema_version(conn)? > 0
+        && crate::db::schema_valid(conn)?
+        && crate::db::hashes_valid(conn)?)
+}
+
+/// Lee una copia en solo lectura: (versión, fotos, buena). Una copia que no
+/// pasa [`backup_good`] no es buena: restaurarla se rechazaría.
 fn inspect(path: &Path) -> (Option<u32>, Option<u64>, bool) {
     let Ok(conn) = open_read_only(path) else {
         return (None, None, false);
     };
-    if !matches!(quick_check(&conn), Ok(true))
-        || !matches!(crate::db::hashes_valid(&conn), Ok(true))
-    {
+    if !matches!(backup_good(&conn), Ok(true)) {
         return (None, None, false);
     }
     let schema = crate::db::schema_version(&conn).ok();
@@ -472,10 +483,10 @@ fn restore_staged(
     fs::copy(source, staged)?;
     let version = {
         let copy = open_read_only(staged)?;
-        // Una copia con huellas no válidas está manipulada (S-02): se rechaza
-        // como dañada antes de tocar la base actual.
-        let good = match quick_check(&copy).and_then(|ok| Ok(ok && crate::db::hashes_valid(&copy)?))
-        {
+        // Una copia con objetos ajenos al esquema (S-08) o huellas no válidas
+        // (S-02) está manipulada: se rechaza como dañada antes de tocar la
+        // base actual.
+        let good = match backup_good(&copy) {
             Ok(good) => good,
             Err(e) if matches!(&e, Error::Db(_)) && crate::db::is_damage(&e) => false,
             Err(e) => return Err(e),
@@ -1144,5 +1155,132 @@ mod tests {
                 .iter()
                 .all(|b| !b.name.contains("danada"))
         );
+    }
+
+    // --- copias con objetos ajenos al esquema (S-08) ---
+
+    /// Guarda una copia buena de una biblioteca con un álbum, la cambia con
+    /// `sql` y comprueba que restaurarla se rechaza sin tocar la base actual
+    /// ni las copias, y que la lista la marca como no buena.
+    fn rechaza_copia_cambiada(sql: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        lib.create_album("A").unwrap();
+        let copia = guarda(&lib, "mnemos-2026-11-24.db");
+        drop(lib);
+        Connection::open(&copia)
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap();
+        let copias = carpeta_copias(dir.path());
+        let db = dir.path().join(DATA_DIR).join("mnemos.db");
+        let antes = fs::read(&db).unwrap();
+        let lista = nombres(&copias);
+
+        let r = restore_backup(dir.path(), "mnemos-2026-11-24.db");
+        assert!(
+            matches!(&r, Err(Error::RestoreBackupDamaged(n)) if n == "mnemos-2026-11-24.db"),
+            "{sql}: {r:?}"
+        );
+        assert_eq!(fs::read(&db).unwrap(), antes, "{sql}");
+        assert_eq!(nombres(&copias), lista, "{sql}");
+        assert!(nombres(&dir.path().join(DATA_DIR).join(TMP_DIR)).is_empty());
+        let v = list_backups(dir.path()).unwrap();
+        let info = v.iter().find(|b| b.name == "mnemos-2026-11-24.db").unwrap();
+        assert!(
+            !info.ok && info.schema.is_none() && info.photos.is_none(),
+            "{sql}"
+        );
+        let lib = Library::open(dir.path()).unwrap();
+        assert_eq!(albums(&lib.conn), 1);
+    }
+
+    #[test]
+    fn restaurar_rechaza_una_copia_con_un_disparador_ajeno() {
+        // Fabrica una huella que sale de la biblioteca al importar (S-02).
+        rechaza_copia_cambiada(
+            "CREATE TRIGGER ajeno AFTER INSERT ON photos BEGIN
+                 UPDATE photos SET content_hash = '../../x' WHERE id = NEW.id;
+             END;",
+        );
+    }
+
+    #[test]
+    fn restaurar_rechaza_una_copia_con_una_vista_ajena() {
+        rechaza_copia_cambiada("CREATE VIEW espia AS SELECT file FROM pragma_database_list;");
+    }
+
+    #[test]
+    fn restaurar_rechaza_una_copia_a_la_que_le_falta_una_tabla_propia() {
+        rechaza_copia_cambiada("DROP TABLE day_titles;");
+    }
+
+    #[test]
+    fn restaurar_rechaza_una_copia_con_otros_cambios_en_el_esquema() {
+        for sql in [
+            // Un disparador propio con otro cuerpo.
+            "DROP TRIGGER photos_queue_place;
+             CREATE TRIGGER photos_queue_place AFTER INSERT ON photos BEGIN
+                 UPDATE photos SET content_hash = '../../x' WHERE id = NEW.id;
+             END;",
+            // Una tabla, un índice o una tabla virtual de más.
+            "CREATE TABLE robado (file TEXT);",
+            "CREATE INDEX ajeno ON photos (rel_path);",
+            "CREATE VIRTUAL TABLE otra USING fts5 (x);",
+            // Una tabla propia con otra definición.
+            "DROP TABLE day_titles;
+             CREATE TABLE day_titles (day TEXT PRIMARY KEY, title TEXT);",
+            // Falta un índice propio.
+            "DROP INDEX photos_taken_at;",
+        ] {
+            rechaza_copia_cambiada(sql);
+        }
+    }
+
+    #[test]
+    fn restaurar_rechaza_una_copia_vacia_de_version_0() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(Library::create(dir.path()).unwrap());
+        let vacia = carpeta_copias(dir.path()).join("mnemos-2020-01-01.db");
+        fs::create_dir_all(vacia.parent().unwrap()).unwrap();
+        Connection::open(&vacia)
+            .unwrap()
+            .execute_batch("VACUUM")
+            .unwrap();
+        assert!(matches!(
+            restore_backup(dir.path(), "mnemos-2020-01-01.db"),
+            Err(Error::RestoreBackupDamaged(_))
+        ));
+        assert!(!list_backups(dir.path()).unwrap()[0].ok);
+    }
+
+    #[test]
+    fn restaurar_copias_sanas_de_todas_las_versiones_antiguas() {
+        for version in 1..crate::db::SCHEMA_VERSION {
+            let dir = tempfile::tempdir().unwrap();
+            drop(Library::create(dir.path()).unwrap());
+            let vieja = carpeta_copias(dir.path()).join("mnemos-2020-01-01.db");
+            fs::create_dir_all(vieja.parent().unwrap()).unwrap();
+            {
+                // Como una biblioteca de entonces: cada migración en su
+                // momento, con la base cerrada entre medias.
+                for v in 1..=version {
+                    let mut conn = Connection::open(&vieja).unwrap();
+                    let tx = conn.transaction().unwrap();
+                    tx.execute_batch(crate::db::MIGRATIONS[v as usize - 1])
+                        .unwrap();
+                    tx.pragma_update(None, "user_version", v).unwrap();
+                    tx.commit().unwrap();
+                }
+            }
+            let v = list_backups(dir.path()).unwrap();
+            assert!(v[0].ok && v[0].schema == Some(version), "v{version}");
+            let r = restore_backup(dir.path(), "mnemos-2020-01-01.db");
+            assert!(
+                matches!(&r, Ok(r) if r.migrated_from == Some(version)),
+                "v{version}: {r:?}"
+            );
+            drop(Library::open(dir.path()).unwrap());
+        }
     }
 }
