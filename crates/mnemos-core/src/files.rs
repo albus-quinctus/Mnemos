@@ -1,6 +1,5 @@
 //! Utilidades de archivos compartidas por el indexado y la importación.
 
-use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -8,9 +7,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use walkdir::DirEntry;
 
 /// Huella BLAKE3 del contenido del archivo, en hexadecimal.
+///
+/// Solo de un archivo normal (ver [`mnemos_imaging::open_regular`]): un
+/// original cambiado por un FIFO o un enlace después de recorrerlo da un error
+/// de archivo ilegible, no se queda esperando ni lleva a otro archivo.
 pub(crate) fn hash_file(path: &Path) -> io::Result<String> {
     let mut hasher = blake3::Hasher::new();
-    hasher.update_reader(File::open(path)?)?;
+    hasher.update_reader(mnemos_imaging::open_regular(path)?)?;
     Ok(hasher.finalize().to_hex().to_string())
 }
 
@@ -75,5 +78,28 @@ mod tests {
         assert_eq!(days_from_civil(1969, 12, 31), -1);
         assert_eq!(days_from_civil(2000, 2, 29) * 86_400, 951_782_400);
         assert_eq!(days_from_civil(2024, 1, 1) * 86_400, 1_704_067_200);
+    }
+
+    /// La huella de un original cambiado por un FIFO tras indexarlo no se
+    /// queda esperando, y la de uno cambiado por un enlace no lo sigue.
+    #[cfg(unix)]
+    #[test]
+    fn la_huella_solo_lee_archivos_normales() {
+        use crate::takeout::tests::{mkfifo, sin_bloquearse};
+        let dir = tempfile::tempdir().unwrap();
+        let normal = dir.path().join("a.jpg");
+        std::fs::write(&normal, b"aaaa").unwrap();
+        assert!(hash_file(&normal).is_ok());
+        let enlace = dir.path().join("b.jpg");
+        std::os::unix::fs::symlink(&normal, &enlace).unwrap();
+        assert!(hash_file(&enlace).is_err());
+        let fifo = dir.path().join("c.jpg");
+        if mkfifo(&fifo).is_none() {
+            eprintln!("sin mkfifo: se salta la prueba");
+            return;
+        }
+        let err = sin_bloquearse(move || hash_file(&fifo).unwrap_err());
+        // Ilegible, no que falta.
+        assert_ne!(err.kind(), io::ErrorKind::NotFound);
     }
 }

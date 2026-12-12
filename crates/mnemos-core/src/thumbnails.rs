@@ -870,4 +870,22 @@ mod tests {
         let tmp = dir.path().join(".mnemos/tmp");
         assert_eq!(fs::read_dir(tmp).map(|d| d.count()).unwrap_or(0), 0);
     }
+
+    /// Un original cambiado por un FIFO tras indexarlo no deja la miniatura
+    /// esperando: falla como un archivo ilegible.
+    #[cfg(unix)]
+    #[test]
+    fn un_original_cambiado_por_un_fifo_no_bloquea_la_miniatura() {
+        use crate::takeout::tests::{mkfifo, sin_bloquearse};
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("Originales/x.png");
+        fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+        if mkfifo(&fifo).is_none() {
+            eprintln!("sin mkfifo: se salta la prueba");
+            return;
+        }
+        let root = dir.path().to_owned();
+        let hecho = sin_bloquearse(move || make_thumbnail(&root, &job(1, &"ab".repeat(32))));
+        assert!(hecho.is_err());
+    }
 }

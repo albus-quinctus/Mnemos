@@ -166,7 +166,8 @@ pub fn respond_video(path: &Path, range: Option<&str>) -> Response<Vec<u8>> {
     let Some(mime) = video_mime(path) else {
         return status(StatusCode::NOT_FOUND);
     };
-    let Ok(file) = File::open(path) else {
+    // Solo un archivo normal: un FIFO dejaría la respuesta esperando.
+    let Ok(file) = mnemos_imaging::open_regular(path) else {
         return status(StatusCode::NOT_FOUND);
     };
     let Ok(total) = file.metadata().map(|m| m.len()) else {
@@ -185,7 +186,7 @@ pub fn respond_clip(
     length: u64,
     range: Option<&str>,
 ) -> Response<Vec<u8>> {
-    let Ok(mut file) = File::open(path) else {
+    let Ok(mut file) = mnemos_imaging::open_regular(path) else {
         return status(StatusCode::NOT_FOUND);
     };
     let Ok(size) = file.metadata().map(|m| m.len()) else {

@@ -1,6 +1,5 @@
 //! Foto editada a tamaño completo para «Guardar como copia» (spec 009).
 
-use std::fs::File;
 use std::io::{BufReader, Cursor};
 use std::path::Path;
 
@@ -118,7 +117,7 @@ pub fn edited_copy(
 fn is_png(path: &Path) -> std::io::Result<bool> {
     use std::io::Read;
     let mut head = [0u8; 8];
-    let n = File::open(path)?.read(&mut head)?;
+    let n = crate::open_regular(path)?.read(&mut head)?;
     Ok(head[..n].starts_with(b"\x89PNG"))
 }
 
@@ -146,7 +145,7 @@ const IMAGE_STRUCTURE: &[Tag] = &[
 /// fabricante, con la orientación a 1 y las dimensiones de la copia. `None`
 /// si el original no tiene EXIF o no se puede escribir.
 pub(crate) fn copied_exif(path: &Path, width: u32, height: u32) -> Option<Vec<u8>> {
-    let file = File::open(path).ok()?;
+    let file = crate::open_regular(path).ok()?;
     let exif = exif::Reader::new()
         .read_from_container(&mut BufReader::new(file))
         .ok()?;

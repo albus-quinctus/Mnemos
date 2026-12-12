@@ -180,7 +180,9 @@ fn escribir_clip(
     carpeta: &Path,
     id: i64,
 ) -> io::Result<PathBuf> {
-    let mut archivo = File::open(origen)?;
+    // Solo un archivo normal: ni un FIFO, que dejaría la copia esperando, ni
+    // un enlace a otro archivo.
+    let mut archivo = mnemos_imaging::open_regular(origen)?;
     let tamano = archivo.metadata()?.len();
     if length == 0 || offset.checked_add(length).is_none_or(|fin| fin > tamano) {
         return Err(io::Error::new(

@@ -6,7 +6,6 @@
 //! en la clave `com.apple.quicktime.content.identifier` de su contenedor.
 //! Con él se emparejan aunque estén en carpetas distintas.
 
-use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
@@ -41,7 +40,7 @@ pub fn apple_content_id(path: &Path) -> Option<String> {
     if !crate::has_extension(path, PHOTO_EXTENSIONS) {
         return None;
     }
-    let file = File::open(path).ok()?;
+    let file = crate::open_regular(path).ok()?;
     let exif = exif::Reader::new()
         .read_from_container(&mut BufReader::new(file))
         .ok()?;
