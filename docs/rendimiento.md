@@ -272,3 +272,14 @@ El objetivo es menos de 100 ms.
 | `search_slides` de la búsqueda «img» (8 000) | 6,2–6,4 ms |
 
 Cumple: lo más lento, el árbol de la biblioteca, se queda en 12 ms. Con carga de 2 a 2,9 las cifras fueron las mismas salvo la búsqueda, que llegó a 12,5 ms una vez.
+
+### Álbum de 10 000 fotos (spec 014, 2026-12-12)
+Prueba `anade_y_quita_10000_fotos_en_menos_de_un_segundo` de `crates/mnemos-core/src/albums.rs`: 10 000 filas en la base, sin archivos, que se añaden a la vez a un álbum vacío, se abren (meses y primera página de 500, como la interfaz) y se quitan. Contenedor de desarrollo, 4 núcleos, en modo release, tres pasadas con carga media de 0,9: `cargo test --release -p mnemos-core --lib albums::tests::anade_y_quita_10000 -- --nocapture`. El objetivo de la spec es menos de 1 s.
+
+| Paso | Tiempo |
+|---|---|
+| Añadir las 10 000 fotos (`add_to_album`, una transacción) | 47–48 ms |
+| Abrir el álbum: meses y primera página de 500 | 10–10,5 ms |
+| Quitar las 10 000 fotos (`remove_from_album`) | 40–41 ms |
+
+Cumple, con mucho margen. La prueba corre también en `cargo test` normal (en depuración) con el mismo límite de 1 s para los tres pasos.
