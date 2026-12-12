@@ -876,6 +876,8 @@ mod tests {
         fs::create_dir(copias.join("mnemos-2019-01-01.db")).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&buena, copias.join("mnemos-2018-01-01.db")).unwrap();
+        #[cfg(not(unix))]
+        let _ = buena;
         let v = list_backups(dir.path()).unwrap();
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].name, "mnemos-2026-11-24.db");
