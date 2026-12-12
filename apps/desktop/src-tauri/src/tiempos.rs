@@ -5,6 +5,7 @@
 //! escribe nada ni arranca ningún hilo. Nunca escribe en un archivo ni manda
 //! nada fuera del equipo; las rutas que escribe son relativas a la biblioteca.
 
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -131,7 +132,33 @@ fn texto_visor(ruta: &str, ms_visor: u64) -> String {
     } else {
         ""
     };
-    format!("visor: {ruta}{tipo} nítida en {ms_visor} ms")
+    format!("visor: {}{tipo} nítida en {ms_visor} ms", mostrar(ruta))
+}
+
+/// `s` con los caracteres de control y los de dirección del texto (bidi)
+/// escapados de forma visible (`\u{1b}`, `\u{202e}`), para que un nombre de
+/// archivo no pueda mover el cursor, borrar la pantalla ni darle la vuelta a
+/// lo que se lee en la terminal. Como `mostrar` de `mnemos-cli` (S-10), más
+/// los bidi. Las tildes y los emoji salen tal cual.
+fn mostrar(s: &str) -> Cow<'_, str> {
+    let peligroso = |c: char| c.is_control() || es_bidi(c);
+    if !s.contains(peligroso) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        if peligroso(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Marcas e incrustaciones de dirección: LRE…RLO, LRI…PDI, LRM, RLM y ALM.
+fn es_bidi(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{061c}')
 }
 
 /// Lo que mide la interfaz.
@@ -357,6 +384,26 @@ mod pruebas {
             texto_visor("Originales/2024/07/IMG_0002.jpg", 120),
             "visor: Originales/2024/07/IMG_0002.jpg nítida en 120 ms"
         );
+    }
+
+    #[test]
+    fn el_visor_escapa_los_caracteres_que_mueven_la_terminal() {
+        assert_eq!(
+            texto_visor("Originales/borra\x1b[2J.jpg", 5),
+            "visor: Originales/borra\\u{1b}[2J.jpg nítida en 5 ms"
+        );
+        // U+202E daría la vuelta al texto: «gpj.exe» se leería «exe.jpg».
+        assert_eq!(
+            texto_visor("Originales/foto\u{202e}gpj.exe", 5),
+            "visor: Originales/foto\\u{202e}gpj.exe nítida en 5 ms"
+        );
+        assert_eq!(
+            mostrar("a\nb\u{2066}c\u{200f}\u{61c}"),
+            "a\\u{a}b\\u{2066}c\\u{200f}\\u{61c}"
+        );
+        for s in ["Año nuevo 🎉.jpg", "家族 👨‍👩‍👧.png", ""] {
+            assert!(matches!(mostrar(s), Cow::Borrowed(b) if b == s), "{s}");
+        }
     }
 
     #[test]
