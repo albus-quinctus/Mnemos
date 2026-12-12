@@ -302,26 +302,26 @@ las colecciones (spec 021).
       distintas).
 - [ ] Una foto sin desfase sale con la hora que marcaba la cámara en cualquier
       zona, también después de reindexar en otra zona.
-- [ ] Cuadrícula, cabeceras, barra de meses, selección por día, búsqueda por
+- [x] Cuadrícula, cabeceras, barra de meses, selección por día, búsqueda por
       fecha, Recuerdos y rangos usan `taken_local` (pruebas en el núcleo).
-- [ ] Tras la migración 0016, una biblioteca existente se ve igual que antes en
+- [x] Tras la migración 0016, una biblioteca existente se ve igual que antes en
       el mismo equipo; `mnemos index` rellena el desfase sin escribir en los
       originales.
 - [ ] La línea de tiempo sigue a 60 fps y las consultas de meses y páginas no
       empeoran con 10 000 fotos (`docs/rendimiento.md`).
-- [ ] Al abrir se crea como mucho una copia diaria, y siempre una antes de
+- [x] Al abrir se crea como mucho una copia diaria, y siempre una antes de
       migrar; ninguna copia a medias con nombre de copia buena.
-- [ ] Una base dañada a propósito se detecta al abrir y se restaura desde la
+- [x] Una base dañada a propósito se detecta al abrir y se restaura desde la
       app y desde `mnemos restaurar`.
-- [ ] Restaurar guarda antes la base actual y aplica las migraciones que
+- [x] Restaurar guarda antes la base actual y aplica las migraciones que
       falten.
-- [ ] `mnemos verificar` y «Comprobar biblioteca» encuentran un original
+- [x] `mnemos verificar` y «Comprobar biblioteca» encuentran un original
       alterado, uno borrado y uno añadido a mano; se pueden cancelar y
       retomar.
 - [ ] Ajustes enseña copias y comprobación según el diseño aprobado.
-- [ ] Los originales no se modifican (prueba automática ampliada a copias,
+- [x] Los originales no se modifican (prueba automática ampliada a copias,
       restauración y comprobación).
-- [ ] Se guardan las 7 diarias, las 3 de antes de migrar y las 3 de antes de
+- [x] Se guardan las 7 diarias, las 3 de antes de migrar y las 3 de antes de
       restaurar más recientes; la limpieza no toca ningún otro archivo.
 
 ## Fuera de alcance

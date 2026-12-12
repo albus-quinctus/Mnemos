@@ -215,20 +215,20 @@ fusionarla.
 - [ ] Importar un JPEG con `xmp:Rating="4"` y `dc:subject` lo deja con 4
       estrellas y sus palabras clave como etiquetas (pruebas con archivos de
       Lightroom, darktable y Windows).
-- [ ] Un `.xmp` junto al archivo de origen gana al XMP incrustado.
+- [x] Un `.xmp` junto al archivo de origen gana al XMP incrustado.
 - [ ] Reindexar una biblioteca ya importada rellena estrellas, etiquetas y
       cámara, y una segunda vez no cambia nada; las estrellas puestas a mano
       no se pisan nunca.
 - [ ] Estrellas en el visor, el panel Detalles y la barra de selección; teclas
       `0` a `5`; «Deshacer» devuelve los valores anteriores.
-- [ ] El panel de filtros combina tipo, cámara, objetivo, fechas, valoración
+- [x] El panel de filtros combina tipo, cámara, objetivo, fechas, valoración
       mínima, favoritas, álbum y etiqueta con el texto (pruebas en el núcleo
       de cada filtro y de combinaciones).
-- [ ] El rango de fechas usa el día de `taken_local`.
-- [ ] Búsqueda con filtros en menos de 100 ms con 10 000 fotos
+- [x] El rango de fechas usa el día de `taken_local`.
+- [x] Búsqueda con filtros en menos de 100 ms con 10 000 fotos
       (`docs/rendimiento.md`).
-- [ ] XMP mal formado o malicioso no rompe la importación (pruebas).
-- [ ] Los originales no se modifican y no se crea ningún `.xmp` (prueba
+- [x] XMP mal formado o malicioso no rompe la importación (pruebas).
+- [x] Los originales no se modifican y no se crea ningún `.xmp` (prueba
       automática en `crates/mnemos-core/tests/originales_intactos.rs`).
 
 ## Fuera de alcance
