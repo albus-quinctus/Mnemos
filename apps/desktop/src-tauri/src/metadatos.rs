@@ -2,12 +2,13 @@
 //! cámara y objetivo) de las fotos que aún no se han leído. Solo cambia la base
 //! de datos; no modifica ningún original.
 //!
-//! Decisión 010: al abrir, relee una sola vez la orientación de las fotos
-//! indexadas con un EXIF dañado, antes de buscar las miniaturas que faltan.
+//! Decisión 010: al abrir, relee una sola vez el EXIF de las fotos indexadas
+//! con un EXIF dañado (orientación, fecha, cámara y coordenadas), antes de
+//! buscar las miniaturas que faltan.
 
 use std::path::Path;
 
-use mnemos_core::{Library, ThumbnailJob};
+use mnemos_core::{ExifRereadReport, Library, ThumbnailJob};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -31,24 +32,23 @@ pub fn avisar(app: &AppHandle, leidas: u64) {
     }
 }
 
-/// Relee una sola vez la orientación de las fotos indexadas con un EXIF
-/// dañado (decisión 010) y busca las miniaturas que faltan. Devuelve cuántas
-/// fotos se corrigieron y las miniaturas que faltan.
+/// Relee una sola vez el EXIF de las fotos indexadas con un EXIF dañado
+/// (decisión 010) y busca las miniaturas que faltan. Devuelve lo que cambió
+/// la relectura y las miniaturas que faltan.
 ///
 /// Va en este orden y en el mismo hilo para que la cola nunca reciba una
 /// foto corregida con la orientación vieja: las corregidas pierden su
 /// miniatura y entran en la lista ya giradas. Si la relectura falla, se
 /// buscan igual las miniaturas y se repite al abrir la próxima vez.
-pub fn orientacion_y_miniaturas(root: &Path) -> mnemos_core::Result<(u64, Vec<ThumbnailJob>)> {
+pub fn exif_y_miniaturas(
+    root: &Path,
+) -> mnemos_core::Result<(ExifRereadReport, Vec<ThumbnailJob>)> {
     let mut lib = Library::open(root)?;
-    let corregidas = match lib.reread_orientations() {
-        Ok(informe) => informe.corrected,
-        Err(e) => {
-            eprintln!("no se pudo releer la orientación de las fotos: {e}");
-            0
-        }
-    };
-    Ok((corregidas, lib.pending_thumbnails()?))
+    let informe = lib.reread_damaged_exif().unwrap_or_else(|e| {
+        eprintln!("no se pudo releer el EXIF de las fotos: {e}");
+        ExifRereadReport::default()
+    });
+    Ok((informe, lib.pending_thumbnails()?))
 }
 
 /// Lee en segundo plano los metadatos que faltan. Si lee alguno, emite el
@@ -118,16 +118,16 @@ mod tests {
             .execute_batch(&format!(
                 "UPDATE photos SET orientation = 1;
                  DELETE FROM library_meta WHERE key = '{}';",
-                mnemos_core::orientation::ORIENTATION_REREAD_KEY
+                mnemos_core::exif_reread::ORIENTATION_REREAD_KEY
             ))
             .unwrap();
         drop(lib);
 
-        let (corregidas, trabajos) = orientacion_y_miniaturas(&root).unwrap();
-        assert_eq!(corregidas, 1);
+        let (informe, trabajos) = exif_y_miniaturas(&root).unwrap();
+        assert_eq!((informe.corrected, informe.updated), (1, 1));
         assert_eq!(trabajos.len(), 1);
         assert_eq!(trabajos[0].orientation, 6);
         // La segunda vez ya no relee nada.
-        assert_eq!(orientacion_y_miniaturas(&root).unwrap().0, 0);
+        assert!(exif_y_miniaturas(&root).unwrap().0.already_done);
     }
 }

@@ -6,7 +6,9 @@
 //! 🌅.jpg` (sin EXIF), de `fecha-exif.jpg` (EXIF sin orientación) y de
 //! `exif-roto.jpg` (EXIF cortado con la orientación 6, las que se corrigen),
 //! cada una con su miniatura. Los archivos se acaban de escribir y están en la
-//! caché del sistema: la medida no cuenta la lectura del disco. No corre con
+//! caché del sistema: la medida no cuenta la lectura del disco. El relleno de
+//! la fecha y la cámara se da por hecho, para medir solo la orientación (el
+//! relleno se mide en `rendimiento_fecha_camara`). No corre con
 //! `cargo test` normal. Se lanza en modo release:
 //!
 //! ```text
@@ -66,6 +68,11 @@ fn biblioteca() -> (tempfile::TempDir, Library) {
         )
         .unwrap();
     }
+    conn.execute(
+        "INSERT INTO library_meta (key, value) VALUES (?1, '1')",
+        [mnemos_core::exif_reread::FILL_REREAD_KEY],
+    )
+    .unwrap();
     conn.execute_batch("COMMIT").unwrap();
     (dir, lib)
 }
@@ -77,8 +84,8 @@ fn releer_la_orientacion_de_10_000_fotos() {
     let rotas = FOTOS / CADA;
 
     let (informe, t) = medir(
-        "reread_orientations (10 000 fotos con orientación 1)",
-        || lib.reread_orientations().unwrap(),
+        "reread_damaged_exif (10 000 fotos con orientación 1)",
+        || lib.reread_damaged_exif().unwrap(),
     );
     println!(
         "{:<56} {:>8}",
@@ -87,8 +94,8 @@ fn releer_la_orientacion_de_10_000_fotos() {
     );
     assert_eq!(informe.examined as i64, FOTOS);
     assert_eq!(informe.corrected as i64, rotas);
-    let (otra, t_otra) = medir("reread_orientations otra vez (ya hecha)", || {
-        lib.reread_orientations().unwrap()
+    let (otra, t_otra) = medir("reread_damaged_exif otra vez (ya hecha)", || {
+        lib.reread_damaged_exif().unwrap()
     });
     assert!(otra.already_done);
 

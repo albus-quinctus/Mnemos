@@ -53,8 +53,8 @@
 //! (el vídeo va con su foto) y exportar con el movimiento no tocan los
 //! originales, y ningún archivo aparece, cambia de sitio ni de nombre.
 //!
-//! Decisión 010: la relectura única de la orientación de las fotos ya
-//! indexadas solo lee los originales.
+//! Decisión 010: la relectura única del EXIF (orientación, fecha, cámara y
+//! coordenadas) de las fotos ya indexadas solo lee los originales.
 
 #![cfg(test)]
 
@@ -1196,23 +1196,28 @@ fn las_parecidas_no_tocan_los_originales() {
 }
 
 #[test]
-fn releer_la_orientacion_no_toca_los_originales() {
+fn releer_el_exif_no_toca_los_originales() {
     let (_origen, raiz, mut lib, _fotos) = biblioteca();
     // Como una biblioteca indexada antes de la decisión 010: el EXIF roto
-    // dejó la orientación a 1 y la pasada no se ha hecho.
+    // dejó la orientación a 1, sin fecha ni cámara, y la pasada no se ha
+    // hecho.
     lib.connection()
         .execute_batch(&format!(
-            "UPDATE photos SET orientation = 1;
-             DELETE FROM library_meta WHERE key = '{}';",
-            mnemos_core::orientation::ORIENTATION_REREAD_KEY
+            "UPDATE photos SET orientation = 1, taken_at = NULL, taken_source = 'ninguna',
+                 camera = NULL, lens = NULL;
+             DELETE FROM library_meta WHERE key IN ('{}', '{}');",
+            mnemos_core::exif_reread::ORIENTATION_REREAD_KEY,
+            mnemos_core::exif_reread::FILL_REREAD_KEY
         ))
         .unwrap();
     lib.generate_thumbnails().unwrap();
     let antes = estado(raiz.path());
 
-    let informe = lib.reread_orientations().unwrap();
-    // `exif-roto.jpg` y `orientacion-6.jpg` vuelven a la 6.
+    let informe = lib.reread_damaged_exif().unwrap();
+    // `exif-roto.jpg` y `orientacion-6.jpg` vuelven a la 6, y la foto con
+    // fecha en el EXIF la recupera.
     assert_eq!(informe.corrected, 2, "{informe:?}");
+    assert!(informe.dated > 0, "{informe:?}");
     let roto: u16 = lib
         .connection()
         .query_row(
@@ -1223,14 +1228,14 @@ fn releer_la_orientacion_no_toca_los_originales() {
         .unwrap();
     assert_eq!(roto, 6);
     assert_eq!(lib.generate_thumbnails().unwrap().written, 2);
-    assert!(lib.reread_orientations().unwrap().already_done);
+    assert!(lib.reread_damaged_exif().unwrap().already_done);
     lib.index().unwrap();
 
     drop(lib);
     assert_eq!(
         estado(raiz.path()),
         antes,
-        "releer la orientación ha cambiado un original"
+        "releer el EXIF ha cambiado un original"
     );
 }
 
