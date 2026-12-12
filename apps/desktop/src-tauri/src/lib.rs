@@ -223,7 +223,9 @@ fn guardar_diapositivas(
 }
 
 /// Arranca la cola de miniaturas y le pasa en segundo plano las que faltan:
-/// buscarlas obliga a mirar el disco foto a foto.
+/// buscarlas obliga a mirar el disco foto a foto. Antes, una sola vez por
+/// biblioteca, se relee la orientación de las fotos con un EXIF dañado
+/// (decisión 010).
 fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Result<(), String> {
     let emitter = app.clone();
     let queue = ThumbnailQueue::start(root, DEFAULT_WORKERS, move |event| {
@@ -233,9 +235,13 @@ fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Re
     .map_err(|e| e.to_string())?;
     *lock(&miniaturas.0) = Some(Arc::clone(&queue));
     let root = root.to_owned();
+    let app = app.clone();
     std::thread::spawn(move || {
-        match Library::open(&root).and_then(|lib| lib.pending_thumbnails()) {
-            Ok(jobs) => queue.push(jobs),
+        match metadatos::orientacion_y_miniaturas(&root) {
+            Ok((corregidas, jobs)) => {
+                queue.push(jobs);
+                metadatos::avisar(&app, corregidas);
+            }
             Err(e) => eprintln!("no se pudieron buscar las miniaturas que faltan: {e}"),
         }
         // Si entretanto se abrió otra biblioteca, esta es la última referencia

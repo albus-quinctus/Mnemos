@@ -22,6 +22,7 @@ Quiero ver mis fotos en la aplicación: recorrer toda la biblioteca en una cuadr
 
 ### Orientación
 - Al indexar se lee la etiqueta de orientación EXIF. Es la única lectura de EXIF de esta spec; el resto llega en F2.
+- Si el EXIF está dañado, se conserva la orientación si llegó entera (decisión 010). Las fotos indexadas antes con orientación 1 se releen una sola vez al abrir la biblioteca o al indexar (clave `orientacion_exif_tolerante` de `library_meta`); las que cambian pierden su miniatura y su huella perceptual, que se rehacen ya giradas. Las editadas y las que no están en el disco se quedan como estaban.
 - La miniatura se guarda ya girada. Las dimensiones que usa la cuadrícula son las de la foto ya girada, para que una foto vertical de móvil no salga tumbada.
 
 ### Miniaturas

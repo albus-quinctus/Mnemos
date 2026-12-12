@@ -135,6 +135,7 @@ Imagen del visor (lado mayor de 2560 px) y miniatura de una foto sintética de 2
 ## Pendiente
 - Repetir el indexado y las miniaturas desde un HDD externo con fotos reales de cámara de 12 a 24 MP. Las sintéticas son pequeñas y el disco del contenedor es rápido, así que las miniaturas reales tardarán más por foto.
 - Medir el visor dentro de la aplicación Tauri (WebView2, WKWebView, WebKitGTK) y no solo en Chromium.
+- Medir la relectura única de la orientación (decisión 010) en un HDD externo frío.
 
 ## Duplicados exactos (spec 010, 2026-11-03)
 `cargo test --release -p mnemos-core --test rendimiento duplicados -- --ignored --nocapture`. Filas insertadas directamente en la base de datos, una de cada diez con la huella repetida (1000 grupos). Mismo contenedor.
@@ -272,3 +273,19 @@ El objetivo es menos de 100 ms.
 | `search_slides` de la búsqueda «img» (8 000) | 6,2–6,4 ms |
 
 Cumple: lo más lento, el árbol de la biblioteca, se queda en 12 ms. Con carga de 2 a 2,9 las cifras fueron las mismas salvo la búsqueda, que llegó a 12,5 ms una vez.
+
+### Relectura de la orientación, 10 000 fotos (decisión 010, 2026-12-12)
+`rendimiento_orientacion`: 10 000 fotos JPEG con orientación 1 en la base, en carpetas de 200, cada una con un archivo pequeño de verdad y una miniatura en `.mnemos/miniaturas/`. Una de cada 20 es copia de `tests/fixtures/exif-roto.jpg` (se corrige a 6 y se borra su miniatura), otra de cada 20 de `fecha-exif.jpg` y el resto de `foto de año 🌅.jpg` (sin EXIF). Los archivos están recién escritos y en la caché del sistema: la medida no cuenta la lectura del disco.
+
+Mismo contenedor de 4 núcleos, en modo release, tres pasadas con carga de 1,2 a 3,6:
+
+```text
+cargo test --release -p mnemos-core --test rendimiento_orientacion -- --ignored --nocapture
+```
+
+| Paso | Tiempo |
+|---|---|
+| `reread_orientations`: 10 000 leídas, 500 corregidas | 68–79 ms |
+| `reread_orientations` otra vez (ya hecha) | 0,1 ms |
+
+Se hace una sola vez por biblioteca, en segundo plano al abrirla y antes de buscar las miniaturas que faltan. Abre todas las fotos con orientación 1 y lee solo su cabecera: en un HDD externo frío lo que cuenta es abrir cada archivo, así que puede tardar bastante más (sin medir; va a la lista de «Pendiente»), y mientras tanto la cola de miniaturas espera.

@@ -52,6 +52,9 @@
 //! importar, indexar y abrir, separar y deshacer, archivar, tirar y restaurar
 //! (el vídeo va con su foto) y exportar con el movimiento no tocan los
 //! originales, y ningún archivo aparece, cambia de sitio ni de nombre.
+//!
+//! Decisión 010: la relectura única de la orientación de las fotos ya
+//! indexadas solo lee los originales.
 
 #![cfg(test)]
 
@@ -1189,6 +1192,45 @@ fn las_parecidas_no_tocan_los_originales() {
         estado_de_datos(raiz.path()),
         datos_antes,
         "Parecidas ha cambiado algo de .mnemos/ fuera de la base"
+    );
+}
+
+#[test]
+fn releer_la_orientacion_no_toca_los_originales() {
+    let (_origen, raiz, mut lib, _fotos) = biblioteca();
+    // Como una biblioteca indexada antes de la decisión 010: el EXIF roto
+    // dejó la orientación a 1 y la pasada no se ha hecho.
+    lib.connection()
+        .execute_batch(&format!(
+            "UPDATE photos SET orientation = 1;
+             DELETE FROM library_meta WHERE key = '{}';",
+            mnemos_core::orientation::ORIENTATION_REREAD_KEY
+        ))
+        .unwrap();
+    lib.generate_thumbnails().unwrap();
+    let antes = estado(raiz.path());
+
+    let informe = lib.reread_orientations().unwrap();
+    // `exif-roto.jpg` y `orientacion-6.jpg` vuelven a la 6.
+    assert_eq!(informe.corrected, 2, "{informe:?}");
+    let roto: u16 = lib
+        .connection()
+        .query_row(
+            "SELECT orientation FROM photos WHERE rel_path LIKE '%exif-roto.jpg'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(roto, 6);
+    assert_eq!(lib.generate_thumbnails().unwrap().written, 2);
+    assert!(lib.reread_orientations().unwrap().already_done);
+    lib.index().unwrap();
+
+    drop(lib);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "releer la orientación ha cambiado un original"
     );
 }
 

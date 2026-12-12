@@ -103,6 +103,9 @@ impl Library {
         report.live_photos = live.emparejadas as u64;
         // Pilas automáticas (spec 023), después de leer los metadatos.
         self.auto_stack_pending()?;
+        // Orientación de las fotos indexadas con un EXIF dañado antes de la
+        // decisión 010. Una sola vez por biblioteca.
+        self.reread_orientations()?;
 
         report.missing = known.keys().filter(|k| !seen.contains(*k)).count() as u64;
         Ok(report)

@@ -138,6 +138,11 @@ const PERMITIDAS: &[(&str, &str, &str)] = &[
         "fs::remove_file(&part)",
         "miniatura temporal (caché)",
     ),
+    (
+        "thumbnails.rs",
+        "fs::remove_file(&thumb)",
+        "miniatura del original hecha con otra orientación (caché, decisión 010)",
+    ),
 ];
 
 const LLAMADAS: &[&str] = &["remove_file(", "remove_dir(", "remove_dir_all(", "rename("];

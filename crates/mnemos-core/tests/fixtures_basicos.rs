@@ -99,8 +99,9 @@ fn indexa_los_fixtures_nuevos_sin_tocarlos() {
             (ruta("degradado.png"), (Some(16), Some(16), Some(1))),
             (ruta("orientacion-6.jpg"), (Some(32), Some(16), Some(6))),
             (ruta(NOMBRE_RARO), (Some(16), Some(16), Some(1))),
-            // El EXIF roto se descarta entero: se ve tal cual.
-            (ruta("exif-roto.jpg"), (Some(16), Some(16), Some(1))),
+            // Del EXIF roto se conserva la orientación, que llegó entera
+            // (decisión 010).
+            (ruta("exif-roto.jpg"), (Some(16), Some(16), Some(6))),
         ])
     );
     // El nombre se guarda tal cual, en UTF-8 y sin escapar.

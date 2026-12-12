@@ -255,6 +255,21 @@ fn write_thumbnail(root: &Path, dest: &Path, content_hash: &str, jpeg: &[u8]) ->
     Ok(())
 }
 
+/// Borra la miniatura del original de esta huella (caché de `.mnemos/`), por
+/// ejemplo porque se hizo con otra orientación. No hacer nada si no está o si
+/// la huella no es válida; la cola la vuelve a generar como cualquier otra
+/// que falte.
+pub(crate) fn remove_thumbnail(root: &Path, content_hash: &str) -> io::Result<()> {
+    let Some(rel) = thumbnail_rel_path(content_hash) else {
+        return Ok(());
+    };
+    let thumb = root.join(rel);
+    match fs::remove_file(&thumb) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
+}
+
 /// Mayor miniatura de vídeo que se acepta, en bytes.
 const MAX_VIDEO_THUMBNAIL: usize = 2 << 20;
 
