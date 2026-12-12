@@ -1,6 +1,6 @@
 # 027 · Duplicados parecidos
 
-- Estado: en curso (núcleo, CLI y Tauri en PR; capturas de la interfaz esperando aprobación)
+- Estado: en curso (falta la prueba en la app real)
 - Fase: F4
 
 ## Qué y por qué
@@ -170,10 +170,11 @@ código 0 haya o no parecidas.
       `planas_fallidas_papelera_y_videos_no_cuentan` y
       `imagenes_lisas_danadas_videos_y_papelera` en
       `crates/mnemos-core/src/similar.rs`).
-- [ ] Grupos con 10 000 huellas sintéticas en menos de 1 s.
+- [x] Grupos con 10 000 huellas sintéticas en menos de 1 s (medida
+      `rendimiento_parecidas` en `docs/rendimiento.md`).
 - [ ] Ni el cálculo ni la búsqueda ni la CLI modifican originales (prueba
       automática); solo escriben en las tablas nuevas.
-- [ ] Pestaña «Parecidas» aprobada por Paulo con capturas.
+- [x] Pestaña «Parecidas» aprobada por Paulo con capturas (8 dic).
 
 ## Fuera de alcance
 - Elegir sola la mejor foto o borrar automáticamente.
@@ -195,14 +196,17 @@ código 0 haya o no parecidas.
 6. [x] Comandos de Tauri: `parecidas_calcular`, `parecidas_estado`,
        `parecidas_cancelar`, `parecidas_grupos`, `parecidas_descartar` y
        `parecidas_restaurar`, con eventos de progreso.
-7. [x] Capturas del diseño de la pestaña para que Paulo las apruebe.
+7. [x] Capturas del diseño de la pestaña, aprobadas por Paulo el 8 dic
+       (`capturas/027-*.png`).
 8. [x] Pestañas Exactas / Parecidas en Duplicados y la vista de grupos con
        sus acciones.
 9. [x] Prueba de originales intactos y sección en `docs/arquitectura.md`.
 
 ## Estado
-- Tareas 1–6 y 9 en PR encadenados contra `develop`: #191 → #193 → #196 →
-  #201 → #205 → #206 → #207 (fusionar en ese orden).
-- Tarea 7: capturas en `capturas/027-*.png`, esperando aprobación. La
-  pestaña ya está maquetada en la rama `feature/027-pestana-parecidas`.
-- Tarea 8: PR #209; capturas aprobadas por Paulo el 8 dic.
+- Tareas 1–6 y 9 fusionadas en `develop`: #191, #193, #196, #201, #205,
+  #206 y #207.
+- Tarea 7: capturas en `capturas/027-*.png`, aprobadas por Paulo el 8 dic
+  de 2026.
+- Tarea 8: fusionada en #209.
+- Rendimiento con 10 000 huellas en `docs/rendimiento.md`.
+- Falta: probarlo en la app real con la biblioteca del disco (Paulo).
