@@ -191,10 +191,13 @@ fn hash_window(file: &mut File, offset: u64, length: u64) -> io::Result<(String,
 /// Guarda lo mismo que [`ExportSize::Original`]: el archivo tal cual,
 /// verificado con BLAKE3, o la foto editada a tamaño completo si hay una
 /// edición a la vista. Si el nombre no acaba en una extensión del formato que
-/// se guarda, se le añade. Un archivo existente se reemplaza (el diálogo ya lo
-/// ha preguntado), pero solo al terminar: se escribe a un temporal en la
-/// misma carpeta y se renombra encima, así que si algo falla el anterior
-/// queda intacto. Nunca escribe dentro de la biblioteca.
+/// se guarda, se le añade, y entonces nunca se pisa un archivo existente (el
+/// diálogo no ha preguntado por esa ruta): se usa el primer nombre libre, como
+/// al exportar (`viaje (1).jpg`). Si la ruta es la elegida, un archivo
+/// existente se reemplaza (el diálogo ya lo ha preguntado), pero solo al
+/// terminar: se escribe a un temporal en la misma carpeta y se renombra
+/// encima, así que si algo falla el anterior queda intacto. Nunca escribe
+/// dentro de la biblioteca.
 pub fn export_to_file(root: &Path, media: &PhotoMedia, dest_file: &Path) -> Result<PathBuf> {
     let dir = match dest_file.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
@@ -221,11 +224,16 @@ pub fn export_to_file(root: &Path, media: &PhotoMedia, dest_file: &Path) -> Resu
         let dest = with_extension(dest_file, copy.format.extension(), |e| {
             copy.format.matches_extension(e)
         });
-        return replace(&dest, |out| {
+        let fill = |out: &mut File| {
             out.write_all(&copy.bytes)?;
             out.set_modified(modified)?;
             Ok(())
-        });
+        };
+        return if dest == dest_file {
+            replace(&dest, fill)
+        } else {
+            write_new(dir, file_name(&dest)?, fill)
+        };
     }
     let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("");
     let dest = if ext.is_empty() {
@@ -234,11 +242,15 @@ pub fn export_to_file(root: &Path, media: &PhotoMedia, dest_file: &Path) -> Resu
         with_extension(dest_file, ext, |e| same_format(e, ext))
     };
     let hash = hash_file(&src)?;
-    let part = write_part(dir, |out| {
+    let fill = |out: &mut File| {
         io::copy(&mut File::open(&src)?, out)?;
         out.set_modified(modified)?;
         Ok(())
-    })?;
+    };
+    if dest != dest_file {
+        return write_new(dir, file_name(&dest)?, fill).and_then(|dest| verify(dest, &hash, &src));
+    }
+    let part = write_part(dir, fill)?;
     if hash_file(&part)? != hash {
         let _ = fs::remove_file(&part);
         return Err(Error::CopyMismatch(src));
@@ -257,6 +269,13 @@ fn with_extension(dest: &Path, ext: &str, ok: impl Fn(&str) -> bool) -> PathBuf 
             PathBuf::from(name)
         }
     }
+}
+
+/// Nombre del archivo de `path`, que tiene que ser UTF-8.
+fn file_name(path: &Path) -> Result<&str> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| Error::NonUtf8Path(path.to_owned()))
 }
 
 /// Indica si dos extensiones son del mismo formato, sin distinguir caja
@@ -782,6 +801,56 @@ mod tests {
             fs::read(s.lib.root().join("Originales/a.jpg")).unwrap()
         );
         assert_eq!(nombres(&s.dest), ["a.jpg"]);
+    }
+
+    fn png(path: &Path) {
+        image::RgbaImage::from_pixel(80, 40, image::Rgba([0, 0, 255, 128]))
+            .save_with_format(path, image::ImageFormat::Png)
+            .unwrap();
+    }
+
+    #[test]
+    fn guardar_como_no_reemplaza_otro_archivo_al_anadir_la_extension() {
+        let s = setup("foto.png", png);
+        let antes = snapshot(&s);
+        fs::write(s.dest.join("vacaciones.png"), b"mio").unwrap();
+        // El diálogo no pregunta: «vacaciones» no existe.
+        let out = s
+            .lib
+            .save_photo_as(s.id, &s.dest.join("vacaciones"))
+            .unwrap();
+        assert_eq!(out, s.dest.join("vacaciones (1).png"));
+        assert_eq!(fs::read(s.dest.join("vacaciones.png")).unwrap(), b"mio");
+        assert_eq!(
+            fs::read(&out).unwrap(),
+            fs::read(s.lib.root().join("Originales/foto.png")).unwrap()
+        );
+        assert_eq!(nombres(&s.dest), ["vacaciones (1).png", "vacaciones.png"]);
+        assert_eq!(snapshot(&s), antes);
+    }
+
+    #[test]
+    fn guardar_como_una_editada_no_reemplaza_otro_al_cambiar_la_extension() {
+        let mut s = setup("captura.png", png);
+        s.lib.save_edit(s.id, geometry(180, None)).unwrap();
+        fs::write(s.dest.join("x.jpg.png"), b"mio").unwrap();
+        let out = s.lib.save_photo_as(s.id, &s.dest.join("x.jpg")).unwrap();
+        assert_eq!(out, s.dest.join("x.jpg (1).png"));
+        assert_eq!(fs::read(s.dest.join("x.jpg.png")).unwrap(), b"mio");
+        let img = image::open(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (80, 40));
+        assert_eq!(nombres(&s.dest), ["x.jpg (1).png", "x.jpg.png"]);
+    }
+
+    #[test]
+    fn guardar_como_una_editada_reemplaza_la_ruta_exacta_elegida() {
+        let mut s = setup("captura.png", png);
+        s.lib.save_edit(s.id, geometry(180, None)).unwrap();
+        fs::write(s.dest.join("x.png"), b"viejo").unwrap();
+        let out = s.lib.save_photo_as(s.id, &s.dest.join("x.png")).unwrap();
+        assert_eq!(out, s.dest.join("x.png"));
+        assert!(image::open(&out).is_ok());
+        assert_eq!(nombres(&s.dest), ["x.png"]);
     }
 
     #[test]
