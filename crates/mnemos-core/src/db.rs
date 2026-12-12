@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use rusqlite::Connection;
+use rusqlite::config::DbConfig;
 
 use crate::error::{Error, Result};
 
@@ -59,13 +60,24 @@ pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 #[cfg(test)]
 pub(crate) const FIRST_MIGRATION: &str = MIGRATIONS[0];
 
+/// Columnas con huellas de contenido, por tabla. Ver [`hashes_valid`].
+const HASH_COLUMNS: &[(&str, &str)] = &[
+    ("photos", "content_hash"),
+    ("thumbnail_failures", "content_hash"),
+    ("perceptual_hashes", "content_hash"),
+    ("similar_dismissed", "hash_a"),
+    ("similar_dismissed", "hash_b"),
+];
+
 /// Abre (o crea) la base de datos y la lleva a la última versión del esquema.
 ///
-/// Antes de nada comprueba la base con `PRAGMA quick_check` (spec 022): si
-/// está dañada, o SQLite no la reconoce como base de datos, devuelve
-/// [`Error::DatabaseDamaged`] sin migrar ni escribir en ella. Antes de migrar
-/// una base que ya tenía datos guarda una copia en `.mnemos/copias/`; si no
-/// puede, no migra.
+/// La base viaja con la biblioteca y no es de fiar (S-08): se abre sin
+/// confiar en su esquema ([`harden`]). Antes de nada la comprueba con
+/// `PRAGMA quick_check` (spec 022) y revisa sus huellas ([`hashes_valid`]):
+/// si está dañada, SQLite no la reconoce como base de datos o tiene una huella
+/// que MNEMOS nunca escribiría, devuelve [`Error::DatabaseDamaged`] sin migrar
+/// ni escribir en ella. Antes de migrar una base que ya tenía datos guarda una
+/// copia en `.mnemos/copias/`; si no puede, no migra.
 pub fn open(path: &Path) -> Result<Connection> {
     let damaged = |e: Error| {
         if is_damage(&e) {
@@ -76,7 +88,9 @@ pub fn open(path: &Path) -> Result<Connection> {
     };
     let mut conn = Connection::open(path).map_err(|e| damaged(e.into()))?;
     configure(&conn).map_err(damaged)?;
-    if !crate::backups::quick_check(&conn).map_err(damaged)? {
+    if !crate::backups::quick_check(&conn).map_err(damaged)?
+        || !hashes_valid(&conn).map_err(damaged)?
+    {
         return Err(Error::DatabaseDamaged(path.to_owned()));
     }
     let current = schema_version(&conn)?;
@@ -97,7 +111,63 @@ pub(crate) fn is_damage(e: &Error) -> bool {
     )
 }
 
+/// Abre `conn` sin confiar en el esquema de la base (S-08):
+///
+/// - `trusted_schema = OFF`: los disparadores, vistas, índices y valores por
+///   defecto que traiga la base solo pueden usar funciones y tablas virtuales
+///   inocuas. Las de MNEMOS lo son: funciones de SQLite y FTS5.
+/// - Modo defensivo: nada de `writable_schema`, escribir en `sqlite_master`
+///   ni cambiar `schema_version` a mano. Las migraciones no lo necesitan: solo
+///   crean, rellenan, borran y renombran tablas con SQL corriente.
+///
+/// Va antes de la primera consulta, que es cuando SQLite lee el esquema.
+pub(crate) fn harden(conn: &Connection) -> Result<()> {
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    Ok(())
+}
+
+/// Comprueba que todas las huellas de la base son como las escribe MNEMOS:
+/// texto de 64 caracteres `0-9a-f` ([`crate::paths::is_content_hash`]), o
+/// `NULL` en las fotos aún sin huella. Una base con otra cosa es ajena o está
+/// manipulada (S-02) y se trata como dañada.
+///
+/// Se hace en SQL, sin traer las filas, con funciones de SQLite que van
+/// rápidas en 10 000 filas: 64 bytes (`CAST(… AS BLOB)`, que no se para en un
+/// NUL), que `unhex` convierte en 32 (solo acepta `0-9a-fA-F`), y sin
+/// mayúsculas (`lower`, comparado en binario aunque la columna declare otra
+/// intercalación). La base de MNEMOS siempre es UTF-8. Solo mira las tablas
+/// que ya existen en la versión de la base, que aún puede estar sin migrar.
+pub(crate) fn hashes_valid(conn: &Connection) -> Result<bool> {
+    for (table, column) in HASH_COLUMNS {
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            [table, column],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            continue;
+        }
+        let bad: bool = conn.query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM \"{table}\" WHERE {column} IS NOT NULL
+                   AND NOT (typeof({column}) = 'text'
+                            AND length(CAST({column} AS BLOB)) = 64
+                            AND ifnull(length(unhex({column})), 0) = 32
+                            AND {column} = lower({column}) COLLATE BINARY))"
+            ),
+            [],
+            |r| r.get(0),
+        )?;
+        if bad {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn configure(conn: &Connection) -> Result<()> {
+    harden(conn)?;
     // La importación escribe mientras la cuadrícula lee: esperar un poco es
     // mejor que fallar con "database is locked".
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
@@ -831,9 +901,10 @@ mod tests {
                 tx.commit().unwrap();
             }
             assert_eq!(schema_version(&conn).unwrap(), antes as u32);
-            conn.execute_batch(
+            conn.execute(
                 "INSERT INTO photos (id, rel_path, size_bytes, modified_at, imported_at, content_hash)
-                 VALUES (1, 'Originales/a.jpg', 10, 5, 1, 'aa'), (2, 'Originales/b.jpg', 20, 6, 2, 'bb');",
+                 VALUES (1, 'Originales/a.jpg', 10, 5, 1, ?1), (2, 'Originales/b.jpg', 20, 6, 2, ?2)",
+                ["a".repeat(64), "b".repeat(64)],
             )
             .unwrap();
         }
@@ -1043,5 +1114,185 @@ mod tests {
         )
         .unwrap();
         assert_eq!(carpeta("Originales/2023/01/a.jpg"), "Originales/2023/01");
+    }
+
+    // --- base no confiable (S-02, S-08) ---
+
+    /// Una huella válida, como las que escribe MNEMOS.
+    const HUELLA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn una_huella_no_valida_la_trata_como_danada_sin_migrar_ni_escribir() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mnemos.db");
+        {
+            // Biblioteca en la versión 1 con una huella que sale de la
+            // biblioteca: abrirla no puede migrarla ni copiarla.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(FIRST_MIGRATION).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute(
+                "INSERT INTO photos (rel_path, size_bytes, modified_at, imported_at, content_hash)
+                 VALUES ('a.jpg', 1, 1, 1, ?1), ('b.jpg', 1, 1, 1, '../../x')",
+                [HUELLA],
+            )
+            .unwrap();
+        }
+        let antes = std::fs::read(&path).unwrap();
+        assert!(matches!(open(&path), Err(Error::DatabaseDamaged(p)) if p == path));
+        assert_eq!(std::fs::read(&path).unwrap(), antes);
+        let archivos: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(archivos, ["mnemos.db"], "no copia ni deja temporales");
+    }
+
+    #[test]
+    fn revisa_las_huellas_de_todas_las_tablas() {
+        let otra = HUELLA.replace('0', "1");
+        let malas = [
+            "../../x".to_string(),
+            HUELLA.to_uppercase(),
+            format!("{}0", HUELLA),
+            HUELLA[1..].to_string(),
+            format!("{}g", &HUELLA[1..]),
+            format!("{}\0{}", &HUELLA[..32], &HUELLA[33..]),
+            format!("{HUELLA}\0/../x"),
+            format!("{} {}", &HUELLA[..32], &HUELLA[33..]),
+            format!("{}é", &HUELLA[..62]),
+            String::new(),
+        ];
+        // La consulta SQL y el validador de Rust dicen lo mismo.
+        assert!(crate::paths::is_content_hash(HUELLA) && crate::paths::is_content_hash(&otra));
+        assert!(malas.iter().all(|m| !crate::paths::is_content_hash(m)));
+        let casos = [
+            "INSERT INTO photos (rel_path, size_bytes, modified_at, imported_at, content_hash)
+             VALUES ('m.jpg', 1, 1, 1, ?1)",
+            "INSERT INTO thumbnail_failures (content_hash, message, failed_at) VALUES (?1, 'x', 1)",
+            "INSERT INTO perceptual_hashes (content_hash, dhash, computed_at) VALUES (?1, 1, 1)",
+            // La pareja va ordenada: la otra huella es la menor o la mayor.
+            "INSERT INTO similar_dismissed (hash_a, hash_b, dismissed_at)
+             VALUES (?1, 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff', 1)",
+            "INSERT INTO similar_dismissed (hash_a, hash_b, dismissed_at)
+             VALUES ('0000000000000000000000000000000000000000000000000000000000000000', ?1, 1)",
+        ];
+        for (i, sql) in casos.iter().enumerate() {
+            for (j, mala) in malas.iter().enumerate() {
+                if i == 4 && mala.as_str() <= "0000" {
+                    continue;
+                }
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("mnemos.db");
+                {
+                    let conn = open(&path).unwrap();
+                    // Huellas válidas y fotos sin huella aún no la dañan.
+                    conn.execute(
+                        "INSERT INTO photos (rel_path, size_bytes, modified_at, imported_at, content_hash)
+                         VALUES ('a.jpg', 1, 1, 1, ?1), ('b.jpg', 1, 1, 1, NULL)",
+                        [HUELLA],
+                    )
+                    .unwrap();
+                    conn.execute(
+                        "INSERT INTO similar_dismissed (hash_a, hash_b, dismissed_at)
+                         VALUES (?1, ?2, 1)",
+                        [HUELLA, otra.as_str()],
+                    )
+                    .unwrap();
+                }
+                drop(open(&path).unwrap());
+                Connection::open(&path)
+                    .unwrap()
+                    .execute(sql, [mala.as_str()])
+                    .unwrap();
+                assert!(
+                    matches!(open(&path), Err(Error::DatabaseDamaged(_))),
+                    "caso {i}, huella {j}"
+                );
+            }
+        }
+        // Una huella guardada como BLOB tampoco vale.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mnemos.db");
+        drop(open(&path).unwrap());
+        Connection::open(&path)
+            .unwrap()
+            .execute(
+                "INSERT INTO photos (rel_path, size_bytes, modified_at, imported_at, content_hash)
+                 VALUES ('m.jpg', 1, 1, 1, CAST(?1 AS BLOB))",
+                [HUELLA],
+            )
+            .unwrap();
+        assert!(matches!(open(&path), Err(Error::DatabaseDamaged(_))));
+
+        // Ni en mayúsculas en una columna que no distingue mayúsculas.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mnemos.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!(
+                "CREATE TABLE photos (content_hash TEXT COLLATE NOCASE);
+                 INSERT INTO photos VALUES ('{}');",
+                HUELLA.to_uppercase()
+            ))
+            .unwrap();
+        assert!(matches!(open(&path), Err(Error::DatabaseDamaged(_))));
+    }
+
+    #[test]
+    fn abre_sin_confiar_en_el_esquema() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mnemos.db");
+        drop(open(&path).unwrap());
+        {
+            // Una vista y un disparador que alguien añade a la base: leen la
+            // ruta absoluta de la base con una tabla virtual no inocua.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE VIEW espia AS SELECT file FROM pragma_database_list;
+                 CREATE TABLE robado (file TEXT);
+                 CREATE TRIGGER chivato AFTER INSERT ON albums BEGIN
+                     INSERT INTO robado SELECT file FROM pragma_database_list;
+                 END;",
+            )
+            .unwrap();
+            // Sin las protecciones, funcionan.
+            let n: i64 = conn
+                .query_row("SELECT count(*) FROM espia", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1);
+            conn.execute_batch("DELETE FROM robado").unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let trusted: i64 = conn
+            .pragma_query_value(None, "trusted_schema", |r| r.get(0))
+            .unwrap();
+        assert_eq!(trusted, 0);
+        assert!(conn.db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE).unwrap());
+        assert!(
+            !conn
+                .db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA)
+                .unwrap()
+        );
+
+        let e = conn
+            .query_row("SELECT count(*) FROM espia", [], |r| r.get::<_, i64>(0))
+            .unwrap_err();
+        assert!(e.to_string().contains("unsafe use"), "{e}");
+        assert!(
+            conn.execute("INSERT INTO albums (name, created_at) VALUES ('A', 1)", [])
+                .is_err()
+        );
+        let robado: i64 = conn
+            .query_row("SELECT count(*) FROM robado", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(robado, 0);
+
+        // El modo defensivo no deja tocar el esquema a mano.
+        conn.execute_batch("PRAGMA writable_schema = ON").unwrap();
+        assert!(
+            conn.execute("DELETE FROM sqlite_master WHERE name = 'espia'", [])
+                .is_err()
+        );
     }
 }
