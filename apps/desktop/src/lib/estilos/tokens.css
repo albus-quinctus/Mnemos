@@ -46,6 +46,11 @@
   --visor-trazo-activo: rgb(255 255 255 / 0.5);
   --visor-sombra: rgb(0 0 0 / 0.5);
   --visor-velo: rgb(0 0 0 / 0.55);
+  --visor-sombra-menu: rgb(0 0 0 / 0.4);
+  --visor-pista: rgb(255 255 255 / 0.15);
+  --visor-flotante: rgba(20, 20, 24, 0.88);
+  --visor-texto-sobre-foto: #fff;
+  --visor-favorita: #ffd45c;
   /* Recorte del editor: marco, máscara, guías y tiradores sobre la foto. */
   --visor-recorte-marco: rgb(255 255 255 / 0.95);
   --visor-recorte-mascara: rgb(0 0 0 / 0.62);

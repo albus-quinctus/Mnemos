@@ -47,9 +47,10 @@ describe("estilos del visor", () => {
   });
 });
 
-// El editor y las etiquetas de la foto se abren sobre el visor: solo usan sus
-// tokens, sin colores fijos, para que cambien todos a la vez.
+// El visor, y el editor y las etiquetas de la foto que se abren sobre él, solo
+// usan los tokens del visor, sin colores fijos, para que cambien todos a la vez.
 describe.each([
+  ["Visor.svelte", "./Visor.svelte"],
   ["Editor.svelte", "../editor/Editor.svelte"],
   ["EtiquetasFoto.svelte", "../etiquetas/EtiquetasFoto.svelte"],
 ])("estilos de %s", (nombre, ruta) => {
