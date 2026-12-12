@@ -125,12 +125,49 @@ pub fn orientation(path: &Path) -> Option<u16> {
 
 /// Orientación EXIF de un contenedor que entiende `kamadak-exif`.
 pub(crate) fn orientation_from_container(reader: &mut (impl BufRead + Seek)) -> Option<u16> {
-    let exif = read_exif(reader)?;
+    orientation_of_exif(&read_exif(reader)?)
+}
+
+/// Orientación (1 a 8) de un EXIF ya leído.
+fn orientation_of_exif(exif: &exif::Exif) -> Option<u16> {
     let value = exif
         .get_field(exif::Tag::Orientation, exif::In::PRIMARY)?
         .value
         .get_uint(0)?;
     u16::try_from(value).ok().filter(|v| (1..=8).contains(v))
+}
+
+/// Orientación, fecha de captura y cámara del EXIF de una foto, leídos de una
+/// sola vez. Cada campo vale lo mismo que [`orientation`], [`capture_time`] y
+/// [`camera_info`] por separado, pero el archivo se abre (con
+/// [`open_regular`]) y su EXIF se interpreta una sola vez. No sirve para los
+/// vídeos, cuya fecha y cámara salen del contenedor.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ExifSummary {
+    pub orientation: Option<u16>,
+    pub capture_time: Option<CaptureTime>,
+    pub camera: Option<CameraInfo>,
+}
+
+/// Lee el [`ExifSummary`] de la foto `path`. Solo da error si el archivo no
+/// se puede abrir o no es un archivo normal; sin EXIF legible, todos los
+/// campos faltan. Solo lee el archivo.
+pub fn exif_summary(path: &Path) -> std::io::Result<ExifSummary> {
+    let file = open_regular(path)?;
+    let summary = match read_exif(&mut BufReader::new(file)) {
+        Some(exif) => ExifSummary {
+            orientation: orientation_of_exif(&exif),
+            capture_time: capture::capture_time_of_exif(&exif),
+            camera: camera::camera_info_of_exif(&exif),
+        },
+        None => ExifSummary::default(),
+    };
+    Ok(ExifSummary {
+        orientation: summary
+            .orientation
+            .or_else(|| is_raw(path).then(|| raw::raw_orientation(path)).flatten()),
+        ..summary
+    })
 }
 
 /// EXIF de un contenedor que entiende `kamadak-exif` (JPEG, TIFF y los RAW
@@ -245,6 +282,30 @@ mod tests {
         let roto = fixture("exif-roto.jpg");
         let corte = roto.windows(4).position(|w| w == b"Exif").unwrap() + 8;
         assert!(read_exif(&mut std::io::Cursor::new(&roto[..corte])).is_none());
+    }
+
+    #[test]
+    fn el_resumen_del_exif_coincide_con_cada_lector() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        let mut fotos = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if !is_supported_image(&path) {
+                continue;
+            }
+            fotos += 1;
+            let summary = exif_summary(&path).unwrap();
+            assert_eq!(summary.orientation, orientation(&path), "{path:?}");
+            assert_eq!(summary.capture_time, capture_time(&path), "{path:?}");
+            assert_eq!(summary.camera, camera_info(&path), "{path:?}");
+        }
+        assert!(fotos >= 6, "{fotos}");
+        // Sin archivo, error; sin EXIF, todo vacío.
+        assert!(exif_summary(&dir.join("no_existe.jpg")).is_err());
+        assert_eq!(
+            exif_summary(&dir.join("degradado.png")).unwrap(),
+            ExifSummary::default()
+        );
     }
 
     #[test]
