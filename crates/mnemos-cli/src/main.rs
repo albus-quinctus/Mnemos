@@ -7,7 +7,8 @@ use std::borrow::Cow;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use mnemos_core::duplicates::MAX_GROUPS_PAGE;
@@ -225,13 +226,14 @@ fn print_duplicates(lib: &Library) -> Result<bool> {
     }
 }
 
-/// Comprueba los originales (spec 022). Solo lee: no repara nada.
 /// `mnemos parecidas`: calcula las huellas que faltan y lista los grupos.
+/// `Ctrl+C` detiene el cálculo y deja guardadas las huellas hechas.
 fn similar(root: &str, max_distance: u32) -> Result<bool> {
     let lib = abrir(root)?;
     let terminal = io::stderr().is_terminal();
     let mut last: Option<Instant> = None;
-    let report = lib.compute_perceptual_hashes(&AtomicBool::new(false), |p| {
+    let ctrl_c = CtrlC::install();
+    let report = lib.compute_perceptual_hashes(ctrl_c.cancel(), |p| {
         if !terminal
             || p.total == 0
             || last.is_some_and(|t| t.elapsed() < Duration::from_millis(200))
@@ -241,8 +243,13 @@ fn similar(root: &str, max_distance: u32) -> Result<bool> {
         last = Some(Instant::now());
         eprint!("\rPreparando la comparación: {} de {}", p.done, p.total);
     })?;
+    drop(ctrl_c);
     if terminal && last.is_some() {
         eprintln!();
+    }
+    if report.cancelled {
+        eprintln!("Comparación detenida. Vuelve a lanzar la orden para continuar.");
+        return Ok(false);
     }
     if report.failed > 0 {
         eprintln!(
@@ -311,6 +318,7 @@ fn similar(root: &str, max_distance: u32) -> Result<bool> {
     }
 }
 
+/// Comprueba los originales (spec 022). Solo lee: no repara nada.
 fn verify(root: &str, restart: bool) -> Result<bool> {
     let mut lib = abrir(root)?;
     match lib.verify_status()? {
@@ -323,16 +331,14 @@ fn verify(root: &str, restart: bool) -> Result<bool> {
         }
         _ => {}
     }
-    // Sin una señal que lo active (ver nota en la spec), `cancel` queda en
-    // falso; la comprobación guarda lo hecho foto a foto, así que cortarla
-    // por la fuerza tampoco pierde nada.
-    let cancel = AtomicBool::new(false);
+    let ctrl_c = CtrlC::install();
     let mut line = ProgressLine::new();
     let mut total = None;
-    let report = lib.verify(VerifyOptions { restart }, &cancel, |p| {
+    let report = lib.verify(VerifyOptions { restart }, ctrl_c.cancel(), |p| {
         total = Some(p.total);
         line.show(p);
     })?;
+    drop(ctrl_c);
     line.finish();
     let total = match total {
         Some(t) => t,
@@ -349,15 +355,16 @@ fn verify(root: &str, restart: bool) -> Result<bool> {
 /// trabajo falló.
 fn places(root: &str) -> Result<bool> {
     let mut lib = abrir(root)?;
-    let cancel = AtomicBool::new(false);
+    let ctrl_c = CtrlC::install();
     let mut line = ProgressLine::new();
-    let run = lib.run_place_jobs(&cancel, |p: JobProgress| {
+    let run = lib.run_place_jobs(ctrl_c.cancel(), |p: JobProgress| {
         line.show_text(&format!(
             "Lugares: {} de {}",
             group_thousands(p.done),
             group_thousands(p.total)
         ));
     })?;
+    drop(ctrl_c);
     line.finish();
     let conn = lib.connection();
     let with_place: u64 = conn
@@ -385,6 +392,59 @@ fn places(root: &str) -> Result<bool> {
             );
             Ok(false)
         }
+    }
+}
+
+/// Atiende `Ctrl+C` mientras dura una tarea larga que se puede cancelar
+/// (decisión 005).
+///
+/// El primer `Ctrl+C` activa [`CtrlC::cancel`]: la tarea para tras la foto o
+/// el bloque en curso, con lo hecho guardado, y la orden imprime el aviso y
+/// el resumen parcial. Con el indicador ya activo, el siguiente `Ctrl+C` sale
+/// en el acto con código 130, por si la tarea está atascada en una lectura.
+///
+/// Al soltarlo, el indicador queda activo: pasada la tarea, `Ctrl+C` vuelve a
+/// salir en el acto, como sin manejador. Por eso se instala una sola vez por
+/// proceso: la tarea de un segundo `CtrlC` ya no se podría detener limpia.
+struct CtrlC {
+    cancel: Arc<AtomicBool>,
+}
+
+impl CtrlC {
+    /// Código de salida del segundo `Ctrl+C` (128 + `SIGINT`), el habitual
+    /// de un proceso cortado con `Ctrl+C`.
+    const EXIT_CODE: i32 = 130;
+
+    fn install() -> Self {
+        use signal_hook::consts::SIGINT;
+        use signal_hook::flag;
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        // Los manejadores corren en el orden en que se registran: el de salir
+        // va primero para que mire el indicador antes de que el segundo lo
+        // active, y así el primer `Ctrl+C` no sale. El segundo registro solo
+        // añade una entrada a la tabla del primero: no falla si este no falló.
+        let installed =
+            flag::register_conditional_shutdown(SIGINT, Self::EXIT_CODE, Arc::clone(&cancel))
+                .and_then(|_| flag::register(SIGINT, Arc::clone(&cancel)));
+        if let Err(err) = installed {
+            eprintln!(
+                "Aviso: Ctrl+C cortará la orden sin el resumen ({}). Lo hecho queda guardado.",
+                mostrar(&err.to_string())
+            );
+        }
+        Self { cancel }
+    }
+
+    /// Indicador que mira la tarea entre foto y foto.
+    fn cancel(&self) -> &AtomicBool {
+        &self.cancel
+    }
+}
+
+impl Drop for CtrlC {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::SeqCst);
     }
 }
 
@@ -776,6 +836,67 @@ fn mostrar(s: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Las pruebas de `Ctrl+C` mandan `SIGINT` a su propio proceso: corren en
+    /// un proceso hijo (este mismo ejecutable de pruebas) para que el segundo
+    /// `Ctrl+C`, que sale con 130, no corte las demás pruebas. La variable
+    /// dice al hijo qué hacer.
+    #[cfg(unix)]
+    const CTRL_C_HIJO: &str = "MNEMOS_PRUEBA_CTRL_C";
+
+    /// Parte del hijo. Sin la variable no hace nada.
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_hijo() {
+        use signal_hook::consts::SIGINT;
+        use signal_hook::low_level::raise;
+
+        let Some(modo) = std::env::var_os(CTRL_C_HIJO) else {
+            return;
+        };
+        let ctrl_c = CtrlC::install();
+        assert!(!ctrl_c.cancel().load(Ordering::SeqCst));
+        if modo == "tras-la-tarea" {
+            drop(ctrl_c);
+        } else {
+            // `raise` atiende la señal antes de volver.
+            raise(SIGINT).unwrap();
+            assert!(ctrl_c.cancel().load(Ordering::SeqCst));
+            println!("primer Ctrl+C: tarea cancelada");
+            io::stdout().flush().unwrap();
+        }
+        raise(SIGINT).unwrap();
+        panic!("Ctrl+C no ha salido");
+    }
+
+    #[cfg(unix)]
+    fn ctrl_c_en_un_hijo(modo: &str) -> std::process::Output {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::ctrl_c_hijo", "--nocapture"])
+            .env(CTRL_C_HIJO, modo)
+            .output()
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn el_primer_ctrl_c_cancela_y_el_segundo_sale_con_130() {
+        let o = ctrl_c_en_un_hijo("dos-veces");
+        let out = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(out.contains("primer Ctrl+C: tarea cancelada"), "{out}{err}");
+        assert_eq!(o.status.code(), Some(CtrlC::EXIT_CODE), "{out}{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pasada_la_tarea_ctrl_c_sale_con_130() {
+        let o = ctrl_c_en_un_hijo("tras-la-tarea");
+        let out = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!out.contains("primer Ctrl+C"), "{out}{err}");
+        assert_eq!(o.status.code(), Some(CtrlC::EXIT_CODE), "{out}{err}");
+    }
 
     #[test]
     fn los_caracteres_de_control_salen_escapados() {

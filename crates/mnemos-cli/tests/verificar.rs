@@ -108,6 +108,94 @@ mod verificar {
         assert!(out(&o).contains("Originales/a.png"));
     }
 
+    /// Biblioteca con muchas fotos de 128 KB: la comprobación dura unos
+    /// 200 ms en un equipo de desarrollo, cien veces lo que tarda en llegar
+    /// la señal.
+    #[cfg(unix)]
+    fn big_library() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::create(dir.path()).unwrap();
+        let padding = vec![0_u8; 128 * 1024];
+        for i in 0..1_500 {
+            let mut salt = i.to_string().into_bytes();
+            salt.extend_from_slice(&padding);
+            write_png(&dir.path().join(format!("Originales/{i}.png")), &salt);
+        }
+        lib.index().unwrap();
+        dir
+    }
+
+    /// Lanza `mnemos verificar` y le manda `SIGINT` en cuanto empieza la
+    /// vuelta.
+    #[cfg(unix)]
+    fn verificar_con_ctrl_c(dir: &Path) -> Output {
+        use std::process::Stdio;
+        use std::time::{Duration, Instant};
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_mnemos"))
+            .args(["verificar", dir.to_str().unwrap()])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // La orden instala el manejador antes de empezar la vuelta, y la
+        // vuelta escribe este archivo al empezar: si existe, `SIGINT` ya no
+        // mata el proceso.
+        let round = dir.join(".mnemos/comprobacion.json");
+        let start = Instant::now();
+        while !round.exists() {
+            assert!(child.try_wait().unwrap().is_none(), "terminó sin empezar");
+            assert!(start.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let kill = Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(kill.success());
+        child.wait_with_output().unwrap()
+    }
+
+    /// `Ctrl+C` a mitad (decisión 005): para limpio con el aviso y código 1,
+    /// y la vuelta siguiente continúa con lo que faltaba.
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_detiene_y_guarda_lo_hecho() {
+        const INTENTOS: u32 = 3;
+        for intento in 1..=INTENTOS {
+            let dir = big_library();
+            let o = verificar_con_ctrl_c(dir.path());
+            match o.status.code() {
+                Some(1) => {}
+                // En un equipo muy cargado la señal puede llegar con la
+                // comprobación ya terminada (0) o imprimiendo el resumen
+                // (130, como un segundo `Ctrl+C`): no prueba nada, se repite.
+                Some(0 | 130) if intento < INTENTOS => {
+                    eprintln!("Intento {intento}: la señal llegó tarde; se repite.");
+                    continue;
+                }
+                _ => panic!("{:?}\n{}{}", o.status, out(&o), err(&o)),
+            }
+            assert!(
+                err(&o).contains("Comprobación detenida. Vuelve a lanzar la orden para continuar."),
+                "{}",
+                err(&o)
+            );
+            assert!(!out(&o).contains("Todo en orden"), "{}", out(&o));
+
+            // Lo hecho queda guardado y la vuelta sigue donde se quedó.
+            let o = verificar(dir.path(), &[]);
+            assert!(err(&o).contains("Continuando"), "{}", err(&o));
+            assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+            assert!(
+                out(&o).contains("Todo en orden: 1 500 fotos comprobadas."),
+                "{}",
+                out(&o)
+            );
+            return;
+        }
+    }
+
     #[test]
     fn uso_incorrecto() {
         let dir = library();

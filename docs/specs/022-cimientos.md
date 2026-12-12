@@ -237,7 +237,10 @@ describen en «Casos límite».
 #### Línea de órdenes
 `mnemos verificar <biblioteca>`: progreso en una línea y, al final, un resumen
 con las tres listas (rutas relativas). Código de salida distinto de cero si
-hay dañados o que faltan. `Ctrl+C` cancela y deja lo hecho guardado.
+hay dañados o que faltan. `Ctrl+C` cancela y deja lo hecho guardado: para tras
+la foto o el bloque en curso, imprime «Comprobación detenida. Vuelve a lanzar
+la orden para continuar.» y el resumen parcial, y sale con código 1. Un
+segundo `Ctrl+C` sale en el acto con código 130 (decisión 005).
 
 #### Ajustes
 - En la sección «Biblioteca», grupo «Comprobar biblioteca»: «Lee todas las
@@ -375,9 +378,9 @@ Comprobar
 10. [x] Línea de órdenes: `mnemos verificar` con progreso y resumen.
        (hecha: `verificar <biblioteca> [--de-nuevo]`, progreso en una línea en
        terminal, resumen con las tres listas (20 rutas como mucho), código 1
-       con dañados, que faltan o errores. Sin `Ctrl+C` propio: no hay manejo
-       de señales ni crate disponible sin red; la vuelta se guarda foto a
-       foto y se retoma al relanzar)
+       con dañados, que faltan o errores. `Ctrl+C` con `signal-hook`
+       (decisión 005): el primero para limpio con el aviso, el resumen
+       parcial y código 1; el segundo sale con 130)
 
 Interfaz
 11. [ ] Diseño: capturas en claro y oscuro para aprobar. (Hechas, `capturas/022-*.png`;
