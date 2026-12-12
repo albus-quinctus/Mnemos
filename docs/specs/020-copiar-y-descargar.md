@@ -114,6 +114,10 @@ de la spec 017. Lo único nuevo de verdad es el portapapeles.
 - «Mostrar en la carpeta»: comando `mostrar_en_carpeta(ruta)` como
   `abrir_con_otra_aplicacion` de la spec 019 (`xdg-open` de la carpeta en
   Linux, `explorer /select,` en Windows, `open -R` en macOS).
+  En Windows el argumento va tal cual (`raw_arg`) como `/select,"<ruta>"`
+  (y `"<carpeta>"` al abrir un lote): con el entrecomillado de std,
+  `explorer` no entendía rutas con espacios ni comas. Una ruta con `"` o
+  caracteres de control se rechaza.
 
 ## Casos límite
 - **Linux, el portapapeles vive con la app:** en Wayland y X11 la imagen la
