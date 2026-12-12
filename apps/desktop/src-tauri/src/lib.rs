@@ -22,6 +22,7 @@ mod papelera;
 mod parecidas;
 mod pilas;
 mod portatil;
+mod tiempos;
 mod videos;
 
 use std::path::{Path, PathBuf};
@@ -65,6 +66,7 @@ fn abrir_biblioteca(
     estado: State<'_, OpenLibrary>,
     miniaturas: State<'_, Thumbnails>,
 ) -> Result<LibraryInfo, String> {
+    let reloj = tiempos::empezar();
     let ruta = PathBuf::from(ruta);
     if ruta.join(".mnemos").is_dir() && !portatil::se_puede_escribir(&ruta) {
         return Err(format!(
@@ -78,7 +80,9 @@ fn abrir_biblioteca(
     if let Err(err) = lib.daily_backup() {
         eprintln!("No se pudo guardar la copia diaria de la base: {err}");
     }
-    adoptar(lib, &app, &estado, &miniaturas)
+    let info = adoptar(lib, &app, &estado, &miniaturas)?;
+    tiempos::biblioteca_abierta(reloj);
+    Ok(info)
 }
 
 /// Lo que recibe la interfaz cuando la base está dañada: la pantalla de base
@@ -100,8 +104,11 @@ fn crear_biblioteca(
     estado: State<'_, OpenLibrary>,
     miniaturas: State<'_, Thumbnails>,
 ) -> Result<LibraryInfo, String> {
+    let reloj = tiempos::empezar();
     let lib = Library::create(&PathBuf::from(ruta)).map_err(|e| e.to_string())?;
-    adoptar(lib, &app, &estado, &miniaturas)
+    let info = adoptar(lib, &app, &estado, &miniaturas)?;
+    tiempos::biblioteca_abierta(reloj);
+    Ok(info)
 }
 
 /// Ruta de la última biblioteca abierta, si se recuerda. En modo portátil,
@@ -223,10 +230,16 @@ fn guardar_diapositivas(
 }
 
 /// Arranca la cola de miniaturas y le pasa en segundo plano las que faltan:
-/// buscarlas obliga a mirar el disco foto a foto.
+/// buscarlas obliga a mirar el disco foto a foto. Con el registro de tiempos
+/// (spec 030), el mismo hilo se queda después contando las que se hacen.
 fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Result<(), String> {
     let emitter = app.clone();
+    let recuento = tiempos::Recuento::nuevo().map(Arc::new);
+    let contador = recuento.clone();
     let queue = ThumbnailQueue::start(root, DEFAULT_WORKERS, move |event| {
+        if let Some(contador) = &contador {
+            contador.contar(&event);
+        }
         let _ = emitter.emit("miniaturas", event);
     })
     .map(Arc::new)
@@ -234,12 +247,22 @@ fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Re
     *lock(&miniaturas.0) = Some(Arc::clone(&queue));
     let root = root.to_owned();
     std::thread::spawn(move || {
+        let reloj = tiempos::empezar();
         match Library::open(&root).and_then(|lib| lib.pending_thumbnails()) {
-            Ok(jobs) => queue.push(jobs),
+            Ok(jobs) => {
+                tiempos::por_hacer(reloj, jobs.len());
+                queue.push(jobs);
+            }
             Err(e) => eprintln!("no se pudieron buscar las miniaturas que faltan: {e}"),
         }
         // Si entretanto se abrió otra biblioteca, esta es la última referencia
-        // y la cola se para aquí.
+        // y la cola se para aquí. La vigilancia solo guarda una referencia
+        // débil, para no retenerla.
+        let cola = Arc::downgrade(&queue);
+        drop(queue);
+        if let Some(recuento) = recuento {
+            tiempos::vigilar_cola(&recuento, &cola);
+        }
     });
     Ok(())
 }
@@ -344,7 +367,10 @@ fn fotos(
     limite: u32,
     estado: State<'_, OpenLibrary>,
 ) -> Result<TimelinePage, String> {
-    with_library(&estado, |lib| lib.timeline_page(despues, limite))
+    let reloj = tiempos::empezar();
+    let pagina = with_library(&estado, |lib| lib.timeline_page(despues, limite))?;
+    tiempos::pagina_servida(reloj, pagina.photos.len());
+    Ok(pagina)
 }
 
 /// Meses con resultados para `texto` y cuántos tiene cada uno (spec 003).
@@ -368,9 +394,12 @@ fn buscar_fotos(
     limite: u32,
     estado: State<'_, OpenLibrary>,
 ) -> Result<TimelinePage, String> {
+    let reloj = tiempos::empezar();
     let mut consulta = SearchQuery::parse(&texto);
     consulta.filters = filtros.unwrap_or_default();
-    with_library(&estado, |lib| lib.search_page(&consulta, despues, limite))
+    let pagina = with_library(&estado, |lib| lib.search_page(&consulta, despues, limite))?;
+    tiempos::pagina_servida(reloj, pagina.photos.len());
+    Ok(pagina)
 }
 
 /// Detalles de una foto para el panel del visor.
@@ -752,6 +781,7 @@ fn crear_ventana(app: &AppHandle, raiz: Option<&Path>) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    tiempos::marcar_arranque();
     // Antes que nada: puede volver a ejecutar la app con otro entorno.
     #[cfg(target_os = "linux")]
     entorno_linux::preparar();
@@ -882,7 +912,9 @@ pub fn run() {
             filtros::opciones_filtros,
             carpetas::arbol_carpetas,
             diapositivas::diapositivas,
-            diapositivas::diapositivas_busqueda
+            diapositivas::diapositivas_busqueda,
+            tiempos::registro_tiempos,
+            tiempos::anotar_tiempo
         ])
         .build(tauri::generate_context!())
         .expect("no se pudo iniciar MNEMOS")
