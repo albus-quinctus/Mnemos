@@ -24,7 +24,7 @@ parte.
   MNEMOS tiempos     980 ms · primera cuadrícula con miniaturas pintadas: 24 miniaturas (568 ms desde la apertura)
   MNEMOS tiempos    1203 ms · miniaturas: 3012 por hacer (buscarlas: 760 ms)
   MNEMOS tiempos    7310 ms · visor: Originales/2024/07/IMG_0001.CR2 (RAW) nítida en 850 ms
-  MNEMOS tiempos   61203 ms · miniaturas: 118 en el último minuto (118 hechas, 0 fallidas, 2894 en cola)
+  MNEMOS tiempos   61203 ms · miniaturas: 118 en el último minuto (118 hechas, 0 fallidas, 2894 por hacer)
   MNEMOS tiempos 1530000 ms · miniaturas: cola vacía, 3012 en 1529 s (118 por minuto)
   ```
 
@@ -43,9 +43,15 @@ parte.
   pasar a otra) hasta que carga la imagen completa, y lo manda con el id. El
   núcleo escribe la ruta **relativa a la biblioteca** y si es RAW. Las vecinas
   ya vienen precargadas: sus tiempos son casi cero. Los vídeos no se miden.
+  Los caracteres de control y los de dirección del texto (U+202A–202E,
+  U+2066–2069, U+200E/F, U+061C) de la ruta salen escapados (`\u{1b}`,
+  `\u{202e}`): un nombre de archivo no puede manipular la terminal (como S-10
+  en la CLI).
 - **Miniaturas de la cola**: cuántas quedan por hacer al abrir; cada minuto
-  con trabajo, cuántas se han hecho en ese minuto; y al vaciarse la cola, el
-  total y la media por minuto.
+  con trabajo, cuántas se han hecho en ese minuto y cuántas quedan por hacer
+  (en cola o en curso); y al vaciarse la cola, el total y la media por minuto.
+  «Cola vacía» es exacto: `ThumbnailQueue::unfinished` cuenta también los
+  trabajos en curso, y uno deja de contar después de avisar de su evento.
 - La interfaz pregunta una sola vez si el registro está activo (comando
   `registro_tiempos`) y guarda la respuesta.
 
@@ -63,6 +69,10 @@ parte.
       vitest).
 - [x] Las líneas llevan milisegundos y la ruta relativa, nunca absoluta
       (pruebas del formato en Rust).
+- [x] La ruta del visor sale con los caracteres de control y bidi escapados
+      (prueba con ESC y con U+202E).
+- [x] «Cola vacía» solo se escribe sin trabajos en cola ni en curso (prueba
+      de `unfinished` en `mnemos-core` y de la vigilancia en Tauri).
 - [x] Nada se escribe en la biblioteca, en otro archivo ni en la red.
 - [ ] Medido en un equipo real siguiendo `docs/guias/medir-en-el-equipo-real.md`.
 - [x] Los originales no se modifican: el registro solo lee la base.
