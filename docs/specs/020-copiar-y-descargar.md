@@ -117,7 +117,9 @@ de la spec 017. Lo único nuevo de verdad es el portapapeles.
   En Windows el argumento va tal cual (`raw_arg`) como `/select,"<ruta>"`
   (y `"<carpeta>"` al abrir un lote): con el entrecomillado de std,
   `explorer` no entendía rutas con espacios ni comas. Una ruta con `"` o
-  caracteres de control se rechaza.
+  caracteres de control se rechaza, y las barras invertidas del final se
+  duplican para no escapar la comilla de cierre (`"E:\\"`). En Linux,
+  `xdg-open` se lanza sin el entorno de la AppImage, como en la spec 019.
 
 ## Casos límite
 - **Linux, el portapapeles vive con la app:** en Wayland y X11 la imagen la
