@@ -34,30 +34,99 @@ const MAX_NOMBRES: u32 = 1000;
 /// solo puede ser lo que ha escrito este proceso. Mientras la app está
 /// abierta los clips siguen ahí para el reproductor externo. Si la app muere
 /// sin cerrarse, la carpeta se queda en la temporal del sistema.
+///
+/// Antes de cada clip se comprueba que sigue siendo la misma carpeta. Si un
+/// limpiador de la temporal (systemd-tmpfiles, macOS) la ha borrado, se crea
+/// otra igual de segura, con otro nombre aleatorio. Si en su sitio hay un
+/// enlace u otra carpeta, se rechaza y no se escribe nada.
 #[derive(Default)]
-pub struct ClipsTemporales(Mutex<Option<TempDir>>);
+pub struct ClipsTemporales(Mutex<Option<Carpeta>>);
 
 impl ClipsTemporales {
-    /// La carpeta, creada la primera vez que se pide.
+    /// La carpeta, creada la primera vez que se pide y otra vez si la han
+    /// borrado.
     fn carpeta(&self) -> io::Result<PathBuf> {
+        self.carpeta_en(&std::env::temp_dir())
+    }
+
+    fn carpeta_en(&self, base: &Path) -> io::Result<PathBuf> {
         let mut carpeta = lock(&self.0);
-        if let Some(dir) = carpeta.as_ref() {
-            return Ok(dir.path().to_path_buf());
+        if let Some(actual) = carpeta.as_ref() {
+            match actual.comprobar() {
+                Ok(()) => return Ok(actual.dir.path().to_path_buf()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    // Ya no existe: se suelta sin intentar borrarla, por si
+                    // alguien ocupa su nombre después.
+                    if let Some(vieja) = carpeta.take() {
+                        let _ = vieja.dir.keep();
+                    }
+                }
+                Err(e) => return Err(e),
+            }
         }
-        let dir = crear_carpeta(&std::env::temp_dir())?;
-        let ruta = dir.path().to_path_buf();
-        *carpeta = Some(dir);
+        let nueva = Carpeta::crear(base)?;
+        let ruta = nueva.dir.path().to_path_buf();
+        *carpeta = Some(nueva);
         Ok(ruta)
     }
 
-    /// Borra la carpeta y los clips. Se llama al cerrar la app.
+    /// Borra la carpeta y los clips. Se llama al cerrar la app. Si ya no es
+    /// la carpeta que creó la app (un enlace, otra carpeta), no la toca.
     pub fn limpiar(&self) {
-        if let Some(dir) = lock(&self.0).take() {
-            // En Windows falla si el reproductor aún tiene el clip abierto:
-            // entonces se queda en la temporal del sistema.
-            let _ = dir.close();
+        if let Some(carpeta) = lock(&self.0).take() {
+            if carpeta.comprobar().is_ok() {
+                // En Windows falla si el reproductor aún tiene el clip
+                // abierto: entonces se queda en la temporal del sistema.
+                let _ = carpeta.dir.close();
+            } else {
+                let _ = carpeta.dir.keep();
+            }
         }
     }
+}
+
+/// La carpeta de los clips y, en Unix, lo que la identifica (dispositivo,
+/// inodo y dueño) tal como era al crearla.
+struct Carpeta {
+    dir: TempDir,
+    #[cfg(unix)]
+    identidad: (u64, u64, u32),
+}
+
+impl Carpeta {
+    fn crear(base: &Path) -> io::Result<Self> {
+        let dir = crear_carpeta(base)?;
+        #[cfg(unix)]
+        let identidad = identidad(&fs::symlink_metadata(dir.path())?);
+        Ok(Self {
+            dir,
+            #[cfg(unix)]
+            identidad,
+        })
+    }
+
+    /// Comprueba, sin seguir enlaces, que la carpeta sigue ahí, que es una
+    /// carpeta y (en Unix) que es la misma que se creó, del mismo dueño y
+    /// con permisos 0700. Si ha desaparecido, el error es `NotFound`.
+    fn comprobar(&self) -> io::Result<()> {
+        let meta = fs::symlink_metadata(self.dir.path())?;
+        if !meta.is_dir() {
+            return Err(io::Error::other("la carpeta temporal no es una carpeta"));
+        }
+        #[cfg(unix)]
+        if identidad(&meta) != self.identidad {
+            return Err(io::Error::other(
+                "la carpeta temporal ha sido sustituida por otra",
+            ));
+        }
+        asegurar_privada(self.dir.path())
+    }
+}
+
+#[cfg(unix)]
+fn identidad(meta: &fs::Metadata) -> (u64, u64, u32) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino(), meta.uid())
 }
 
 /// Crea dentro de `base` una carpeta nueva con nombre aleatorio (nunca
@@ -455,6 +524,88 @@ mod tests {
         let enlace = dir.path().join("enlace");
         std::os::unix::fs::symlink(&abierta, &enlace).unwrap();
         assert!(asegurar_privada(&enlace).is_err());
+    }
+
+    /// Un limpiador de la temporal (systemd-tmpfiles, macOS) borra la
+    /// carpeta con la app abierta: el clip siguiente la vuelve a crear, nueva,
+    /// privada y vacía.
+    #[test]
+    fn si_borran_la_carpeta_el_clip_siguiente_la_recrea() {
+        let (dir, ruta, clip, _) = foto_con_clip(b"mp42");
+        let base = dir.path().join("tmp");
+        fs::create_dir(&base).unwrap();
+        let clips = ClipsTemporales::default();
+        let primera = clips.carpeta_en(&base).unwrap();
+        escribir_clip(&ruta, 700, 5000, &primera, 1).unwrap();
+        fs::remove_dir_all(&primera).unwrap();
+
+        let segunda = clips.carpeta_en(&base).unwrap();
+        assert!(fs::symlink_metadata(&segunda).unwrap().is_dir());
+        #[cfg(unix)]
+        assert_eq!(permisos(&segunda), 0o700);
+        let destino = escribir_clip(&ruta, 700, 5000, &segunda, 2).unwrap();
+        assert_eq!(fs::read(&destino).unwrap(), clip);
+        assert_eq!(clips.carpeta_en(&base).unwrap(), segunda);
+        clips.limpiar();
+        assert!(!segunda.exists());
+        assert!(!primera.exists());
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+    }
+
+    /// Si alguien cambia la carpeta por un enlace (o por otra suya), no se
+    /// sigue ni se escribe nada: el clip falla. Al cerrar no se toca lo
+    /// ajeno.
+    #[cfg(unix)]
+    #[test]
+    fn si_cambian_la_carpeta_por_un_enlace_se_rechaza() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, ruta, _, _) = foto_con_clip(b"mp42");
+        let base = dir.path().join("tmp");
+        fs::create_dir(&base).unwrap();
+        let destino_enlace = dir.path().join("ajena");
+        fs::create_dir(&destino_enlace).unwrap();
+        fs::set_permissions(&destino_enlace, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(destino_enlace.join("suyo.txt"), b"intacto").unwrap();
+        let clips = ClipsTemporales::default();
+        let carpeta = clips.carpeta_en(&base).unwrap();
+        escribir_clip(&ruta, 700, 5000, &carpeta, 1).unwrap();
+        fs::remove_dir_all(&carpeta).unwrap();
+        std::os::unix::fs::symlink(&destino_enlace, &carpeta).unwrap();
+
+        assert!(clips.carpeta_en(&base).is_err());
+        assert!(clips.carpeta_en(&base).is_err());
+        clips.limpiar();
+        assert!(fs::symlink_metadata(&carpeta).unwrap().is_symlink());
+        assert_eq!(fs::read_dir(&destino_enlace).unwrap().count(), 1);
+        assert_eq!(
+            fs::read(destino_enlace.join("suyo.txt")).unwrap(),
+            b"intacto"
+        );
+    }
+
+    /// Lo mismo si en su sitio aparece otra carpeta, aunque sea privada: no
+    /// es la que creó la app (otro inodo, quizá otro dueño).
+    #[cfg(unix)]
+    #[test]
+    fn si_cambian_la_carpeta_por_otra_se_rechaza() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, ruta, _, _) = foto_con_clip(b"mp42");
+        let base = dir.path().join("tmp");
+        fs::create_dir(&base).unwrap();
+        let clips = ClipsTemporales::default();
+        let carpeta = clips.carpeta_en(&base).unwrap();
+        escribir_clip(&ruta, 700, 5000, &carpeta, 1).unwrap();
+        // La otra se crea mientras la primera existe: otro inodo seguro.
+        let otra = dir.path().join("otra");
+        fs::create_dir(&otra).unwrap();
+        fs::set_permissions(&otra, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(otra.join("suyo.txt"), b"intacto").unwrap();
+        fs::remove_dir_all(&carpeta).unwrap();
+        fs::rename(&otra, &carpeta).unwrap();
+
+        assert!(clips.carpeta_en(&base).is_err());
+        clips.limpiar();
+        assert_eq!(fs::read(carpeta.join("suyo.txt")).unwrap(), b"intacto");
     }
 
     #[test]
