@@ -357,7 +357,7 @@ fn webp_packet(reader: &mut (impl BufRead + Seek)) -> Option<Vec<u8>> {
 
 /// Etiqueta 700 del primer IFD de un TIFF, DNG o RAW con cabecera TIFF.
 fn tiff_packet(reader: &mut (impl BufRead + Seek)) -> Option<Vec<u8>> {
-    let exif = exif::Reader::new().read_from_container(reader).ok()?;
+    let exif = crate::read_exif(reader)?;
     let field = exif.get_field(Tag(Context::Tiff, TIFF_XMP_TAG), In::PRIMARY)?;
     match &field.value {
         exif::Value::Byte(b) | exif::Value::Undefined(b, _) => {

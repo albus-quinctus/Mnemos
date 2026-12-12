@@ -51,7 +51,7 @@ pub fn capture_time(path: &Path) -> Option<CaptureTime> {
 pub(crate) fn capture_time_from_container(
     reader: &mut (impl BufRead + Seek),
 ) -> Option<CaptureTime> {
-    let exif = exif::Reader::new().read_from_container(reader).ok()?;
+    let exif = crate::read_exif(reader)?;
     let ascii = |tag| match &exif.get_field(tag, exif::In::PRIMARY)?.value {
         exif::Value::Ascii(v) => v.first().cloned(),
         _ => None,

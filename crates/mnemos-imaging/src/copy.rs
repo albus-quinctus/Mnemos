@@ -147,6 +147,12 @@ const IMAGE_STRUCTURE: &[Tag] = &[
 /// si el original no tiene EXIF o no se puede escribir.
 pub(crate) fn copied_exif(path: &Path, width: u32, height: u32) -> Option<Vec<u8>> {
     let file = File::open(path).ok()?;
+    // Estricto a propósito, a diferencia de `crate::read_exif` (decisión
+    // 010): un EXIF dañado no pasa a la copia. Al indexar, una etiqueta suelta
+    // que se salvó sirve para ver la foto derecha; aquí se escribiría en un
+    // archivo nuevo un EXIF a medias, quizá sin la fecha o con la cámara y
+    // sin el resto, que otros programas tomarían por completo. La copia ya
+    // sale girada (orientación 1), así que no pierde nada por ir sin EXIF.
     let exif = exif::Reader::new()
         .read_from_container(&mut BufReader::new(file))
         .ok()?;
@@ -350,6 +356,21 @@ mod tests {
         let copy = edited_copy(&path, 1, &Geometry::default()).unwrap();
         assert_eq!(copy.format, CopyFormat::Jpeg);
         assert_eq!((copy.width, copy.height), (8, 4));
+        assert!(
+            exif::Reader::new()
+                .read_from_container(&mut Cursor::new(&copy.bytes))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn un_exif_danado_no_pasa_a_la_copia() {
+        // A diferencia de la orientación al indexar, la copia no lleva un
+        // EXIF a medias (decisión 010): sale sin EXIF.
+        let roto = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/exif-roto.jpg");
+        assert_eq!(crate::orientation(&roto), Some(6));
+        assert_eq!(copied_exif(&roto, 16, 16), None);
+        let copy = edited_copy(&roto, 6, &Geometry::default()).unwrap();
         assert!(
             exif::Reader::new()
                 .read_from_container(&mut Cursor::new(&copy.bytes))

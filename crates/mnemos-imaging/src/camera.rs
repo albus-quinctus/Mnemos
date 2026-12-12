@@ -52,7 +52,7 @@ pub fn camera_info(path: &Path) -> Option<CameraInfo> {
 }
 
 pub(crate) fn camera_info_from_container(reader: &mut (impl BufRead + Seek)) -> Option<CameraInfo> {
-    let exif = exif::Reader::new().read_from_container(reader).ok()?;
+    let exif = crate::read_exif(reader)?;
     let value = |tag| exif.get_field(tag, In::PRIMARY).map(|f| &f.value);
     let text = |tag| match value(tag)? {
         Value::Ascii(v) => {
