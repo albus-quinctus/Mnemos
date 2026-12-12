@@ -272,3 +272,21 @@ El objetivo es menos de 100 ms.
 | `search_slides` de la búsqueda «img» (8 000) | 6,2–6,4 ms |
 
 Cumple: lo más lento, el árbol de la biblioteca, se queda en 12 ms. Con carga de 2 a 2,9 las cifras fueron las mismas salvo la búsqueda, que llegó a 12,5 ms una vez.
+
+### Fotos desaparecidas: reubicar y olvidar, 10 000 fotos (spec 029, 2026-12-12)
+`rendimiento_reubicar`: 10 000 PNG pequeños de verdad en disco, indexados. Se mueven a mano 1 000 a otra carpeta y se reindexa; se mueven otras 1 000 y se comprueba desde cero; se borran 100 y se listan y olvidan. Contenedor de desarrollo (4 núcleos), en modo release y con los archivos en la caché del sistema, tres pasadas:
+
+```text
+cargo test --release -p mnemos-core --test rendimiento_reubicar -- --ignored --nocapture
+```
+
+| Paso | Tiempo |
+|---|---|
+| Indexar las 10 000 por primera vez (referencia) | 2,07–2,12 s |
+| Indexar sin cambios (referencia) | 32–37 ms |
+| Indexar con 1 000 movidas: 1 000 reubicadas, ninguna fila nueva | 111–142 ms |
+| Comprobar desde cero con 1 000 movidas: leer las 10 000 y reubicar 1 000 | 532–600 ms |
+| `missing_photos` (mira en el disco las 10 000 rutas) | 14–21 ms |
+| `forget_missing` de 100 (vuelve a mirar cada una y borra las filas) | 14–25 ms |
+
+Cumple: reubicar al indexar solo cuesta leer la huella de los archivos nuevos, igual que antes al registrarlos como fotos nuevas, y emparejar por huella es un mapa en memoria más una consulta por el índice `photos_content_hash` por pareja. Al comprobar, solo se lee la huella de los que sobran con el tamaño de alguna que falta; la vuelta entera sigue dominada por leer las 10 000 (0,83 s en la medida de la spec 022). Listar y olvidar no leen ningún archivo, solo miran si existe.
