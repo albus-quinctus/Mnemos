@@ -5,6 +5,7 @@
 //! Si la foto tiene una versión editada a la vista (spec 009), se exporta esa:
 //! la receta se aplica al exportar, sobre el original leído.
 
+use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -374,12 +375,15 @@ pub fn inside(root: &Path, dir: &Path) -> Result<bool> {
 /// Crea en `dir` un archivo nuevo con el primer nombre libre (`foto.jpg`,
 /// `foto (1).jpg`…), lo llena con `fill` y lo guarda en el disco. El nombre se
 /// reserva al crear el archivo, así que nunca se pisa uno existente. Si algo
-/// falla, el archivo a medias se borra.
+/// falla, el archivo a medias se borra. El nombre se hace antes válido en
+/// Windows ([`windows_safe_name`]).
 fn write_new(
     dir: &Path,
     name: &str,
     fill: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> Result<PathBuf> {
+    let name = windows_safe_name(name);
+    let name = name.as_ref();
     let (stem, ext) = match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
         _ => (name, String::new()),
@@ -410,6 +414,61 @@ fn write_new(
             Err(e.into())
         }
     }
+}
+
+/// Hace `name` válido como nombre de archivo en Windows, en todos los
+/// sistemas: el destino de una biblioteca portátil suele ser un disco que
+/// luego se lee en Windows. Cambia por `_` los caracteres `<>:"/\|?*` y los
+/// de control, quita los puntos y espacios del final y añade `_` a los
+/// nombres reservados (`CON.jpg` → `CON_.jpg`). Un nombre que se queda vacío
+/// pasa a `foto`. Los nombres que ya valen salen tal cual.
+fn windows_safe_name(name: &str) -> Cow<'_, str> {
+    let invalid = |c: char| c < ' ' || r#"<>:"/\|?*"#.contains(c);
+    let trimmed = name.trim_end_matches(['.', ' ']);
+    if trimmed.is_empty() {
+        return Cow::Borrowed("foto");
+    }
+    // Windows mira el nombre hasta el primer punto, sin espacios al final.
+    let base = trimmed
+        .split('.')
+        .next()
+        .unwrap_or(trimmed)
+        .trim_end_matches(' ');
+    let reserved = is_windows_reserved(base);
+    if !reserved && trimmed.len() == name.len() && !name.contains(invalid) {
+        return Cow::Borrowed(name);
+    }
+    // Los caracteres cambiados ocupan un byte, igual que `_`: `base.len()`
+    // sigue marcando el final del nombre base.
+    let mut out: String = trimmed
+        .chars()
+        .map(|c| if invalid(c) { '_' } else { c })
+        .collect();
+    if reserved {
+        out.insert(base.len(), '_');
+    }
+    Cow::Owned(out)
+}
+
+/// Indica si `base` (el nombre hasta el primer punto) es un nombre de
+/// dispositivo de Windows: `CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9` y
+/// `LPT0`–`LPT9`, también con `¹`, `²` o `³`, sin distinguir mayúsculas.
+fn is_windows_reserved(base: &str) -> bool {
+    if ["CON", "PRN", "AUX", "NUL"]
+        .iter()
+        .any(|r| base.eq_ignore_ascii_case(r))
+    {
+        return true;
+    }
+    let Some(prefix) = base.get(..3) else {
+        return false;
+    };
+    let mut rest = base[3..].chars();
+    (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+        && matches!(
+            (rest.next(), rest.next()),
+            (Some('0'..='9' | '¹' | '²' | '³'), None)
+        )
 }
 
 #[cfg(test)]
@@ -481,6 +540,71 @@ mod tests {
             fs::metadata(&path).unwrap().modified().unwrap(),
             row,
         )
+    }
+
+    #[test]
+    fn los_nombres_se_hacen_validos_en_windows() {
+        for (name, safe) in [
+            ("CON.jpg", "CON_.jpg"),
+            ("aux", "aux_"),
+            ("Nul.tar.gz", "Nul_.tar.gz"),
+            ("prn .jpg", "prn_ .jpg"),
+            ("com1.mp4", "com1_.mp4"),
+            ("LPT9.JPG", "LPT9_.JPG"),
+            ("COM¹.jpg", "COM¹_.jpg"),
+            ("lpt³", "lpt³_"),
+            ("foto. ", "foto"),
+            ("foto.jpg...", "foto.jpg"),
+            ("CON.", "CON_"),
+            ("a<b>:c\"d|e?f*g\\h.jpg", "a_b__c_d_e_f_g_h.jpg"),
+            ("tab\there\x1b[2J.jpg", "tab_here_[2J.jpg"),
+            ("", "foto"),
+            (". . .", "foto"),
+        ] {
+            assert_eq!(windows_safe_name(name), safe, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn los_nombres_normales_no_cambian() {
+        for name in [
+            "IMG_0001.JPG",
+            "Ruta del Cares.jpg",
+            "Año nuevo 🎉.heic",
+            "CONSOLA.jpg",
+            "com10.jpg",
+            "COM.jpg",
+            "lpt.png",
+            "auxiliar",
+            "foto (1).jpg",
+            ".oculto.jpg",
+            "foto .jpg",
+            "a\u{7f}b.jpg",
+        ] {
+            assert!(
+                matches!(windows_safe_name(name), Cow::Borrowed(n) if n == name),
+                "{name:?}"
+            );
+        }
+    }
+
+    /// Un nombre válido en Linux pero reservado en Windows sale con `_`, en
+    /// los dos tamaños, y el siguiente no pisa al primero.
+    #[cfg(not(windows))]
+    #[test]
+    fn un_nombre_reservado_en_windows_se_exporta_con_un_nombre_valido() {
+        let s = setup("CON.jpg", jpeg(64, 48));
+        let out = s
+            .lib
+            .export_photo(s.id, &s.dest, ExportSize::Original, false)
+            .unwrap();
+        assert_eq!(out, s.dest.join("CON_.jpg"));
+        let out = s
+            .lib
+            .export_photo(s.id, &s.dest, ExportSize::Reduced, false)
+            .unwrap();
+        assert_eq!(out, s.dest.join("CON_ (1).jpg"));
+        assert!(s.lib.root().join("Originales/CON.jpg").is_file());
     }
 
     #[test]

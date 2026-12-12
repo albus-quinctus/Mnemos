@@ -695,12 +695,27 @@ fn serve(
             .get(header::RANGE)
             .and_then(|v| v.to_str().ok());
         let path = media.rel_path.to_path(&root);
-        let response = match (kind, clip) {
+        let mut response = match (kind, clip) {
             (media::Kind::Video, _) => media::respond_video(&path, range),
             // Una foto sin clip, o separada de él (`live_manual`).
             (_, None) => return media::status(StatusCode::NOT_FOUND),
             (_, Some((offset, length))) => media::respond_clip(&path, offset, length, range),
         };
+        let origin = request
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok());
+        // El servidor de desarrollo (`build.devUrl`) solo vale en depuración.
+        let dev_origin = if cfg!(debug_assertions) {
+            app.config()
+                .build
+                .dev_url
+                .as_ref()
+                .map(|url| url.origin().ascii_serialization())
+        } else {
+            None
+        };
+        media::allow_origin(&mut response, origin, dev_origin.as_deref());
         if registro_video() {
             let cabecera = |nombre| {
                 response
@@ -711,12 +726,14 @@ fn serve(
                     .to_owned()
             };
             eprintln!(
-                "MNEMOS vídeo {id}: Range {} -> {} Content-Range {} Content-Length {} Content-Type {}",
+                "MNEMOS vídeo {id}: Range {} Origin {} -> {} Content-Range {} Content-Length {} Content-Type {} Access-Control-Allow-Origin {}",
                 range.unwrap_or("-"),
+                origin.unwrap_or("-"),
                 response.status(),
                 cabecera(header::CONTENT_RANGE),
                 cabecera(header::CONTENT_LENGTH),
                 cabecera(header::CONTENT_TYPE),
+                cabecera(header::ACCESS_CONTROL_ALLOW_ORIGIN),
             );
         }
         return response;

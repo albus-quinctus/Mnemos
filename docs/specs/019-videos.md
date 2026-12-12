@@ -108,7 +108,7 @@ para H.264 ni HEVC. Tres caminos:
 - **Protocolo `mnemos://`:** nueva ruta `mnemos://localhost/video/<id>` que
   sirve el original **por trozos** (`Range`, respuesta 206): sin eso WebKit y
   AVFoundation no reproducen ni dejan saltar, y un vídeo de 2 GB no puede
-  leerse entero en memoria. Lleva `Access-Control-Allow-Origin` para que el
+  leerse entero en memoria. Lleva `Access-Control-Allow-Origin` (solo con el origen de la app) para que el
   `<canvas>` de la miniatura no quede bloqueado. La CSP gana
   `media-src mnemos: http://mnemos.localhost`.
 - **Miniaturas:** mismas carpeta y tamaño que las fotos
