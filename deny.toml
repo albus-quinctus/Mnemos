@@ -6,16 +6,9 @@ yanked = "deny"
 # Crates sin mantener: se miran todas, también las indirectas (decisión 006).
 # Desde cargo-deny 0.22 el valor por defecto es "workspace", que solo mira las
 # dependencias directas; se fija "all" para no depender de la versión.
-# Cada excepción lleva su motivo y qué la arrastra.
+# Una excepción en `ignore` debe llevar su motivo y qué crate la arrastra.
 unmaintained = "all"
-ignore = [
-  # proc-macro-error 1.0.4 sin mantenimiento. Solo es una macro de compilación
-  # que llega por glib-macros 0.18 ← glib 0.18 ← gtk 0.18, la pila GTK 3 que
-  # Tauri 2 usa en Linux. Los avisos de gtk-rs GTK 3 (RUSTSEC-2024-0410 a 0420)
-  # están retirados; esta sale cuando Tauri deje GTK 3. Revisar en cada
-  # actualización de Tauri.
-  { id = "RUSTSEC-2024-0370", reason = "macro de compilación heredada de gtk-rs vía Tauri en Linux; sin alternativa" },
-]
+ignore = []
 
 [licenses]
 version = 2

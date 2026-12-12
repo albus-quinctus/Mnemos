@@ -70,6 +70,25 @@ jobs:
           # Sin la herramienta, la prueba del .desktop falla en vez de saltarse.
           MNEMOS_EXIGE_DESKTOP_FILE_VALIDATE: "1"
 
+  # Comprueba de verdad el `rust-version` del Cargo.toml raíz (decisión 007).
+  # Al subirlo, cambia también aquí la versión de la toolchain.
+  msrv:
+    needs: frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94
+      - uses: Swatinem/rust-cache@v2
+      - name: Dependencias de sistema para Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend
+          path: apps/desktop/build
+      - run: cargo check --workspace --locked
+
   cargo-deny:
     runs-on: ubuntu-latest
     steps:
@@ -105,3 +124,11 @@ jobs:
       # Solo comprueba que compila en cada sistema; el empaquetado portátil llega más adelante.
       - run: pnpm tauri build --no-bundle
         working-directory: apps/desktop
+      # El trabajo `rust` solo prueba en Linux. En Windows cambian los permisos
+      # de los archivos abiertos, el volcado al disco y el código propio de la
+      # app (abrir vídeos con `explorer`, accesos directos `.lnk`). Van después
+      # del build, que deja la interfaz en `apps/desktop/build` para
+      # `tauri::generate_context!`.
+      - name: Pruebas (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test --workspace --locked
