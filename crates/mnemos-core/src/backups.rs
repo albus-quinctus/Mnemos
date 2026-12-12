@@ -161,6 +161,14 @@ fn now_local(conn: &Connection) -> Result<(String, String)> {
     )?)
 }
 
+/// Abre en solo lectura una base que no es de fiar (una copia), sin confiar en
+/// su esquema ([`crate::db::harden`]).
+fn open_read_only(path: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    crate::db::harden(&conn)?;
+    Ok(conn)
+}
+
 /// Comprueba con `PRAGMA quick_check` la base de `conn`.
 pub(crate) fn quick_check(conn: &Connection) -> Result<bool> {
     let mut stmt = conn.prepare("PRAGMA quick_check")?;
@@ -182,7 +190,7 @@ pub(crate) fn write_backup(conn: &Connection, data_dir: &Path, name: &str) -> Re
     let result = (|| -> Result<PathBuf> {
         conn.backup(MAIN_DB, &tmp, None::<fn(rusqlite::backup::Progress)>)?;
         let ok = {
-            let copy = Connection::open_with_flags(&tmp, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let copy = open_read_only(&tmp)?;
             quick_check(&copy)?
         };
         if !ok {
@@ -267,7 +275,8 @@ pub struct BackupInfo {
     pub schema: Option<u32>,
     /// Fotos que cuenta la copia (también las de la Papelera).
     pub photos: Option<u64>,
-    /// `false` si la copia no pasa `PRAGMA quick_check`.
+    /// `false` si la copia no pasa `PRAGMA quick_check` o tiene huellas no
+    /// válidas.
     pub ok: bool,
 }
 
@@ -296,12 +305,15 @@ fn fecha_de(kind: BackupKind, key: &str) -> String {
     }
 }
 
-/// Lee una copia en solo lectura: (versión, fotos, buena).
+/// Lee una copia en solo lectura: (versión, fotos, buena). Una copia con
+/// huellas no válidas no es buena: restaurarla se rechazaría.
 fn inspect(path: &Path) -> (Option<u32>, Option<u64>, bool) {
-    let Ok(conn) = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+    let Ok(conn) = open_read_only(path) else {
         return (None, None, false);
     };
-    if !matches!(quick_check(&conn), Ok(true)) {
+    if !matches!(quick_check(&conn), Ok(true))
+        || !matches!(crate::db::hashes_valid(&conn), Ok(true))
+    {
         return (None, None, false);
     }
     let schema = crate::db::schema_version(&conn).ok();
@@ -459,8 +471,11 @@ fn restore_staged(
 ) -> Result<RestoreReport> {
     fs::copy(source, staged)?;
     let version = {
-        let copy = Connection::open_with_flags(staged, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let good = match quick_check(&copy) {
+        let copy = open_read_only(staged)?;
+        // Una copia con huellas no válidas está manipulada (S-02): se rechaza
+        // como dañada antes de tocar la base actual.
+        let good = match quick_check(&copy).and_then(|ok| Ok(ok && crate::db::hashes_valid(&copy)?))
+        {
             Ok(good) => good,
             Err(e) if matches!(&e, Error::Db(_)) && crate::db::is_damage(&e) => false,
             Err(e) => return Err(e),
@@ -534,6 +549,7 @@ fn replace_db(
 fn open_current(db_path: &Path) -> Result<Option<Connection>> {
     let attempt = (|| -> Result<Connection> {
         let conn = Connection::open(db_path)?;
+        crate::db::harden(&conn)?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
         if !quick_check(&conn)? {
             return Err(Error::DatabaseDamaged(db_path.to_owned()));
@@ -1052,6 +1068,44 @@ mod tests {
         assert_eq!(fs::read(&db).unwrap(), antes);
         assert_eq!(nombres(&copias), lista);
         assert!(nombres(&dir.path().join(DATA_DIR).join(TMP_DIR)).is_empty());
+    }
+
+    #[test]
+    fn restaurar_rechaza_una_copia_con_huellas_no_validas_sin_cambiar_nada() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        lib.create_album("A").unwrap();
+        let copia = guarda(&lib, "mnemos-2026-11-24.db");
+        drop(lib);
+        // Una copia manipulada: una foto en la Papelera cuya huella sale de la
+        // biblioteca (S-02).
+        Connection::open(&copia)
+            .unwrap()
+            .execute(
+                "INSERT INTO photos (rel_path, size_bytes, modified_at, imported_at,
+                                     content_hash, trashed_at)
+                 VALUES ('a.jpg', 1, 1, 1, '../../x', 1)",
+                [],
+            )
+            .unwrap();
+        let copias = carpeta_copias(dir.path());
+        let db = dir.path().join(DATA_DIR).join("mnemos.db");
+        let antes = fs::read(&db).unwrap();
+        let lista = nombres(&copias);
+
+        assert!(matches!(
+            restore_backup(dir.path(), "mnemos-2026-11-24.db"),
+            Err(Error::RestoreBackupDamaged(n)) if n == "mnemos-2026-11-24.db"
+        ));
+        assert_eq!(fs::read(&db).unwrap(), antes);
+        assert_eq!(nombres(&copias), lista);
+        assert!(nombres(&dir.path().join(DATA_DIR).join(TMP_DIR)).is_empty());
+        // La lista la muestra como dañada.
+        let v = list_backups(dir.path()).unwrap();
+        let info = v.iter().find(|b| b.name == "mnemos-2026-11-24.db").unwrap();
+        assert!(!info.ok && info.schema.is_none() && info.photos.is_none());
+        let lib = Library::open(dir.path()).unwrap();
+        assert_eq!(albums(&lib.conn), 1);
     }
 
     #[test]
