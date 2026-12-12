@@ -7,7 +7,8 @@ guía junta todo lo que hay que medir en el equipo de Paulo, con el disco `FOTOS
 en `/media/lilith/FOTOS` y la biblioteca en `/media/lilith/FOTOS/MNEMOS`.
 
 Orden recomendado: preparar (0), pruebas sintéticas (1), miniaturas y RAW
-reales (2 y 3), la app con la biblioteca del disco (4) y pegar la tabla (5).
+reales (2 y 3), la app con la biblioteca del disco (4), una copia de prueba
+indexada desde cero (5) y pegar la tabla (6).
 
 ## Qué escribe cada paso
 
@@ -20,6 +21,7 @@ pasos escribe en `Originales/`:
 | 1. Pruebas sintéticas | nada del disco externo | una carpeta temporal del disco interno (`TMPDIR`), que se borra al acabar |
 | 2 y 3. `medir_miniaturas` | las fotos de una carpeta | nada, o las miniaturas en la carpeta de salida que le des (en el disco interno) |
 | 4. App y `mnemos` | la biblioteca | solo `.mnemos/` de la biblioteca (base, miniaturas, copias diarias) |
+| 5. Copia de prueba | una muestra de `Originales/` | una carpeta aparte, fuera de `MNEMOS` (la copia y su `.mnemos/`) |
 
 Lo único que la app borra son fotos de la Papelera: al abrir la biblioteca elimina
 para siempre las fotos que llevan más de 30 días en ella (spec 015). Antes de
@@ -37,7 +39,7 @@ rsync -a /media/lilith/FOTOS/MNEMOS/.mnemos/ ~/copia-mnemos-antes-de-medir/
 Los pasos 2 y 3 solo leen, así que se pueden hacer con el disco montado en solo
 lectura (comprueba antes con `lsblk -f` cuál es la partición). La app y
 `mnemos` necesitan escribir en `.mnemos/`: con el disco en solo lectura la app
-se niega a abrir la biblioteca. Para el paso 4 vuelve a montarlo normal.
+se niega a abrir la biblioteca. Para los pasos 4 y 5 vuelve a montarlo normal.
 
 ```bash
 udisksctl unmount -b /dev/sdX1 && udisksctl mount -b /dev/sdX1 -o ro
@@ -222,9 +224,21 @@ cargo run --release -p mnemos-imaging --example medir_miniaturas -- ~/mnemos-raw
 ```
 
 Cada RAW debe salir con su tamaño y sin `error:`. Abre las miniaturas: bien
-giradas (sobre todo ORF y CR3, que guardan la orientación aparte). Para ver la
-vista previa a tamaño completo, abre esos RAW en el visor de la app (paso 4):
-**falta una orden** que guarde la vista previa entera sin abrir la app.
+giradas (sobre todo ORF y CR3, que guardan la orientación aparte).
+
+Para ver la vista previa a tamaño completo sin abrir la app:
+
+```bash
+cargo run --release -p mnemos-cli -- vista-previa ~/mnemos-raw /tmp/mnemos-raw-vistas
+```
+
+Guarda la de cada RAW como `<nombre>.jpg` (por ejemplo, `IMG_0001.CR3.jpg`) e
+imprime su tamaño y orientación; el JPEG sale sin girar. Solo lee los RAW y
+nunca pisa un archivo: para repetirla, borra antes `/tmp/mnemos-raw-vistas` o
+usa otra carpeta. Con un solo RAW: `vista-previa <raw> <destino.jpg>`.
+
+La orden llega con el PR de `feat/cli-vista-previa-raw`. Hasta que entre en
+`develop`, abre esos RAW en el visor de la app (paso 4).
 
 ## 4. Las 10 000 fotos en la app
 
@@ -312,7 +326,132 @@ continúa al relanzar):
 time "$CARGO_TARGET_DIR/release/mnemos" verificar /media/lilith/FOTOS/MNEMOS
 ```
 
-## 5. Resultados
+## 5. Indexar desde cero en una copia de prueba
+
+`mnemos index` sobre la biblioteca real (paso 4) solo mide una pasada sin
+cambios: las fotos ya están en la base. Para medir el indexado completo hace
+falta una biblioteca nueva. El indexado completo lee cada foto entera (para su
+huella) y su EXIF, y luego busca Live Photos y pilas.
+
+**Nunca en la biblioteca real.** No borres ni apartes el `.mnemos/` de
+`MNEMOS` para esto: perderías álbumes, etiquetas, ediciones y la Papelera.
+
+### Preparar la copia
+
+La copia es una carpeta aparte con una muestra de fotos en `Originales/`.
+Ponla en el mismo HDD, fuera de `MNEMOS`, para medir la lectura del disco. Si
+no cabe, ponla en el disco interno: entonces mide la CPU, no el HDD. Mira antes
+el espacio libre y lo que ocupa la muestra:
+
+```bash
+df -h /media/lilith/FOTOS && du -sh /media/lilith/FOTOS/MNEMOS/Originales/2024
+```
+
+Copia unas 10 000 fotos (por ejemplo, uno o dos años). `rsync` solo lee los
+originales; `-a` conserva las fechas de los archivos:
+
+```bash
+mkdir -p /media/lilith/FOTOS/mnemos-prueba/Originales && rsync -a /media/lilith/FOTOS/MNEMOS/Originales/2024 /media/lilith/FOTOS/mnemos-prueba/Originales/
+```
+
+Crea la biblioteca de prueba. `init` acepta una carpeta que ya tiene fotos:
+solo crea `.mnemos/` al lado de `Originales/` y debe decir `Fotos: 0`.
+
+```bash
+"$CARGO_TARGET_DIR/release/mnemos" init /media/lilith/FOTOS/mnemos-prueba
+```
+
+### Medir
+
+Vacía la caché del sistema (paso 0) justo antes de cada orden. Primero, el
+indexado completo:
+
+```bash
+time "$CARGO_TARGET_DIR/release/mnemos" index /media/lilith/FOTOS/mnemos-prueba
+```
+
+Después, las miniaturas de toda la copia (en un solo hilo; la app usa 2):
+
+```bash
+time "$CARGO_TARGET_DIR/release/mnemos" miniaturas /media/lilith/FOTOS/mnemos-prueba
+```
+
+Anota:
+
+- dónde está la copia (HDD o disco interno) y si la caché estaba fría;
+- cuántas fotos (la línea «Nuevas») y cuántos GB (`du -sh` de la copia);
+- el tiempo `real` de cada orden y las fotos por segundo;
+- los errores, si los hay: cuántos y de qué tipo.
+
+Para repetir desde cero, borra **solo el `.mnemos/` de la copia** y vuelve a
+hacer `init`. Comprueba dos veces la ruta: es `mnemos-prueba`, no `MNEMOS`.
+
+```bash
+rm -rf /media/lilith/FOTOS/mnemos-prueba/.mnemos
+```
+
+Cuando acabes, la copia entera se puede borrar igual
+(`/media/lilith/FOTOS/mnemos-prueba`).
+
+### Relectura de la orientación con el HDD frío
+
+Llega con el PR de `feat/exif-tolerante` (decisión 010). Antes, un EXIF dañado
+se descartaba entero y la foto se quedaba con orientación 1. Con ese PR,
+MNEMOS relee **una sola vez** la orientación de todas las fotos que la tienen
+a 1: al abrir la biblioteca en la app (en segundo plano; la cola de miniaturas
+espera a que acabe) y al final de `mnemos index`. Al acabar guarda la marca
+`orientacion_exif_tolerante` en `library_meta` y no lo vuelve a hacer.
+
+Abre cada foto y lee solo su cabecera. En el contenedor, 10 000 fotos en caché
+tardan 68–79 ms. En un HDD frío pesa abrir cada archivo: eso es lo que falta
+medir. Se mide en la copia de prueba, donde se puede repetir.
+
+Hasta que el PR entre en `develop`, compila `mnemos` desde esa rama:
+
+```bash
+git fetch origin && git switch --detach origin/feat/exif-tolerante && cargo build --release -p mnemos-cli
+```
+
+1. Indexa la copia con este `mnemos` (sección anterior). Si ya estaba
+   indexada, un `index` más hace la pasada y pone la marca.
+2. Medida de referencia, con la marca puesta: vacía la caché y lanza un
+   `index` sin cambios.
+
+   ```bash
+   time "$CARGO_TARGET_DIR/release/mnemos" index /media/lilith/FOTOS/mnemos-prueba
+   ```
+
+3. Quita la marca **en la copia** para provocar la pasada otra vez (hace falta
+   `sqlite3`: `sudo apt install sqlite3`). Nunca en `MNEMOS/.mnemos/mnemos.db`:
+
+   ```bash
+   sqlite3 /media/lilith/FOTOS/mnemos-prueba/.mnemos/mnemos.db "DELETE FROM library_meta WHERE key = 'orientacion_exif_tolerante'"
+   ```
+
+4. Vacía la caché y repite el mismo `index`. La diferencia con el punto 2 es
+   lo que tarda la relectura. Se puede repetir desde el punto 3.
+
+Cuántas fotos relee (las de orientación 1):
+
+```bash
+sqlite3 /media/lilith/FOTOS/mnemos-prueba/.mnemos/mnemos.db "SELECT count(*) FROM photos WHERE media_kind = 'foto' AND orientation = 1"
+```
+
+Cómo vaciar la caché del sistema en cada sistema:
+
+- Linux: `sync && echo 3 | sudo tee /proc/sys/vm/drop_caches`
+- macOS: `sync && sudo purge`
+- Windows: no hay una orden sencilla; reinicia el equipo, o desconecta el
+  disco y vuelve a conectarlo.
+
+Anota las fotos releídas, el tiempo de referencia, el tiempo con la pasada y
+la diferencia. Al acabar, vuelve a `develop` y recompila:
+
+```bash
+git switch develop && cargo build --release -p mnemos-cli
+```
+
+## 6. Resultados
 
 Copia esto al final de `docs/rendimiento.md` y rellénalo. «—» es que no hay
 objetivo; entre paréntesis, la cifra del contenedor para comparar.
@@ -368,6 +507,14 @@ Equipo: <CPU>, <núcleos> núcleos, <RAM> GB. Sistema: <Debian y versión>, núc
 | Miniaturas de la cola (por minuto) | | — (unos 10 ms por foto con 2 hilos) |
 | `mnemos index` sin cambios | | — (30 ms) |
 | `mnemos verificar` | | — |
+
+### Copia de prueba (<HDD o disco interno>, caché fría)
+| Medida | Resultado | Objetivo |
+|---|---|---|
+| Indexar desde cero, <n.º> fotos, <GB> (`mnemos index`) | | — (0,52 s, sintéticas) |
+| Miniaturas de la copia, 1 hilo (`mnemos miniaturas`) | | — |
+| `mnemos index` sin cambios, de referencia | | — |
+| Relectura de la orientación, <n.º> fotos (diferencia) | | — (10 000 en caché: 68–79 ms) |
 ```
 
 Si algo no va fluido, anota qué se ve (celdas en blanco, tirones, visor
