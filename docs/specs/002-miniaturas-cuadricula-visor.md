@@ -19,6 +19,7 @@ Quiero ver mis fotos en la aplicación: recorrer toda la biblioteca en una cuadr
 - **RAW y DNG**: la miniatura y el visor usan la vista previa en JPEG incrustada en el archivo. No se revela el RAW. Si un RAW no trae vista previa, se muestra un marcador "Sin vista previa" con el nombre del archivo.
 - **HEIC, HEIF y AVIF** necesitan `libheif`, una librería en C. Antes de añadirla hay que registrar la decisión 004, que cubre la licencia, el empaquetado portátil en los tres sistemas y las alternativas. Mientras tanto, estas fotos se muestran con el marcador "Sin vista previa".
 - La librería para leer las vistas previas de los RAW se elige en esa misma decisión 004. Debe ser de Rust puro o, como mínimo, no depender de código en C.
+- **Comprobar un RAW sin la aplicación:** `mnemos vista-previa <raw> <destino.jpg>` guarda entera, tal cual y sin girar, la vista previa que usan la miniatura y el visor, e imprime su formato, su tamaño en píxeles y la orientación con que se muestra. Con una carpeta (`mnemos vista-previa <carpeta> <carpeta-salida>`) guarda la de cada RAW de esa carpeta, sin subcarpetas, como `<nombre del RAW>.jpg`; un RAW que falla no para los demás. El RAW solo se lee. El destino se crea nuevo: si ya existe no se toca, y nunca se escribe dentro de una biblioteca (una carpeta con `.mnemos/mnemos.db` en la ruta real). Un archivo que no es RAW o que no trae vista previa da error.
 
 ### Orientación
 - Al indexar se lee la etiqueta de orientación EXIF. Es la única lectura de EXIF de esta spec; el resto llega en F2.
@@ -83,6 +84,7 @@ Quiero ver mis fotos en la aplicación: recorrer toda la biblioteca en una cuadr
 - [x] El visor muestra una imagen en menos de 100 ms al abrir una foto y al pasar a la siguiente. Medido en Chromium; falta confirmarlo dentro de Tauri (`docs/rendimiento.md`).
 - [x] Importar desde la aplicación muestra el progreso, se puede cancelar y no deja nada en `.mnemos/tmp/`. Prueba: `informa_del_avance_y_se_para_al_cancelar`; el panel se comprobó con capturas.
 - [x] Los originales no se modifican: ni el contenido ni la fecha cambian al generar miniaturas ni al verlos (prueba automática). Pruebas: `no_modifica_los_originales` en `mnemos-core` y `no_modifica_el_original` en `mnemos-imaging` y en la aplicación.
+- [x] `mnemos vista-previa` guarda la vista previa de un RAW sin tocarlo, no pisa un archivo que exista, no escribe dentro de una biblioteca (tampoco a través de un enlace) y rechaza lo que no es RAW. Pruebas: `mnemos-cli/tests/vista_previa.rs`.
 
 ## Fuera de alcance
 - Revelado de RAW: F3.
@@ -109,3 +111,4 @@ Quiero ver mis fotos en la aplicación: recorrer toda la biblioteca en una cuadr
 13. [x] Importar desde la aplicación con progreso y cancelación.
 14. [ ] Miniaturas de HEIC y AVIF, si la decisión 004 se acepta. **Aplazada** (2026-10-26): la prueba de `libheif` pasó, pero de momento no se incorpora; los resultados están en la decisión 004.
 15. [x] Prueba con 10 000 fotos sintéticas y medición de tiempos (`docs/rendimiento.md`).
+16. [x] `mnemos vista-previa`: guardar la vista previa de un RAW, o de los de una carpeta, para comprobarla sin la aplicación.

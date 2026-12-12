@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+mod vista_previa;
+
 use mnemos_core::duplicates::MAX_GROUPS_PAGE;
 use mnemos_core::similar::{DEFAULT_MAX_DISTANCE, MAX_DISTANCE, MAX_SIMILAR_PAGE};
 use mnemos_core::{
@@ -41,7 +43,12 @@ const USAGE: &str = "Uso:
                                       Elimina PARA SIEMPRE las fotos de la papelera
   mnemos copias <biblioteca>          Lista las copias de la base de datos
   mnemos restaurar <biblioteca> <copia> [--confirmar]
-                                      Restaura la base desde una copia (sin --confirmar solo informa)";
+                                      Restaura la base desde una copia (sin --confirmar solo informa)
+  mnemos vista-previa <raw> <destino.jpg>
+                                      Guarda entera la vista previa JPEG del RAW (no lo
+                                      modifica; no sobrescribe ni escribe en una biblioteca)
+  mnemos vista-previa <carpeta> <carpeta-salida>
+                                      Lo mismo con cada RAW de la carpeta, sin subcarpetas";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -77,6 +84,9 @@ fn main() -> ExitCode {
         ["restaurar", lib, name] => restore(Path::new(lib), name, false),
         ["restaurar", lib, name, "--confirmar"] => restore(Path::new(lib), name, true),
         ["papelera", lib] => abrir(lib).and_then(|lib| print_trash(&lib)),
+        ["vista-previa", origen, destino] => {
+            return vista_previa::orden(Path::new(origen), Path::new(destino));
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
