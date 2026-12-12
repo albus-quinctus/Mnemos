@@ -53,3 +53,6 @@ ignore = [
 - La CI puede fallar sin cambios en el repositorio cuando RustSec publique un aviso de una crate indirecta sin mantener. Se arregla con una excepción razonada o actualizando.
 - La acción `EmbarkStudios/cargo-deny-action@v2` trae su propia versión de cargo-deny, que el flujo no fija. Esta configuración necesita la 0.18.2 o posterior, que es cuando `unmaintained` pasó a aceptar un alcance; con `"all"` escrito, el resultado no depende del valor por defecto de cada versión.
 - Aparte (otra tarea): `cargo update -p rustix` para pasar a 1.1.6 (RUSTSEC-2026-0486), con o sin la alternativa (b).
+
+## Nota (12 dic 2026)
+Con Tauri 2.13 (PR de `chore/actualiza-tauri-2-13`), `proc-macro-error` sale del árbol: la excepción de RUSTSEC-2024-0370 deja de hacer falta y `ignore` queda vacío. Los avisos `duplicate` de `bans` bajan a 13. `rustix` 1.1.6 ya está en `develop` desde #252.
