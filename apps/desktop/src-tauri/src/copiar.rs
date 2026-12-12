@@ -152,7 +152,8 @@ pub fn descargar_varias(
 }
 
 /// «Guardar como…»: guarda la foto `id` en `ruta`, elegida en el diálogo del
-/// sistema, y devuelve la ruta final (con la extensión añadida si faltaba).
+/// sistema, y devuelve la ruta real escrita (con la extensión añadida si
+/// faltaba y, en ese caso, con otro nombre libre si ya existía uno).
 #[tauri::command]
 pub async fn guardar_como(
     id: i64,
