@@ -14,6 +14,7 @@ mod apple;
 mod camera;
 mod capture;
 mod copy;
+mod files;
 mod motion;
 mod perceptual;
 mod raw;
@@ -26,6 +27,9 @@ pub use apple::apple_content_id;
 pub use camera::{CameraInfo, camera_info};
 pub use capture::{CaptureTime, capture_time};
 pub use copy::{COPY_QUALITY, CopyFormat, EditedCopy, edited_copy};
+pub use files::{
+    MAX_IMAGE_FILE, MAX_THUMBNAIL_FILE, is_too_large, open_regular, read_regular_limited,
+};
 pub use motion::{MotionClip, motion_clip, video_info_at};
 pub use perceptual::{
     FLAT_RANGE, PerceptualHash, hamming, perceptual_hash, perceptual_hash_bytes,

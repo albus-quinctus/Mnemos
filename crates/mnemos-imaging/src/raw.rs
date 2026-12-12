@@ -139,7 +139,7 @@ struct Source {
 
 impl Source {
     fn open(path: &Path) -> io::Result<Self> {
-        let file = File::open(path)?;
+        let file = crate::open_regular(path)?;
         let len = file.metadata()?.len();
         Ok(Self { file, len })
     }
