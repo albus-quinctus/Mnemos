@@ -21,7 +21,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::files::{hash_file, unix_secs};
+use crate::files::{hash_file, unix_secs, write_synced};
 use crate::library::{DATA_DIR, Library, TMP_DIR};
 use crate::paths::{RelPath, is_content_hash};
 
@@ -415,8 +415,7 @@ fn write_recipe(root: &Path, hash: &str, recipe: &Recipe) -> Result<()> {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let written = fs::write(&part, &json)
-        .and_then(|()| fs::File::open(&part)?.sync_all())
+    let written = write_synced(&part, &json)
         .and_then(|()| fs::create_dir_all(dest.parent().unwrap_or(root)))
         .and_then(|()| fs::rename(&part, &dest));
     if let Err(err) = written {

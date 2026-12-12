@@ -21,6 +21,7 @@ use mnemos_imaging::recipe::Geometry;
 use crate::db;
 use crate::edits::StoredRecipe;
 use crate::error::Result;
+use crate::files::write_synced;
 use crate::library::{DATA_DIR, DB_FILE, Library, TMP_DIR};
 use crate::paths::{RelPath, is_content_hash};
 
@@ -244,8 +245,7 @@ fn write_thumbnail(root: &Path, dest: &Path, content_hash: &str, jpeg: &[u8]) ->
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let written = fs::write(&part, jpeg)
-        .and_then(|()| fs::File::open(&part)?.sync_all())
+    let written = write_synced(&part, jpeg)
         .and_then(|()| fs::create_dir_all(dest.parent().unwrap_or(root)))
         .and_then(|()| fs::rename(&part, dest));
     if let Err(err) = written {
@@ -749,15 +749,35 @@ mod tests {
         let jobs = lib.pending_thumbnails().unwrap();
         drop(lib);
 
+        // En Windows no se puede borrar `.mnemos` mientras la cola tiene la
+        // base abierta. Allí la cola abre la biblioteca por un enlace
+        // simbólico y el disco se «desconecta» quitando el enlace.
+        #[cfg(windows)]
+        let enlaces = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        let root = {
+            let root = enlaces.path().join("biblioteca");
+            std::os::windows::fs::symlink_dir(dir.path(), &root)
+                .expect("crear un enlace simbólico (modo de desarrollador o administrador)");
+            root
+        };
+        #[cfg(not(windows))]
+        let root = dir.path().to_owned();
+
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
-        let queue = ThumbnailQueue::start(dir.path(), 1, move |event| {
+        let queue = ThumbnailQueue::start(&root, 1, move |event| {
             lock(&tx).send(event).unwrap();
         })
         .unwrap();
         // Simula un disco desconectado: la biblioteca ya no está.
-        fs::remove_dir_all(dir.path().join(".mnemos")).unwrap();
-        fs::remove_dir_all(dir.path().join("Originales")).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(&root).unwrap();
+        #[cfg(not(windows))]
+        {
+            fs::remove_dir_all(root.join(".mnemos")).unwrap();
+            fs::remove_dir_all(root.join("Originales")).unwrap();
+        }
         queue.push(jobs);
         queue.finish();
         let events: Vec<_> = rx.try_iter().collect();

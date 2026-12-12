@@ -105,3 +105,11 @@ jobs:
       # Solo comprueba que compila en cada sistema; el empaquetado portátil llega más adelante.
       - run: pnpm tauri build --no-bundle
         working-directory: apps/desktop
+      # El trabajo `rust` solo prueba en Linux. En Windows cambian los permisos
+      # de los archivos abiertos, el volcado al disco y el código propio de la
+      # app (abrir vídeos con `explorer`, accesos directos `.lnk`). Van después
+      # del build, que deja la interfaz en `apps/desktop/build` para
+      # `tauri::generate_context!`.
+      - name: Pruebas (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test --workspace --locked

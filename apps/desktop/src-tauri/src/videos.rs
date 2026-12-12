@@ -151,6 +151,9 @@ mod tests {
 
     use super::*;
 
+    // `PATH` con `:` como en Linux; en Windows el separador es `;` y
+    // `sin_entorno_de_la_appimage` no se usa.
+    #[cfg(not(windows))]
     fn entorno_de_prueba(nombre: &str) -> Option<OsString> {
         match nombre {
             "APPDIR" => Some("/tmp/.mount_MNEMOSab".into()),
@@ -160,6 +163,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     fn valor_fijado<'a>(orden: &'a Command, nombre: &str) -> Option<Option<&'a OsStr>> {
         orden
             .get_envs()
@@ -167,6 +171,7 @@ mod tests {
             .map(|(_, v)| v)
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn desde_la_appimage_el_programa_externo_no_hereda_sus_librerias() {
         let mut orden = Command::new("xdg-open");

@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, MAIN_DB, OpenFlags};
 
 use crate::error::{Error, Result};
+use crate::files::sync_file;
 use crate::library::{DATA_DIR, Library, TMP_DIR};
 
 /// Carpeta de las copias dentro de `.mnemos/`.
@@ -197,7 +198,7 @@ pub(crate) fn write_backup(conn: &Connection, data_dir: &Path, name: &str) -> Re
             return Err(Error::BackupDamaged(tmp.clone()));
         }
         // La copia tiene que estar en el disco antes de llevar su nombre.
-        fs::File::open(&tmp)?.sync_all()?;
+        sync_file(&tmp)?;
         let dest = dir.join(name);
         fs::rename(&tmp, &dest)?;
         // La copia ya está guardada: un fallo al limpiar no la invalida.
@@ -414,7 +415,7 @@ fn keep_damaged(
     let aside = data_dir.join(TMP_DIR).join(format!("{TMP_PREFIX}{kept}"));
     let result = (|| -> Result<()> {
         fs::copy(db_path, &aside)?;
-        fs::File::open(&aside)?.sync_all()?;
+        sync_file(&aside)?;
         fs::rename(&aside, dir.join(kept))?;
         for (suffix, aside) in snaps {
             fs::rename(aside, dir.join(format!("{kept}{suffix}")))?;
@@ -491,7 +492,7 @@ fn restore_staged(
             supported: crate::db::SCHEMA_VERSION,
         });
     }
-    fs::File::open(staged)?.sync_all()?;
+    sync_file(staged)?;
 
     let (day, time) = now_local(&Connection::open_in_memory()?)?;
     let kept = format!("mnemos-{day}-{time}-danada.db");
@@ -766,7 +767,8 @@ mod tests {
         #[cfg(unix)]
         assert!(dir.path().join("fuera.db").exists());
         assert_eq!(fs::read(data.join("mnemos.db")).unwrap(), b"base");
-        assert_eq!(nombres(dir.path()).len(), 9 + 2);
+        // Las 9 sueltas, `.mnemos` y, en Unix, `fuera.db`.
+        assert_eq!(nombres(dir.path()).len(), 9 + 1 + usize::from(cfg!(unix)));
         assert_eq!(
             nombres(&data)
                 .iter()
@@ -891,6 +893,8 @@ mod tests {
         fs::create_dir(copias.join("mnemos-2019-01-01.db")).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&buena, copias.join("mnemos-2018-01-01.db")).unwrap();
+        #[cfg(not(unix))]
+        let _ = buena;
         let v = list_backups(dir.path()).unwrap();
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].name, "mnemos-2026-11-24.db");
