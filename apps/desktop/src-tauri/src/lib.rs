@@ -772,6 +772,7 @@ pub fn run() {
         .manage(comprobar::Comprobacion::default())
         .manage(lugares::Lugares::default())
         .manage(parecidas::Parecidas::default())
+        .manage(movimiento::ClipsTemporales::default())
         .plugin(tauri_plugin_dialog::init())
         // Solo desde Rust (spec 020): ningún permiso suyo en `capabilities/`.
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -889,6 +890,7 @@ pub fn run() {
         .run(|app, evento| {
             if let tauri::RunEvent::Exit = evento {
                 lugares::cancelar(app);
+                app.state::<movimiento::ClipsTemporales>().limpiar();
             }
         });
 }
