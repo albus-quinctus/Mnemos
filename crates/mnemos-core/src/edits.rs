@@ -31,6 +31,11 @@ pub const EDITS_DIR: &str = ".mnemos/ediciones";
 /// Sufijo con el que se aparta una receta dañada al guardar otra encima.
 const DAMAGED_SUFFIX: &str = ".danado";
 
+/// Mayor receta que se lee o se escribe: 1 MiB. Una receta con un recorte
+/// ocupa unos 300 bytes y cada versión añade otros tantos, así que caben más
+/// de 3000 versiones de una misma foto; una más grande no es de MNEMOS.
+const MAX_RECIPE: u64 = 1 << 20;
+
 /// Ruta relativa de la receta de las fotos con esta huella.
 ///
 /// La huella viene de la base de datos, que no es de fiar: si no es válida
@@ -388,9 +393,12 @@ pub(crate) fn read_recipe(root: &Path, hash: &str) -> io::Result<StoredRecipe> {
     let Some(rel) = recipe_rel_path(hash) else {
         return Ok(StoredRecipe::None);
     };
-    let bytes = match fs::read(root.join(rel)) {
+    let bytes = match mnemos_imaging::read_regular_limited(&root.join(rel), MAX_RECIPE) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(StoredRecipe::None),
+        Err(err) if mnemos_imaging::is_too_large(&err) => {
+            return Ok(StoredRecipe::Damaged("la receta pasa de 1 MiB".into()));
+        }
         Err(err) => return Err(err),
     };
     Ok(match Recipe::parse(&bytes) {
@@ -406,6 +414,12 @@ pub(crate) fn read_recipe(root: &Path, hash: &str) -> io::Result<StoredRecipe> {
 fn write_recipe(root: &Path, hash: &str, recipe: &Recipe) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let json = recipe.to_json()?;
+    if json.len() as u64 > MAX_RECIPE {
+        return Err(RecipeError::Invalid(
+            "la receta pasaría de 1 MiB: hay demasiadas versiones guardadas".into(),
+        )
+        .into());
+    }
     let rel = recipe_rel_path(hash).ok_or_else(|| Error::InvalidContentHash(hash.to_owned()))?;
     let dest = root.join(rel);
     let tmp_dir = root.join(DATA_DIR).join(TMP_DIR);
@@ -655,6 +669,68 @@ mod tests {
             fs::read(path.with_extension("json.danado-2")).unwrap(),
             b"[]"
         );
+    }
+
+    /// S-05: una receta con un recorte ocupa unos 300 bytes y cada versión
+    /// más, otros tantos: en 1 MiB caben más de 3000 versiones de una foto.
+    #[test]
+    fn una_receta_tipica_ocupa_muy_poco_al_lado_del_tope() {
+        let mut s = setup();
+        s.lib.save_edit(s.id, recorte()).unwrap();
+        let una = fs::metadata(s.recipe_path()).unwrap().len();
+        s.lib.save_edit(s.id, recorte()).unwrap();
+        let por_version = fs::metadata(s.recipe_path()).unwrap().len() - una;
+        assert!(una < 512, "{una} bytes");
+        assert!(por_version < 320, "{por_version} bytes por versión");
+        assert!(MAX_RECIPE / por_version > 3000);
+    }
+
+    /// S-05: una receta que pasa del tope no se lee: se trata como dañada,
+    /// así que se ve el original y guardar la aparta.
+    #[test]
+    fn una_receta_de_mas_de_1_mib_no_se_lee() {
+        let mut s = setup();
+        s.lib.save_edit(s.id, giro()).unwrap();
+        let path = s.recipe_path();
+        let json = fs::read_to_string(&path).unwrap();
+        let relleno = |n: u64| format!("{json}{}", " ".repeat(n as usize - json.len()));
+
+        fs::write(&path, relleno(MAX_RECIPE)).unwrap();
+        assert_eq!(s.lib.photo_recipe(s.id).unwrap().geometry(), giro());
+
+        fs::write(&path, relleno(MAX_RECIPE + 1)).unwrap();
+        let StoredRecipe::Damaged(motivo) = s.lib.photo_recipe(s.id).unwrap() else {
+            panic!("una receta de más de 1 MiB no debe leerse");
+        };
+        assert!(motivo.contains("1 MiB"), "{motivo}");
+
+        // Dispersa: mide 64 GiB sin ocupar disco. Leerla agotaría la memoria.
+        fs::File::create(&path).unwrap().set_len(64 << 30).unwrap();
+        assert!(matches!(
+            s.lib.photo_recipe(s.id).unwrap(),
+            StoredRecipe::Damaged(_)
+        ));
+        assert_eq!(s.lib.save_edit(s.id, recorte()).unwrap(), 1);
+        assert!(path.with_extension("json.danado").exists());
+    }
+
+    /// S-05: nunca se escribe una receta que después no se podría leer.
+    #[test]
+    fn no_se_escribe_una_receta_de_mas_de_1_mib() {
+        let s = setup();
+        let hash = s.hash();
+        let mut recipe = Recipe::new(OriginalRef {
+            hash: hash.clone(),
+            width: 600,
+            height: 400,
+        });
+        while recipe.to_json().unwrap().len() as u64 <= MAX_RECIPE {
+            for _ in 0..500 {
+                recipe.add_version(recorte(), 1_700_000_000).unwrap();
+            }
+        }
+        assert!(write_recipe(s.root(), &hash, &recipe).is_err());
+        assert!(!s.recipe_path().exists());
     }
 
     #[test]

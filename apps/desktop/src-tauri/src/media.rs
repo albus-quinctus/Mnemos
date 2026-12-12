@@ -22,7 +22,7 @@
 //! solo con los bytes del clip dentro del archivo de la foto: los rangos
 //! cuentan desde el principio del clip y nunca se lee fuera de él.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -105,7 +105,10 @@ pub fn respond(
             else {
                 return status(StatusCode::NOT_FOUND);
             };
-            match fs::read(root.join(rel)) {
+            match mnemos_imaging::read_regular_limited(
+                &root.join(rel),
+                mnemos_imaging::MAX_THUMBNAIL_FILE,
+            ) {
                 Ok(jpeg) => build(StatusCode::OK, Some("image/jpeg"), etag, jpeg),
                 // Aún no generada: la interfaz muestra el hueco.
                 Err(_) => status(StatusCode::NOT_FOUND),
@@ -128,10 +131,19 @@ pub fn respond(
                 };
             }
             match mnemos_imaging::web_mime(&path) {
-                Ok(Some(mime)) => match fs::read(&path) {
-                    Ok(bytes) => build(StatusCode::OK, Some(mime), etag, bytes),
-                    Err(_) => status(StatusCode::NOT_FOUND),
-                },
+                // Se lee entera: una de más de 512 MiB no se sirve.
+                Ok(Some(mime)) => {
+                    match mnemos_imaging::read_regular_limited(
+                        &path,
+                        mnemos_imaging::MAX_IMAGE_FILE,
+                    ) {
+                        Ok(bytes) => build(StatusCode::OK, Some(mime), etag, bytes),
+                        Err(err) if mnemos_imaging::is_too_large(&err) => {
+                            status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
+                        }
+                        Err(_) => status(StatusCode::NOT_FOUND),
+                    }
+                }
                 Ok(None) => match mnemos_imaging::display_image(&path, media.orientation) {
                     Ok(img) => build(StatusCode::OK, Some("image/jpeg"), etag, img.jpeg),
                     Err(err) => display_error(&err),
@@ -340,6 +352,8 @@ fn build(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use mnemos_core::Library;
 
     use super::*;
@@ -400,6 +414,35 @@ mod tests {
         let again = respond(dir.path(), Kind::Photo, &media, Some(&etag));
         assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
         assert!(again.body().is_empty());
+    }
+
+    /// S-05: un original de más de 512 MiB no se carga en memoria para
+    /// servirlo, ni tal cual ni convertido.
+    #[test]
+    fn no_sirve_un_original_por_encima_del_tope() {
+        for (nombre, formato) in [
+            ("a.jpg", image::ImageFormat::Jpeg),
+            ("a.tiff", image::ImageFormat::Tiff),
+        ] {
+            let (dir, lib, id) = library_with(nombre, formato);
+            // Disperso: crece sin escribir datos ni ocupar disco.
+            fs::OpenOptions::new()
+                .write(true)
+                .open(dir.path().join("Originales").join(nombre))
+                .unwrap()
+                .set_len(mnemos_imaging::MAX_IMAGE_FILE + 1)
+                .unwrap();
+            let media = lib.photo_media(id).unwrap().unwrap();
+            for kind in [Kind::Photo, Kind::Original] {
+                let response = respond(dir.path(), kind, &media, None);
+                assert_eq!(
+                    response.status(),
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    "{nombre}"
+                );
+                assert!(response.body().is_empty());
+            }
+        }
     }
 
     #[test]
