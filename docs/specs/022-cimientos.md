@@ -219,7 +219,10 @@ describen en «Casos límite».
   - **Que sobran:** archivos dentro de `Originales/` que no están en la base.
     No cuentan los ocultos ni los del sistema (`.DS_Store`, `Thumbs.db`,
     `desktop.ini`, `._*`).
-- **No borra, mueve, renombra ni repara nada.** Solo lee y apunta.
+- **No borra, mueve, renombra ni repara nada.** Solo lee y apunta. Desde la
+  spec 029, al terminar una vuelta completa, una foto que falta y un archivo
+  que sobra con su huella y su tamaño, sin más candidatos, se reubican: solo
+  cambia la fila.
 - Migración **0017**: `verified_at` (segundos Unix de la última comprobación
   correcta de esa foto) y `verify_problem` (`'danada'`, `'falta'` o `NULL`).
   Las dos se guardan foto a foto, en lotes pequeños, para no perder lo hecho.
@@ -251,7 +254,8 @@ hay dañados o que faltan. `Ctrl+C` cancela y deja lo hecho guardado.
 - Con dañadas o que faltan, «Ver en la cuadrícula» abre esas fotos con una
   cabecera como la de las colecciones de Explorar («Con problemas», «Ajustes»
   con flecha para volver). Ahí se pueden ver, exportar (las que no faltan) o
-  enviar a la Papelera como cualquier otra.
+  enviar a la Papelera como cualquier otra. La spec 029 añade el filtro
+  «Todas · Faltan · Dañadas» y «Olvidar» para las que faltan.
 - Las que sobran se listan en un desplegable con su ruta y un botón
   «Importar» que abre el diálogo de importar de siempre con `Originales/`.
   No se importan solas.
