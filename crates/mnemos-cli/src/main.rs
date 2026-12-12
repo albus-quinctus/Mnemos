@@ -198,7 +198,7 @@ fn print_duplicates(lib: &Library) -> Result<bool> {
                 "{} copias · {} · {}",
                 g.copies.len(),
                 human_bytes(size),
-                mostrar(&g.content_hash[..g.content_hash.len().min(12)])
+                mostrar(huella_corta(&g.content_hash))
             );
             for c in &g.copies {
                 let mut notes = Vec::new();
@@ -715,17 +715,57 @@ fn print_errors(errors: &[FileError]) -> bool {
     errors.is_empty()
 }
 
+/// Los 12 primeros caracteres de la huella, para mostrarla. La huella viene
+/// de la base, que no es de fiar: se corta por caracteres, no por bytes, para
+/// no partir uno por la mitad.
+fn huella_corta(hash: &str) -> &str {
+    match hash.char_indices().nth(12) {
+        Some((fin, _)) => &hash[..fin],
+        None => hash,
+    }
+}
+
+/// Caracteres invisibles que se escapan además de los de control.
+///
+/// - Formato bidireccional (U+202A–U+202E, U+2066–U+2069) y marcas de
+///   dirección (U+200E, U+200F, U+061C): reordenan lo que se ve, y
+///   `foto<U+202E>gpj.exe` aparece como `fotoexe.jpg`.
+/// - Espacio de anchura cero (U+200B) y BOM (U+FEFF): no se ven y hacen que
+///   dos rutas distintas parezcan la misma. En un nombre de archivo no
+///   cumplen ninguna función.
+///
+/// No se escapan U+200C (ZWNJ) ni U+200D (ZWJ): forman parte del texto en
+/// persa o en las escrituras índicas y de los emoji compuestos (👨‍👩‍👧), y no
+/// reordenan nada.
+fn es_invisible_peligroso(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{61c}'
+            | '\u{200b}'
+            | '\u{feff}'
+    )
+}
+
 /// `s` con los caracteres de control escapados (`\u{1b}`, `\n`, `\t`…), para
 /// que un nombre no pueda mover el cursor, borrar la pantalla ni cambiar el
-/// título de la terminal. Las tildes y los emoji salen tal cual.
+/// título de la terminal, y con los invisibles de [`es_invisible_peligroso`]
+/// escapados igual (`\u{202e}`), para que no pueda disfrazarse. Las tildes y
+/// los emoji, también los compuestos, salen tal cual.
 fn mostrar(s: &str) -> Cow<'_, str> {
-    if !s.contains(char::is_control) {
+    let escapar = |c: char| c.is_control() || es_invisible_peligroso(c);
+    if !s.contains(escapar) {
         return Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len() + 8);
     for c in s.chars() {
         if c.is_control() {
             out.extend(c.escape_debug());
+        } else if es_invisible_peligroso(c) {
+            out.extend(c.escape_unicode());
         } else {
             out.push(c);
         }
@@ -752,5 +792,45 @@ mod tests {
         {
             assert!(matches!(mostrar(s), Cow::Borrowed(b) if b == s), "{s}");
         }
+    }
+
+    #[test]
+    fn los_caracteres_bidireccionales_salen_escapados() {
+        // «foto<U+202E>gpj.exe» se vería como «fotoexe.jpg».
+        assert_eq!(mostrar("foto\u{202e}gpj.exe"), "foto\\u{202e}gpj.exe");
+        for c in [
+            '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}',
+            '\u{2068}', '\u{2069}', '\u{200e}', '\u{200f}', '\u{61c}', '\u{200b}', '\u{feff}',
+        ] {
+            let esperado = format!("a\\u{{{:x}}}b", u32::from(c));
+            assert_eq!(mostrar(&format!("a{c}b")), esperado);
+        }
+    }
+
+    #[test]
+    fn los_unidores_de_emoji_y_de_escrituras_no_cambian() {
+        // ZWJ en emoji compuestos y ZWNJ en persa: forman parte del texto.
+        for s in [
+            "👨\u{200d}👩\u{200d}👧.jpg",
+            "🏳️\u{200d}🌈",
+            "می\u{200c}خواهم.png",
+        ] {
+            assert!(matches!(mostrar(s), Cow::Borrowed(b) if b == s), "{s}");
+        }
+    }
+
+    #[test]
+    fn la_huella_corta_no_corta_un_caracter_por_la_mitad() {
+        // La huella viene de la base, que no es de fiar.
+        // El byte 12 cae en medio de una «ñ».
+        let rara = format!("a{}", "ñ".repeat(20));
+        assert_eq!(huella_corta(&rara), format!("a{}", "ñ".repeat(11)));
+        assert_eq!(
+            huella_corta("👨\u{200d}👩\u{200d}👧"),
+            "👨\u{200d}👩\u{200d}👧"
+        );
+        assert_eq!(huella_corta("0123456789abcdef"), "0123456789ab");
+        assert_eq!(huella_corta("ab"), "ab");
+        assert_eq!(huella_corta(""), "");
     }
 }
