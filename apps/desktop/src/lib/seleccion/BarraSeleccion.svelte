@@ -27,6 +27,7 @@
     todasFavoritas,
   } from "./acciones.svelte";
   import { borrado, pedirEliminar } from "$lib/papelera/papelera.svelte";
+  import { olvidables, pedirOlvidar } from "$lib/desaparecidas/olvidar.svelte";
   import { usarSeleccionComoPortada } from "$lib/pilas/acciones.svelte";
   import { pilaDeLaSeleccion } from "$lib/pilas/alcance";
   import type { TamanoExportacion } from "$lib/biblioteca";
@@ -49,6 +50,8 @@
   const papelera = $derived(enPapelera());
   const enAlbum = $derived(albumAbierto() !== null);
   const enEtiqueta = $derived(etiquetaAbierta() !== null);
+  // «Con problemas» (decisión 012): las que faltan se pueden olvidar.
+  const aOlvidar = $derived(olvidables().length);
 
   // Exportar (spec 017): el mismo menú que el visor.
   // «Incluir el movimiento» (spec 025) solo sale si alguna foto lo tiene.
@@ -122,6 +125,19 @@
       <span>Eliminar para siempre</span>
     </button>
   {:else}
+    {#if aOlvidar > 0}
+      <!-- Fotos que faltan (decisión 012): quitar sus filas, sin tocar archivos. -->
+      <button
+        type="button"
+        class="boton peligro"
+        title="Quitar de la biblioteca las fotos que no están en el disco"
+        disabled={avisos.ocupado}
+        onclick={pedirOlvidar}
+      >
+        <Icono nombre="menos" />
+        <span>Olvidar</span>
+      </button>
+    {/if}
     <!-- Pilas (spec 023). -->
     {#if dentroDePila}
       <button

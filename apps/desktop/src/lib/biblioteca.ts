@@ -634,6 +634,19 @@ export interface EventoPapelera {
   mensaje: string | null; // con `fallido`
 }
 
+// Fotos desaparecidas (decisión 012): «Olvidar» quita sus filas de la base,
+// con sus álbumes y etiquetas, sin tocar ningún archivo. La interfaz pide
+// confirmación antes; el núcleo vuelve a mirar el disco y no olvida las que
+// tienen archivo (`kept`).
+export interface InformeOlvido {
+  forgotten: number[];
+  kept: { id: number; rel_path: string; reason: string }[];
+}
+
+export function olvidarDesaparecidas(ids: number[]): Promise<InformeOlvido> {
+  return invoke("olvidar_desaparecidas", { ids });
+}
+
 // Ajustes (spec 013): tema de la interfaz. La página lo aplica con
 // `data-tema`; el núcleo ajusta la ventana y lo guarda para el próximo arranque.
 export type Tema = "sistema" | "claro" | "oscuro";

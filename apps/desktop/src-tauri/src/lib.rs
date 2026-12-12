@@ -5,6 +5,7 @@ mod comprobar;
 mod configuracion;
 mod copiar;
 mod copias;
+mod desaparecidas;
 mod diapositivas;
 mod duplicados;
 #[cfg(target_os = "linux")]
@@ -785,6 +786,7 @@ pub fn run() {
             comprobar::comprobacion_estado,
             comprobar::comprobar,
             comprobar::cancelar_comprobacion,
+            desaparecidas::olvidar_desaparecidas,
             copias::copias,
             copias::restaurar_copia,
             crear_biblioteca,

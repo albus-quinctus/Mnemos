@@ -99,6 +99,11 @@ export function coleccionDe(vista: Vista): Coleccion | null {
   return typeof vista === "object" && "coleccion" in vista ? vista.coleccion : null;
 }
 
+/** La colección «Con problemas» (spec 022), que se abre desde Ajustes. */
+export function esConProblemas(vista: Vista): boolean {
+  return coleccionDe(vista) === "con_problemas";
+}
+
 /** Vistas que se abren desde Explorar: una colección, un recuerdo o un lugar. */
 export function esVistaExplorar(vista: Vista): boolean {
   return typeof vista === "object" && ("coleccion" in vista || "rango" in vista || "lugar" in vista);

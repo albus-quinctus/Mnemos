@@ -286,7 +286,7 @@ impl Library {
 
     /// Error claro si la carpeta de originales no está: sin ella, todas las
     /// fotos parecerían desaparecidas y se borrarían sus filas.
-    fn check_disk(&self) -> Result<()> {
+    pub(crate) fn check_disk(&self) -> Result<()> {
         if self.root.join(ORIGINALS_DIR).is_dir() {
             return Ok(());
         }
@@ -329,31 +329,12 @@ impl Library {
         Ok(photos)
     }
 
-    /// Borra la fila de una foto ya sin archivo, con su entrada de búsqueda,
-    /// soltando su vídeo emparejado y rehaciendo su pila;
-    /// sus álbumes y etiquetas se van con ella (`ON DELETE CASCADE`). Si
+    /// Borra la fila de una foto ya sin archivo con [`delete_photo_row`]. Si
     /// ninguna otra foto tiene su huella, borra también su receta y sus
     /// miniaturas, que solo eran suyas.
     fn forget_photo(&mut self, photo: &Trashed) -> Result<()> {
         let tx = self.conn.transaction()?;
-        let stack: Option<i64> = tx.query_row(
-            "SELECT stack_id FROM photos WHERE id = ?1",
-            [photo.id],
-            |r| r.get(0),
-        )?;
-        tx.execute("DELETE FROM photo_search WHERE rowid = ?1", [photo.id])?;
-        // Su vídeo emparejado (spec 025) vuelve a ser un vídeo suelto y no se
-        // empareja solo con otra foto. `ON DELETE SET NULL` también lo
-        // soltaría, pero sin marcarlo.
-        tx.execute(
-            "UPDATE photos SET live_photo_id = NULL, live_manual = 1 WHERE live_photo_id = ?1",
-            [photo.id],
-        )?;
-        tx.execute("DELETE FROM photos WHERE id = ?1", [photo.id])?;
-        // La pila no puede quedarse con la portada borrada ni con una sola foto.
-        if let Some(stack) = stack {
-            refresh(&tx, stack)?;
-        }
+        delete_photo_row(&tx, photo.id)?;
         let orphan = match &photo.hash {
             Some(hash) => {
                 let others: i64 = tx.query_row(
@@ -377,6 +358,32 @@ impl Library {
         }
         Ok(())
     }
+}
+
+/// Borra la fila de la foto `id` y lo que cuelga de ella, sin tocar ningún
+/// archivo: su entrada de búsqueda, su vídeo emparejado (que queda suelto) y
+/// su sitio en la pila, que se rehace; sus álbumes, etiquetas y trabajos
+/// pendientes se van con ella (`ON DELETE CASCADE`). La usan «Eliminar para
+/// siempre» y «Olvidar» (decisión 012), dentro de su transacción.
+pub(crate) fn delete_photo_row(tx: &rusqlite::Connection, id: i64) -> Result<()> {
+    let stack: Option<i64> =
+        tx.query_row("SELECT stack_id FROM photos WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })?;
+    tx.execute("DELETE FROM photo_search WHERE rowid = ?1", [id])?;
+    // Su vídeo emparejado (spec 025) vuelve a ser un vídeo suelto y no se
+    // empareja solo con otra foto. `ON DELETE SET NULL` también lo soltaría,
+    // pero sin marcarlo.
+    tx.execute(
+        "UPDATE photos SET live_photo_id = NULL, live_manual = 1 WHERE live_photo_id = ?1",
+        [id],
+    )?;
+    tx.execute("DELETE FROM photos WHERE id = ?1", [id])?;
+    // La pila no puede quedarse con la portada borrada ni con una sola foto.
+    if let Some(stack) = stack {
+        refresh(tx, stack)?;
+    }
+    Ok(())
 }
 
 /// Borra el original de una foto de la Papelera. **Es la única función de

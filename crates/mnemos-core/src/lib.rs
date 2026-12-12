@@ -63,7 +63,7 @@ pub use index::{FileError, IndexReport};
 pub use jobs::{JobProgress, JobRun, JobStatus, JobStep, JobStop, MAX_ATTEMPTS};
 pub use library::{Library, LibraryInfo, MediaEdit, PhotoDetails, PhotoMedia, SourceFolderInfo};
 pub use live::{LiveBadge, LiveKind, LiveReport, LiveUndo, MotionMedia};
-pub use missing::Relocated;
+pub use missing::{ForgetReport, MissingPhoto, Relocated};
 pub use organize::{Movidas, Movimiento};
 pub use paths::RelPath;
 pub use places::{Place, PlaceCard};

@@ -52,6 +52,11 @@
 //! importar, indexar y abrir, separar y deshacer, archivar, tirar y restaurar
 //! (el vídeo va con su foto) y exportar con el movimiento no tocan los
 //! originales, y ningún archivo aparece, cambia de sitio ni de nombre.
+//!
+//! Spec 029 (decisión 012): reubicar al indexar y al comprobar una foto movida
+//! a mano, listar las desaparecidas y «Olvidar» (negado con el archivo
+//! presente) solo cambian filas: ningún original cambia y en `.mnemos/` la
+//! receta y las miniaturas siguen igual.
 
 #![cfg(test)]
 
@@ -1488,4 +1493,94 @@ fn las_fotos_con_movimiento_no_tocan_los_originales() {
     let lib = Library::open(raiz.path()).unwrap();
     comprobar(&lib, "cerrar y abrir");
     assert_eq!(estado(origen.path()), origen_antes, "el origen ha cambiado");
+}
+
+#[test]
+fn reubicar_y_olvidar_no_tocan_los_originales_ni_las_recetas() {
+    let (_origen, raiz, mut lib, fotos) = biblioteca();
+    let ids: Vec<i64> = fotos.iter().map(|f| f.0).collect();
+    // Una edición guardada de verdad (receta en `.mnemos/ediciones/`), para
+    // ver que reubicar y olvidar la conservan.
+    let giro = Geometry {
+        rotate: 90,
+        ..Geometry::default()
+    };
+    assert_eq!(lib.save_edit(ids[0], giro).unwrap(), 1);
+    assert!(
+        fs::read_dir(raiz.path().join(".mnemos/ediciones"))
+            .unwrap()
+            .next()
+            .is_some()
+    );
+    let ruta_de = |lib: &Library, id: i64| -> String {
+        lib.connection()
+            .query_row("SELECT rel_path FROM photos WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+
+    // El usuario mueve a mano la primera foto a otra carpeta (en la prueba,
+    // fuera de MNEMOS) y vuelve a indexar y a comprobar: se reubica.
+    let vieja = ruta_de(&lib, ids[0]);
+    let nueva = format!(
+        "Originales/movida/{}",
+        Path::new(&vieja).file_name().unwrap().to_string_lossy()
+    );
+    fs::create_dir_all(raiz.path().join("Originales/movida")).unwrap();
+    fs::rename(raiz.path().join(&vieja), raiz.path().join(&nueva)).unwrap();
+    let antes = estado(raiz.path());
+    let datos_antes = estado_de_datos(raiz.path());
+    let informe = lib.index().unwrap();
+    assert_eq!(
+        (informe.relocated, informe.added, informe.missing),
+        (1, 0, 0)
+    );
+    assert_eq!(ruta_de(&lib, ids[0]), nueva);
+    lib.verify(VerifyOptions::default(), &AtomicBool::new(false), |_| {})
+        .unwrap();
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "reubicar ha cambiado un original"
+    );
+    // La comprobación apunta su vuelta en `comprobacion.json`; nada más cambia.
+    let mut datos = estado_de_datos(raiz.path());
+    assert!(datos.remove(Path::new("comprobacion.json")).is_some());
+    assert_eq!(
+        datos, datos_antes,
+        "reubicar ha cambiado algo de `.mnemos/` fuera de la base"
+    );
+
+    // Olvidar una foto cuyo archivo está: se niega y no cambia nada.
+    let negado = lib.forget_missing(&ids[..1]).unwrap();
+    assert!(negado.forgotten.is_empty());
+    assert_eq!(negado.kept.len(), 1);
+
+    // Ahora el usuario borra el archivo a mano: olvidarla solo quita la fila.
+    fs::remove_file(raiz.path().join(&nueva)).unwrap();
+    let antes = estado(raiz.path());
+    let datos_antes = estado_de_datos(raiz.path());
+    let faltan = lib.missing_photos().unwrap();
+    assert_eq!(faltan.len(), 1);
+    assert_eq!(faltan[0].id, ids[0]);
+    let olvidadas = lib.forget_missing(&ids).unwrap();
+    assert_eq!(olvidadas.forgotten, [ids[0]]);
+    assert_eq!(olvidadas.kept.len(), ids.len() - 1);
+    drop(lib);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "olvidar ha cambiado un original"
+    );
+    assert_eq!(
+        estado_de_datos(raiz.path()),
+        datos_antes,
+        "olvidar ha cambiado la receta o las miniaturas"
+    );
+    let lib = Library::open(raiz.path()).unwrap();
+    assert_eq!(
+        lib.view_page(View::Photos, None, 100).unwrap().photos.len(),
+        ids.len() - 1
+    );
 }
