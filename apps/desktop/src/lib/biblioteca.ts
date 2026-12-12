@@ -146,8 +146,9 @@ export type Alcance = "pila" | "foto";
 
 // Lo que devuelven archivar, enviar a la Papelera y restaurar: la interfaz lo
 // guarda y lo entrega a `deshacerMovidas`. Solo `changed` es legible; `pilas`
-// y `fechas` son opacos. `fechas` solo viene al restaurar: la fecha de envío a
-// la Papelera de cada foto, para que «Deshacer» no reinicie los 30 días.
+// y `fechas` son opacos. `fechas` solo viene al restaurar o desarchivar: la
+// fecha de envío a la Papelera o de archivo de cada foto, para que «Deshacer»
+// la devuelva tal cual (y no reinicie los 30 días de la Papelera).
 export type Movimiento = "archivar" | "desarchivar" | "papelera" | "restaurar";
 
 export interface Movidas {
