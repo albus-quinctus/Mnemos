@@ -8,17 +8,91 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use mnemos_core::LiveUndo;
 use serde::Serialize;
 use tauri::State;
+use tempfile::TempDir;
 
 use crate::videos::orden_abrir;
-use crate::{OpenLibrary, with_library, with_library_mut};
+use crate::{OpenLibrary, lock, with_library, with_library_mut};
 
-/// Carpeta, dentro de la temporal del sistema, a la que se escriben los
-/// clips para abrirlos fuera. Nunca está en la biblioteca.
-const CARPETA_TEMPORAL: &str = "mnemos-movimiento";
+/// Prefijo de la carpeta, dentro de la temporal del sistema, a la que se
+/// escriben los clips para abrirlos fuera. El resto del nombre es aleatorio.
+/// Nunca está en la biblioteca.
+const PREFIJO_CARPETA: &str = "mnemos-movimiento-";
+
+/// Cuántos nombres libres se prueban para un clip (`7.mp4`, `7-2.mp4`…)
+/// antes de rendirse.
+const MAX_NOMBRES: u32 = 1000;
+
+/// La carpeta temporal propia de este proceso para los clips (S-06 de la
+/// revisión de seguridad 0.5): nombre aleatorio y, en Unix, permisos 0700,
+/// así que nadie más puede dejar nada dentro. Se crea al abrir el primer clip
+/// y se borra al cerrar la app (`limpiar`) con todo lo que hay dentro, que
+/// solo puede ser lo que ha escrito este proceso. Mientras la app está
+/// abierta los clips siguen ahí para el reproductor externo. Si la app muere
+/// sin cerrarse, la carpeta se queda en la temporal del sistema.
+#[derive(Default)]
+pub struct ClipsTemporales(Mutex<Option<TempDir>>);
+
+impl ClipsTemporales {
+    /// La carpeta, creada la primera vez que se pide.
+    fn carpeta(&self) -> io::Result<PathBuf> {
+        let mut carpeta = lock(&self.0);
+        if let Some(dir) = carpeta.as_ref() {
+            return Ok(dir.path().to_path_buf());
+        }
+        let dir = crear_carpeta(&std::env::temp_dir())?;
+        let ruta = dir.path().to_path_buf();
+        *carpeta = Some(dir);
+        Ok(ruta)
+    }
+
+    /// Borra la carpeta y los clips. Se llama al cerrar la app.
+    pub fn limpiar(&self) {
+        if let Some(dir) = lock(&self.0).take() {
+            // En Windows falla si el reproductor aún tiene el clip abierto:
+            // entonces se queda en la temporal del sistema.
+            let _ = dir.close();
+        }
+    }
+}
+
+/// Crea dentro de `base` una carpeta nueva con nombre aleatorio (nunca
+/// acepta una que ya exista) y se asegura de que solo la puede abrir el
+/// usuario actual.
+fn crear_carpeta(base: &Path) -> io::Result<TempDir> {
+    let dir = tempfile::Builder::new()
+        .prefix(PREFIJO_CARPETA)
+        .tempdir_in(base)?;
+    asegurar_privada(dir.path())?;
+    Ok(dir)
+}
+
+/// Comprueba que `carpeta` es una carpeta (no un enlace) con permisos 0700 y,
+/// si no los tiene, se los pone.
+#[cfg(unix)]
+fn asegurar_privada(carpeta: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = fs::symlink_metadata(carpeta)?;
+    if !meta.is_dir() {
+        return Err(io::Error::other("la carpeta temporal no es una carpeta"));
+    }
+    if meta.permissions().mode() & 0o777 != 0o700 {
+        fs::set_permissions(carpeta, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn asegurar_privada(carpeta: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(carpeta)?.is_dir() {
+        return Err(io::Error::other("la carpeta temporal no es una carpeta"));
+    }
+    Ok(())
+}
 
 /// Lo que Detalles enseña del movimiento de una foto.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -141,21 +215,25 @@ pub async fn datos_movimiento(
 }
 
 /// Abre el movimiento de la foto `id` con el programa del sistema. El clip
-/// incrustado se escribe antes en la carpeta temporal del sistema (nunca en
-/// la biblioteca); el vídeo emparejado se abre en su sitio, sin copiarlo.
+/// incrustado se escribe antes en la carpeta temporal propia de la app
+/// (`ClipsTemporales`, nunca en la biblioteca); el vídeo emparejado se abre
+/// en su sitio, sin copiarlo.
 #[tauri::command]
-pub fn abrir_movimiento_fuera(id: i64, estado: State<'_, OpenLibrary>) -> Result<(), String> {
+pub fn abrir_movimiento_fuera(
+    id: i64,
+    estado: State<'_, OpenLibrary>,
+    clips: State<'_, ClipsTemporales>,
+) -> Result<(), String> {
     let ruta = match fuente(id, &estado)?.ok_or("la foto no tiene movimiento")? {
         Fuente::Clip {
             ruta,
             offset,
             length,
             ..
-        } => {
-            let carpeta = std::env::temp_dir().join(CARPETA_TEMPORAL);
-            escribir_clip(&ruta, offset, length, &carpeta, id)
-                .map_err(|e| format!("no se puede preparar el clip: {e}"))?
-        }
+        } => clips
+            .carpeta()
+            .and_then(|carpeta| escribir_clip(&ruta, offset, length, &carpeta, id))
+            .map_err(|e| format!("no se puede preparar el clip: {e}"))?,
         Fuente::Video { ruta, .. } => {
             if !ruta.is_file() {
                 return Err("el archivo no está en el disco".into());
@@ -171,8 +249,11 @@ pub fn abrir_movimiento_fuera(id: i64, estado: State<'_, OpenLibrary>) -> Result
 
 /// Copia por trozos los `length` bytes del clip que empiezan en `offset`
 /// dentro de `origen` a `carpeta/<id>.mp4` (o `.mov` si es QuickTime) y
-/// devuelve la ruta. Reemplaza el de una vez anterior, pero solo al terminar:
-/// escribe a un temporal y lo renombra. `origen` solo se lee.
+/// devuelve la ruta. Nunca reemplaza ni sigue nada que ya exista: escribe a
+/// un temporal nuevo (`create_new`, nombre aleatorio) y solo al terminar lo
+/// mueve sin reemplazar a `<id>.mp4` o, si está cogido (el reproductor puede
+/// tener abierto el de una vez anterior), a `<id>-2.mp4`, `<id>-3.mp4`…
+/// `origen` solo se lee.
 fn escribir_clip(
     origen: &Path,
     offset: u64,
@@ -195,30 +276,38 @@ fn escribir_clip(
         && &cabecera[4..8] == b"ftyp"
         && &cabecera[8..12] == b"qt  ";
     let ext = if quicktime { "mov" } else { "mp4" };
-    fs::create_dir_all(carpeta)?;
-    let destino = carpeta.join(format!("{id}.{ext}"));
-    let parte = carpeta.join(format!(".{id}.{}.part", std::process::id()));
-    let escrito = (|| {
-        let mut salida = File::create(&parte)?;
-        archivo.seek(SeekFrom::Start(offset))?;
-        let copiados = io::copy(&mut (&mut archivo).take(length), &mut salida)?;
-        if copiados != length {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "el archivo se ha acortado a mitad",
-            ));
-        }
-        salida.flush()?;
-        salida.sync_all()?;
-        fs::rename(&parte, &destino)
-    })();
-    match escrito {
-        Ok(()) => Ok(destino),
-        Err(e) => {
-            let _ = fs::remove_file(&parte);
-            Err(e)
+    // Si algo falla, el temporal se borra al soltarlo.
+    let mut parte = tempfile::Builder::new()
+        .prefix(&format!(".{id}."))
+        .suffix(".part")
+        .tempfile_in(carpeta)?;
+    archivo.seek(SeekFrom::Start(offset))?;
+    let salida = parte.as_file_mut();
+    let copiados = io::copy(&mut (&mut archivo).take(length), salida)?;
+    if copiados != length {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "el archivo se ha acortado a mitad",
+        ));
+    }
+    salida.flush()?;
+    salida.sync_all()?;
+    for n in 1..=MAX_NOMBRES {
+        let destino = if n == 1 {
+            carpeta.join(format!("{id}.{ext}"))
+        } else {
+            carpeta.join(format!("{id}-{n}.{ext}"))
+        };
+        match parte.persist_noclobber(&destino) {
+            Ok(_) => return Ok(destino),
+            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => parte = e.file,
+            Err(e) => return Err(e.error),
         }
     }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no queda ningún nombre libre para el clip",
+    ))
 }
 
 #[cfg(test)]
@@ -241,26 +330,152 @@ mod tests {
     #[test]
     fn escribe_el_clip_aparte_sin_tocar_la_foto() {
         let (dir, ruta, clip, todo) = foto_con_clip(b"mp42");
-        let carpeta = dir.path().join("tmp").join(CARPETA_TEMPORAL);
-        let destino = escribir_clip(&ruta, 700, 5000, &carpeta, 7).unwrap();
+        let carpeta = crear_carpeta(dir.path()).unwrap();
+        let carpeta = carpeta.path();
+        let destino = escribir_clip(&ruta, 700, 5000, carpeta, 7).unwrap();
         assert_eq!(destino, carpeta.join("7.mp4"));
         assert_eq!(fs::read(&destino).unwrap(), clip);
         assert_eq!(fs::read(&ruta).unwrap(), todo);
-        // Una segunda vez reemplaza la anterior y no deja temporales.
-        escribir_clip(&ruta, 700, 5000, &carpeta, 7).unwrap();
-        assert_eq!(fs::read_dir(&carpeta).unwrap().count(), 1);
+        // Una segunda vez no pisa la anterior (el reproductor puede tenerla
+        // abierta) y no deja temporales.
+        let otra = escribir_clip(&ruta, 700, 5000, carpeta, 7).unwrap();
+        assert_eq!(otra, carpeta.join("7-2.mp4"));
+        assert_eq!(fs::read(&otra).unwrap(), clip);
+        assert_eq!(fs::read(&destino).unwrap(), clip);
+        assert_eq!(fs::read_dir(carpeta).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn dos_clips_seguidos_no_se_pisan() {
+        // Mismo `id` en dos bibliotecas distintas: cada clip con lo suyo.
+        let (_a, ruta_a, clip_a, _) = foto_con_clip(b"mp42");
+        let (_b, ruta_b, clip_b, _) = foto_con_clip(b"isom");
+        assert_ne!(clip_a, clip_b);
+        let dir = tempfile::tempdir().unwrap();
+        let carpeta = crear_carpeta(dir.path()).unwrap();
+        let carpeta = carpeta.path();
+        let primero = escribir_clip(&ruta_a, 700, 5000, carpeta, 5).unwrap();
+        let segundo = escribir_clip(&ruta_b, 700, 5000, carpeta, 5).unwrap();
+        let tercero = escribir_clip(&ruta_b, 700, 5000, carpeta, 6).unwrap();
+        assert_eq!(primero, carpeta.join("5.mp4"));
+        assert_eq!(segundo, carpeta.join("5-2.mp4"));
+        assert_eq!(tercero, carpeta.join("6.mp4"));
+        assert_eq!(fs::read(&primero).unwrap(), clip_a);
+        assert_eq!(fs::read(&segundo).unwrap(), clip_b);
+        assert_eq!(fs::read(&tercero).unwrap(), clip_b);
+        assert_eq!(fs::read_dir(carpeta).unwrap().count(), 3);
     }
 
     #[test]
     fn un_clip_quicktime_sale_como_mov_y_uno_que_no_cabe_falla() {
         let (dir, ruta, clip, _) = foto_con_clip(b"qt  ");
-        let carpeta = dir.path().join("tmp");
-        let destino = escribir_clip(&ruta, 700, 5000, &carpeta, 3).unwrap();
+        let carpeta = crear_carpeta(dir.path()).unwrap();
+        let carpeta = carpeta.path();
+        let destino = escribir_clip(&ruta, 700, 5000, carpeta, 3).unwrap();
         assert_eq!(destino, carpeta.join("3.mov"));
         assert_eq!(fs::read(&destino).unwrap(), clip);
-        assert!(escribir_clip(&ruta, 700, 9999, &carpeta, 4).is_err());
-        assert!(escribir_clip(&ruta, 700, 0, &carpeta, 4).is_err());
-        assert_eq!(fs::read_dir(&carpeta).unwrap().count(), 1);
+        assert!(escribir_clip(&ruta, 700, 9999, carpeta, 4).is_err());
+        assert!(escribir_clip(&ruta, 700, 0, carpeta, 4).is_err());
+        assert_eq!(fs::read_dir(carpeta).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    fn permisos(ruta: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(ruta).unwrap().permissions().mode() & 0o777
+    }
+
+    /// S-06: otro usuario ha preparado la carpeta de antes
+    /// (`mnemos-movimiento/`) con enlaces con los nombres que usaba el clip.
+    /// MNEMOS no la usa: crea una nueva, propia y con permisos 0700.
+    #[cfg(unix)]
+    #[test]
+    fn no_usa_una_carpeta_preparada_por_otro() {
+        let (dir, ruta, clip, _) = foto_con_clip(b"mp42");
+        let victima = dir.path().join("victima.txt");
+        fs::write(&victima, b"intacto").unwrap();
+        let base = dir.path().join("tmp");
+        let ajena = base.join("mnemos-movimiento");
+        fs::create_dir_all(&ajena).unwrap();
+        let parte = ajena.join(format!(".7.{}.part", std::process::id()));
+        std::os::unix::fs::symlink(&victima, &parte).unwrap();
+        std::os::unix::fs::symlink(&victima, ajena.join("7.mp4")).unwrap();
+
+        let propia = crear_carpeta(&base).unwrap();
+        let carpeta = propia.path();
+        assert_ne!(carpeta, ajena);
+        assert_eq!(carpeta.parent(), Some(base.as_path()));
+        let nombre = carpeta.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(nombre.starts_with(PREFIJO_CARPETA) && nombre.len() > PREFIJO_CARPETA.len());
+        assert!(fs::symlink_metadata(carpeta).unwrap().is_dir());
+        assert_eq!(permisos(carpeta), 0o700);
+        assert_eq!(fs::read_dir(carpeta).unwrap().count(), 0);
+
+        let destino = escribir_clip(&ruta, 700, 5000, carpeta, 7).unwrap();
+        assert_eq!(destino, carpeta.join("7.mp4"));
+        assert_eq!(fs::read(&destino).unwrap(), clip);
+        assert_eq!(fs::read(&victima).unwrap(), b"intacto");
+        assert!(fs::symlink_metadata(&parte).unwrap().is_symlink());
+        assert_eq!(fs::read_dir(&ajena).unwrap().count(), 2);
+        // Cada vez, un nombre distinto.
+        let otra = crear_carpeta(&base).unwrap();
+        assert_ne!(otra.path(), carpeta);
+    }
+
+    /// El clip se crea con `create_new`: si ya hay algo con su nombre, aunque
+    /// sea un enlace, ni lo sigue ni lo reemplaza.
+    #[cfg(unix)]
+    #[test]
+    fn el_clip_no_sigue_ni_reemplaza_lo_que_ya_existe() {
+        let (dir, ruta, clip, _) = foto_con_clip(b"mp42");
+        let victima = dir.path().join("victima.txt");
+        fs::write(&victima, b"intacto").unwrap();
+        let propia = crear_carpeta(dir.path()).unwrap();
+        let carpeta = propia.path();
+        let enlace = carpeta.join("7.mp4");
+        std::os::unix::fs::symlink(&victima, &enlace).unwrap();
+        let destino = escribir_clip(&ruta, 700, 5000, carpeta, 7).unwrap();
+        assert_eq!(destino, carpeta.join("7-2.mp4"));
+        assert_eq!(fs::read(&destino).unwrap(), clip);
+        assert_eq!(permisos(&destino) & 0o077, 0);
+        assert!(fs::symlink_metadata(&enlace).unwrap().is_symlink());
+        assert_eq!(fs::read(&victima).unwrap(), b"intacto");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn asegura_los_permisos_0700_de_la_carpeta() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let abierta = dir.path().join("abierta");
+        fs::create_dir(&abierta).unwrap();
+        fs::set_permissions(&abierta, fs::Permissions::from_mode(0o755)).unwrap();
+        asegurar_privada(&abierta).unwrap();
+        assert_eq!(permisos(&abierta), 0o700);
+        let enlace = dir.path().join("enlace");
+        std::os::unix::fs::symlink(&abierta, &enlace).unwrap();
+        assert!(asegurar_privada(&enlace).is_err());
+    }
+
+    #[test]
+    fn la_carpeta_de_la_app_es_una_por_proceso_y_se_borra_al_cerrar() {
+        let (_dir, ruta, clip, _) = foto_con_clip(b"mp42");
+        let clips = ClipsTemporales::default();
+        let carpeta = clips.carpeta().unwrap();
+        assert_eq!(clips.carpeta().unwrap(), carpeta);
+        assert_eq!(carpeta.parent(), Some(std::env::temp_dir().as_path()));
+        assert_ne!(carpeta, std::env::temp_dir().join("mnemos-movimiento"));
+        #[cfg(unix)]
+        assert_eq!(permisos(&carpeta), 0o700);
+        let destino = escribir_clip(&ruta, 700, 5000, &carpeta, 1).unwrap();
+        assert_eq!(fs::read(&destino).unwrap(), clip);
+        clips.limpiar();
+        assert!(!carpeta.exists());
+        // Si se vuelve a pedir, otra nueva.
+        let nueva = clips.carpeta().unwrap();
+        assert_ne!(nueva, carpeta);
+        clips.limpiar();
+        assert!(!nueva.exists());
     }
 
     #[test]

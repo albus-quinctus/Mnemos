@@ -82,9 +82,13 @@ de la spec 017. Lo único nuevo de verdad es el portapapeles.
   extensión del formato que se guarda, se le añade (`viaje` → `viaje.jpg`;
   una editada de un HEIC sale `.jpg`). No se convierte de formato por cambiar
   la extensión.
-- **Sobrescribir:** aquí sí, porque el diálogo del sistema ya pregunta
-  «¿Reemplazar?». Se escribe a un temporal en la misma carpeta y se renombra
-  encima al terminar, así que si falla, el archivo anterior queda intacto.
+- **Sobrescribir:** solo la ruta elegida, porque el diálogo del sistema ya
+  pregunta «¿Reemplazar?». Se escribe a un temporal en la misma carpeta y se
+  renombra encima al terminar, así que si falla, el archivo anterior queda
+  intacto. Si MNEMOS ha añadido la extensión, el diálogo no ha preguntado por
+  esa ruta: nunca se reemplaza y, si ya existe, se usa el primer nombre libre
+  como al exportar (`vacaciones` con `vacaciones.png` en la carpeta →
+  `vacaciones (1).png`). El aviso muestra la ruta real.
 - Aviso «Guardada en <ruta completa>» con «Mostrar en la carpeta».
 - Solo desde el visor (una foto). Para varias, Exportar.
 
