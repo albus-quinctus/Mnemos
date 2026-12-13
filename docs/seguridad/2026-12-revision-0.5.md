@@ -48,6 +48,21 @@ MNEMOS es local y no tiene red. Se consideran atacantes realistas: **un archivo 
 | S-09 | Informativa | `Access-Control-Allow-Origin: *` en las respuestas de vídeo | `apps/desktop/src-tauri/src/media.rs:254` |
 | S-10 | Informativa | Nombres de archivo sin sanear al exportar a Windows y al imprimirlos en la terminal | `crates/mnemos-core/src/export.rs:378`, `crates/mnemos-cli/src/main.rs` |
 
+## Estado
+
+A 9 de diciembre de 2026. Los hallazgos de abajo son el registro de la revisión y no se reescriben; aquí se sigue su arreglo. «PR por abrir»: la rama está subida y su PR aún no se ha abierto.
+
+| Id | Estado | Notas |
+|---|---|---|
+| S-01 | Arreglado en `develop` (PR #233, `fix/seguridad-abrir-con-windows`) | Falta probarlo en un Windows real. La rama `ci/pruebas-escritorio-windows` (PR por abrir) ejecuta las pruebas de `mnemos-desktop` en la CI de Windows. |
+| S-02 | Arreglado en `develop` (PR #232, `fix/seguridad-huella-rutas`) | Tratar como dañada una base con huellas no válidas va con S-08. |
+| S-03, S-05 | Arreglo en `fix/seguridad-limites-de-lectura` (PR por abrir) | Solo se leen archivos normales, sin seguir enlaces, y con tope: 1 MiB el JSON de Takeout y las recetas, 512 MiB las imágenes (no RAW) y 16 MiB las miniaturas guardadas. Fuera: `verify.rs` lee `.mnemos/comprobacion.json` sin tope; las demás aperturas de originales siguen con `File::open` (solo un riesgo si alguien cambia un original por un FIFO después de indexarlo). |
+| S-04 | Arreglo en `fix/seguridad-guardar-como` (PR por abrir) | Si MNEMOS añade la extensión, escribe con un nombre libre en vez de reemplazar. |
+| S-06 | Arreglo en `fix/seguridad-temporal-movimiento` (PR por abrir) | Carpeta temporal propia, de nombre aleatorio y con permisos 0700. |
+| S-07 | Sin cambios | Informativo: no se ha visto un uso real. Por revisar: `orden_mostrar` (`copiar.rs`) pasa `/select,<ruta>` a `explorer` con `.arg()` y no con `raw_arg` como S-01. No pasa por `cmd`, pero una coma o unas comillas en el nombre podrían confundir a `explorer`. |
+| S-08 | Arreglo en `fix/seguridad-base-de-fiar` (PR por abrir) | `trusted_schema = OFF`, modo defensivo y base dañada si hay huellas no válidas, también al restaurar. Fuera: al restaurar no se exigen las tablas propias ni se rechazan disparadores o vistas ajenos a las migraciones (con `trusted_schema = OFF` y el modo defensivo el riesgo baja). |
+| S-09, S-10 | Arreglo en `fix/seguridad-nombres-y-cabeceras` (PR por abrir) | Falta comprobar a mano en Linux, macOS y Windows que la miniatura de vídeo se sigue generando (cabecera `Origin` de cada motor web). Fuera: la CLI no escapa los caracteres de formato Unicode (p. ej. U+202E); `print_duplicates` corta la huella por bytes (12 primeros) y entraría en pánico con una huella no ASCII (con S-08 ya no se abre una base así). |
+
 ## Hallazgos
 
 ### S-01 · Inyección de órdenes en Windows al abrir un vídeo con otra aplicación

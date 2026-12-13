@@ -36,6 +36,8 @@ pub(crate) struct Geo {
 const MAX_DESCRIPTION: usize = 10_000;
 
 /// Los `.json` de Takeout ocupan unos cientos de bytes; uno enorme no es suyo.
+/// Ni siquiera con una descripción de [`MAX_DESCRIPTION`] caracteres, todos
+/// escapados como `\uXXXX`, pasaría de 60 KB: 1 MiB deja mucho margen.
 const MAX_JSON: u64 = 1 << 20;
 
 /// Los `.json` de cada carpeta del origen, leídos una sola vez por carpeta.
@@ -133,11 +135,12 @@ fn split_copy(stem: &str) -> (&str, Option<&str>) {
     (stem, None)
 }
 
+/// Lee un `.json` del origen. Se eligen por el nombre, así que puede ser
+/// cualquier cosa: solo se leen archivos normales de hasta [`MAX_JSON`] bytes
+/// (ni enlaces, ni FIFOs, ni dispositivos).
 fn read_json(path: &Path) -> Option<Value> {
-    if fs::metadata(path).ok()?.len() > MAX_JSON {
-        return None;
-    }
-    let value: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let bytes = mnemos_imaging::read_regular_limited(path, MAX_JSON).ok()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
     value.is_object().then_some(value)
 }
 
@@ -292,7 +295,7 @@ fn album_id(conn: &Connection, name: &str) -> Result<i64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -486,5 +489,79 @@ mod tests {
         for no in ["Viaje 2019", "2019", "Fotos de Asturias", "Fotos de 19"] {
             assert!(!is_year_folder(no), "{no}");
         }
+    }
+
+    /// S-03: el tope de 1 MiB vale también para un `.json` que sí es JSON
+    /// (espacios al final).
+    #[test]
+    fn un_json_de_mas_de_1_mib_se_ignora() {
+        let json = r#"{"photoTakenTime":{"timestamp":"1679579100"}}"#;
+        let relleno = |n: u64| format!("{json}{}", " ".repeat(n as usize - json.len()));
+        assert!(meta_of(&relleno(MAX_JSON)).is_some());
+        assert_eq!(meta_of(&relleno(MAX_JSON + 1)), None);
+    }
+
+    /// Crea un FIFO con `mkfifo`, o `None` si no se puede (entonces la prueba
+    /// se salta).
+    #[cfg(unix)]
+    pub(crate) fn mkfifo(path: &Path) -> Option<()> {
+        let status = std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .ok()?;
+        status.success().then_some(())
+    }
+
+    /// Ejecuta `f` en otro hilo y falla si no acaba en 20 s, por ejemplo
+    /// porque se ha quedado esperando en un FIFO. El hilo bloqueado no impide
+    /// que terminen las pruebas.
+    #[cfg(unix)]
+    pub(crate) fn sin_bloquearse<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let hilo = std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        let value = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("la lectura se ha quedado esperando en el FIFO");
+        hilo.join().unwrap();
+        value
+    }
+
+    /// S-03: un `.json` que es un FIFO no deja la lectura esperando.
+    #[cfg(unix)]
+    #[test]
+    fn un_json_que_es_un_fifo_no_se_abre() {
+        let dir = tempfile::tempdir().unwrap();
+        let carpeta = dir.path().join("Picos");
+        fs::create_dir_all(&carpeta).unwrap();
+        let foto = carpeta.join("IMG_1.jpg.supplemental-metadata.json");
+        if mkfifo(&foto).is_none() || mkfifo(&carpeta.join("metadata.json")).is_none() {
+            eprintln!("sin mkfifo: se salta la prueba");
+            return;
+        }
+        let img = carpeta.join("IMG_1.jpg");
+        let (meta, album) = sin_bloquearse(move || {
+            let mut sidecars = Sidecars::default();
+            (sidecars.photo(&img), sidecars.album(&img))
+        });
+        assert_eq!((meta, album), (None, None));
+    }
+
+    /// S-03: un enlace a `/dev/zero` mide 0 bytes según `metadata`, pero no se
+    /// acaba nunca. No se sigue.
+    #[cfg(unix)]
+    #[test]
+    fn un_json_enlazado_a_dev_zero_no_se_lee() {
+        let dir = tempfile::tempdir().unwrap();
+        let carpeta = dir.path().join("Picos");
+        fs::create_dir_all(&carpeta).unwrap();
+        for nombre in ["IMG_1.jpg.supplemental-metadata.json", "metadata.json"] {
+            std::os::unix::fs::symlink("/dev/zero", carpeta.join(nombre)).unwrap();
+        }
+        let img = carpeta.join("IMG_1.jpg");
+        let mut sidecars = Sidecars::default();
+        assert_eq!(sidecars.photo(&img), None);
+        assert_eq!(sidecars.album(&img), None);
     }
 }

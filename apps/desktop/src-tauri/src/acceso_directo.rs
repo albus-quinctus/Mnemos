@@ -423,6 +423,9 @@ mod tests {
             .unwrap()
     }
 
+    // Rutas de Linux: en Windows `/home/lilith` no es absoluta y `desde`
+    // devolvería `None`. `AccesoLinux` solo se usa en Linux.
+    #[cfg(unix)]
     #[test]
     fn rutas_segun_xdg_y_home() {
         let a = AccesoLinux::desde(None, Some(OsStr::new("/home/lilith"))).unwrap();
