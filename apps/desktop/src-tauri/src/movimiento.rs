@@ -5,7 +5,7 @@
 //! El clip incrustado se sirve con `mnemos://localhost/movimiento/<id>` (ver
 //! `media.rs`); el vídeo emparejado, con `…/video/<id>` como cualquier vídeo.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -261,7 +261,9 @@ fn escribir_clip(
     carpeta: &Path,
     id: i64,
 ) -> io::Result<PathBuf> {
-    let mut archivo = File::open(origen)?;
+    // Solo un archivo normal: ni un FIFO, que dejaría la copia esperando, ni
+    // un enlace a otro archivo.
+    let mut archivo = mnemos_imaging::open_regular(origen)?;
     let tamano = archivo.metadata()?.len();
     if length == 0 || offset.checked_add(length).is_none_or(|fin| fin > tamano) {
         return Err(io::Error::new(

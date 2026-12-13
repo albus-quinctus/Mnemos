@@ -147,6 +147,44 @@ pub(crate) fn set_taken(conn: &Connection, rel_path: &str, taken: &Taken) -> Res
     Ok(())
 }
 
+/// Pone la fecha de captura de la foto `id` solo si no tiene ninguna
+/// (`taken_at` es NULL), como [`set_taken`]. Una fecha a mano (spec 011) no
+/// se toca nunca: si le falta la automática de reserva, se guarda esta.
+/// Devuelve si cambió algo.
+pub(crate) fn fill_taken(conn: &Connection, id: i64, taken: &Taken) -> Result<bool> {
+    if taken.when.is_none() {
+        return Ok(false);
+    }
+    let p = taken.sql_params();
+    let args = params![
+        id,
+        p.exact,
+        p.local,
+        taken.source.as_str(),
+        p.wall,
+        p.offset
+    ];
+    let at = taken_at_sql(2, 3);
+    let changed = conn.execute(
+        &format!(
+            "UPDATE photos SET taken_at = {at}, taken_source = ?4,
+                 taken_local = {local}, taken_offset = ?6
+             WHERE id = ?1 AND taken_at IS NULL AND taken_source IS NOT '{MANUAL}'",
+            local = taken_local_sql(5, &at, "modified_at")
+        ),
+        args,
+    )? + conn.execute(
+        &format!(
+            "UPDATE photos SET taken_auto_at = {at}, taken_auto_source = ?4,
+                 taken_auto_local = {local}, taken_auto_offset = ?6
+             WHERE id = ?1 AND taken_source = '{MANUAL}' AND taken_auto_at IS NULL",
+            local = taken_local_sql(5, &at, "NULL")
+        ),
+        args,
+    )?;
+    Ok(changed > 0)
+}
+
 /// Afina la hora local de una foto ya registrada (spec 022) con lo que dice
 /// su original: si `taken` sale de la misma fuente que la fecha guardada y
 /// trae la hora de la cámara, guarda esa hora y su desfase. No cambia la
@@ -282,6 +320,11 @@ impl Taken {
         }
     }
 
+    /// Fecha de captura leída del EXIF.
+    pub(crate) fn exif(t: CaptureTime) -> Self {
+        Self::new(When::Local(t), Source::Exif)
+    }
+
     /// Fecha de una foto que ya está en la biblioteca: EXIF o nombre.
     pub(crate) fn of_file(path: &Path) -> Self {
         Self::find(path, None)
@@ -299,7 +342,7 @@ impl Taken {
                 return Self::new(When::Local(t), Source::Video);
             }
         } else if let Some(t) = mnemos_imaging::capture_time(path) {
-            return Self::new(When::Local(t), Source::Exif);
+            return Self::exif(t);
         }
         let name = path
             .file_stem()

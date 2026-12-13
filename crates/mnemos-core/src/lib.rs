@@ -13,6 +13,7 @@ pub mod db;
 pub mod duplicates;
 pub mod edits;
 pub mod error;
+pub mod exif_reread;
 pub mod explore;
 pub mod export;
 pub mod export_many;
@@ -52,6 +53,7 @@ pub use duplicates::{
 };
 pub use edits::{EditSummary, EditVersion, StoredRecipe};
 pub use error::{Error, Result};
+pub use exif_reread::ExifRereadReport;
 pub use explore::{CollectionCard, Explore, Memory};
 pub use export::ExportSize;
 pub use filters::{
