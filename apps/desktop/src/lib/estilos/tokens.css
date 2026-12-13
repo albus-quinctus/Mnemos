@@ -33,6 +33,8 @@
   --visor-texto: #ececee;
   --visor-texto-suave: #a0a1a7;
   --visor-error: #f2938c;
+  --visor-acento: #7aa7f5; /* el --acento del tema oscuro */
+  --visor-acento-texto: #0d1a33;
 
   --radio: 8px;
   --objetivo: 44px; /* tamaño mínimo de clic */
