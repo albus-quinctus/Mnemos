@@ -5,6 +5,7 @@
 //! Descargas, sin preguntar. «Guardar como…» guarda en el archivo que el
 //! usuario elige en el diálogo del sistema. Nada de esto toca la biblioteca.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +17,8 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::exportacion::{Exportacion, exportar_varias};
+#[cfg(not(windows))]
+use crate::videos::sin_entorno_de_la_appimage;
 use crate::{OpenLibrary, with_library};
 
 /// Raíz de la biblioteca y lo que hace falta para leer la foto `id`.
@@ -180,9 +183,9 @@ pub fn mostrar_en_carpeta(ruta: String) -> Result<(), String> {
         return Err("El archivo ya no está ahí".into());
     }
     let mut orden = if ruta.is_dir() {
-        orden_abrir_carpeta(&ruta)
+        orden_abrir_carpeta(&ruta)?
     } else {
-        orden_mostrar(&ruta)
+        orden_mostrar(&ruta)?
     };
     orden
         .spawn()
@@ -191,39 +194,92 @@ pub fn mostrar_en_carpeta(ruta: String) -> Result<(), String> {
 }
 
 /// La orden de cada sistema para enseñar un archivo en su carpeta.
-fn orden_mostrar(ruta: &Path) -> Command {
-    if cfg!(target_os = "windows") {
-        // `explorer` quiere `/select,` y la ruta en el mismo argumento.
-        let mut arg = std::ffi::OsString::from("/select,");
-        arg.push(ruta);
+fn orden_mostrar(ruta: &Path) -> Result<Command, String> {
+    #[cfg(windows)]
+    let orden = {
+        use std::os::windows::process::CommandExt;
         let mut orden = Command::new("explorer");
-        orden.arg(arg);
+        // Sin el entrecomillado de std: el argumento ya va entre comillas.
+        orden.raw_arg(argumento_seleccionar(ruta)?);
         orden
-    } else if cfg!(target_os = "macos") {
+    };
+    #[cfg(not(windows))]
+    let orden = if cfg!(target_os = "macos") {
         let mut orden = Command::new("open");
         orden.arg("-R").arg(ruta);
         orden
     } else {
         // `xdg-open` no sabe marcar un archivo: abre su carpeta.
-        let carpeta = ruta.parent().unwrap_or(ruta);
-        let mut orden = Command::new("xdg-open");
-        orden.arg(carpeta);
-        orden
-    }
+        xdg_open(ruta.parent().unwrap_or(ruta), |n| std::env::var_os(n))
+    };
+    Ok(orden)
 }
 
 /// La orden de cada sistema para abrir una carpeta en su gestor de archivos.
-fn orden_abrir_carpeta(carpeta: &Path) -> Command {
-    let programa = if cfg!(target_os = "windows") {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
+fn orden_abrir_carpeta(carpeta: &Path) -> Result<Command, String> {
+    #[cfg(windows)]
+    let orden = {
+        use std::os::windows::process::CommandExt;
+        let mut orden = Command::new("explorer");
+        orden.raw_arg(argumento_carpeta(carpeta)?);
+        orden
     };
-    let mut orden = Command::new(programa);
+    #[cfg(not(windows))]
+    let orden = if cfg!(target_os = "macos") {
+        let mut orden = Command::new("open");
+        orden.arg(carpeta);
+        orden
+    } else {
+        xdg_open(carpeta, |n| std::env::var_os(n))
+    };
+    Ok(orden)
+}
+
+/// `xdg-open` de `carpeta`, sin el entorno de la AppImage (ver
+/// [`sin_entorno_de_la_appimage`]): con sus librerías, el gestor de archivos
+/// puede no arrancar. `var` lee las variables de entorno.
+#[cfg(not(windows))]
+fn xdg_open(carpeta: &Path, var: impl Fn(&str) -> Option<OsString>) -> Command {
+    let mut orden = Command::new("xdg-open");
     orden.arg(carpeta);
+    sin_entorno_de_la_appimage(&mut orden, var);
     orden
+}
+
+/// Argumento de `explorer` para marcar `ruta` en su carpeta: `/select,` y la
+/// ruta entre comillas, todo junto, para pasarlo tal cual con `raw_arg`.
+///
+/// Con `arg`, std entrecomilla el argumento entero si lleva espacios
+/// (`"/select,C:\a b\c.jpg"`) y `explorer` no lo entiende: abre otra carpeta
+/// sin marcar nada. Sin comillas alrededor de la ruta, `explorer` la parte
+/// además en las comas del nombre.
+#[cfg(any(windows, test))]
+fn argumento_seleccionar(ruta: &Path) -> Result<OsString, String> {
+    let mut argumento = OsString::from("/select,");
+    argumento.push(argumento_carpeta(ruta)?);
+    Ok(argumento)
+}
+
+/// `ruta` entre comillas para pasarla tal cual a `explorer`. En Windows un
+/// nombre no puede llevar `"`, así que una ruta con comillas o caracteres de
+/// control es sospechosa y se rechaza: cerraría las comillas antes de tiempo.
+///
+/// Las barras invertidas del final se duplican, como hace std al citar: en la
+/// línea de órdenes de Windows, 2n barras antes de una comilla son n barras y
+/// fin de comillas, pero 2n + 1 dejan la comilla como literal (`"E:\"` no
+/// cerraría las comillas; `"E:\\"` sí).
+#[cfg(any(windows, test))]
+fn argumento_carpeta(ruta: &Path) -> Result<OsString, String> {
+    let texto = ruta.to_string_lossy();
+    if texto.chars().any(|c| c == '"' || c.is_control()) {
+        return Err("La ruta tiene caracteres que no se pueden abrir".into());
+    }
+    let barras_finales = texto.len() - texto.trim_end_matches('\\').len();
+    let mut argumento = OsString::from("\"");
+    argumento.push(ruta);
+    argumento.push("\\".repeat(barras_finales));
+    argumento.push("\"");
+    Ok(argumento)
 }
 
 #[cfg(test)]
@@ -233,13 +289,94 @@ mod tests {
     #[test]
     fn la_carpeta_va_como_un_solo_argumento() {
         let ruta = Path::new("/home/lilith/Descargas/IMG con espacios & ñ.jpg");
-        let orden = orden_mostrar(ruta);
+        let orden = orden_mostrar(ruta).unwrap();
         let args: Vec<_> = orden.get_args().collect();
         if cfg!(target_os = "linux") {
             assert_eq!(args, [Path::new("/home/lilith/Descargas").as_os_str()]);
         } else {
             assert!(args.last().is_some());
         }
+    }
+
+    #[test]
+    fn en_windows_select_lleva_la_ruta_entre_comillas_sin_recitar() {
+        let ruta = r"C:\Mis fotos\2026\IMG con espacios, comas & ñ.jpg";
+        let argumento = argumento_seleccionar(Path::new(ruta)).unwrap();
+        assert_eq!(
+            argumento,
+            OsString::from(format!("/select,\"{ruta}\"")),
+            "explorer necesita `/select,` pegado a la ruta entre comillas"
+        );
+    }
+
+    #[test]
+    fn en_windows_la_carpeta_va_entre_comillas() {
+        let ruta = r"D:\Exportadas\lote,1 (copia)";
+        let argumento = argumento_carpeta(Path::new(ruta)).unwrap();
+        assert_eq!(argumento, OsString::from(format!("\"{ruta}\"")));
+    }
+
+    #[test]
+    fn en_windows_las_barras_finales_no_escapan_la_comilla_de_cierre() {
+        // 2n barras antes de una comilla son n barras y fin de comillas;
+        // 2n + 1 dejarían la comilla como literal.
+        for (ruta, esperado) in [
+            (r"E:\", r#""E:\\""#),
+            (r"D:\Exportadas\lote 1\", r#""D:\Exportadas\lote 1\\""#),
+            (r"D:\Exportadas\lote 1\\", r#""D:\Exportadas\lote 1\\\\""#),
+        ] {
+            let argumento = argumento_carpeta(Path::new(ruta)).unwrap();
+            assert_eq!(argumento, OsString::from(esperado), "{ruta}");
+        }
+    }
+
+    #[test]
+    fn en_windows_se_rechazan_rutas_con_comillas_o_caracteres_de_control() {
+        for ruta in [
+            r#"C:\Fotos\x" & calc & ".jpg"#,
+            "C:\\Fotos\\x\ny.jpg",
+            "C:\\Fotos\\x\u{0}y.jpg",
+        ] {
+            assert!(argumento_seleccionar(Path::new(ruta)).is_err(), "{ruta:?}");
+            assert!(argumento_carpeta(Path::new(ruta)).is_err(), "{ruta:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn en_windows_la_orden_lleva_el_argumento_tal_cual() {
+        let ruta = Path::new(r"C:\Mis fotos\IMG 1.jpg");
+        let orden = orden_mostrar(ruta).unwrap();
+        assert_eq!(orden.get_program(), std::ffi::OsStr::new("explorer"));
+        let args: Vec<_> = orden.get_args().collect();
+        assert_eq!(args, [argumento_seleccionar(ruta).unwrap().as_os_str()]);
+        let orden = orden_abrir_carpeta(Path::new(r"C:\Mis fotos")).unwrap();
+        let args: Vec<_> = orden.get_args().collect();
+        assert_eq!(args, [std::ffi::OsStr::new(r#""C:\Mis fotos""#)]);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn desde_la_appimage_xdg_open_no_hereda_su_entorno() {
+        let entorno = |nombre: &str| -> Option<OsString> {
+            match nombre {
+                "APPDIR" => Some("/tmp/.mount_MNEMOSab".into()),
+                "PATH" => Some("/tmp/.mount_MNEMOSab/usr/bin:/usr/bin".into()),
+                _ => None,
+            }
+        };
+        let orden = xdg_open(Path::new("/home/lilith/Descargas"), entorno);
+        let valor = |nombre: &str| {
+            orden
+                .get_envs()
+                .find(|(n, _)| *n == std::ffi::OsStr::new(nombre))
+                .map(|(_, v)| v)
+        };
+        assert_eq!(valor("LD_LIBRARY_PATH"), Some(None));
+        assert_eq!(valor("PATH"), Some(Some(std::ffi::OsStr::new("/usr/bin"))));
+
+        let orden = xdg_open(Path::new("/home/lilith/Descargas"), |_| None);
+        assert_eq!(orden.get_envs().count(), 0);
     }
 
     #[test]
