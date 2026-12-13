@@ -54,11 +54,13 @@
   import { borrado, pedirEliminar, pedirVaciar } from "$lib/papelera/papelera.svelte";
   import {
     coleccionDe,
+    esConProblemas,
     esVistaExplorar,
     etiquetaTamano,
     importadasEl,
     nombreTramo,
     textoArchivos,
+    vacioProblemas,
   } from "$lib/explorar/explorar";
 
   // Con `texto` o `filtros` (spec 024), la cuadrícula muestra solo los
@@ -517,10 +519,11 @@
         <p class="titulo">Esta pila ya no tiene fotos</p>
         <p>Pulsa «Volver» para seguir con tu biblioteca.</p>
       </div>
-    {:else if coleccionDe(vista) === "con_problemas"}
+    {:else if esConProblemas(vista)}
+      {@const vacio = vacioProblemas(vista)}
       <div class="sin-resultados">
-        <p class="titulo">No hay archivos con problemas</p>
-        <p>La última comprobación no encontró nada dañado ni que falte.</p>
+        <p class="titulo">{vacio.titulo}</p>
+        <p>{vacio.texto}</p>
       </div>
     {:else if esVistaExplorar(vista)}
       <div class="sin-resultados">

@@ -5,7 +5,6 @@
 //! (`mdat`) se saltan con `seek`, así que un vídeo de varios GB se lee en
 //! milisegundos.
 
-use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -35,7 +34,7 @@ pub fn is_video(path: &Path) -> bool {
 /// Indica si el archivo empieza por una caja `ftyp` (contenedor ISO).
 fn has_ftyp(path: &Path) -> bool {
     let mut head = [0u8; 8];
-    File::open(path)
+    crate::open_regular(path)
         .and_then(|mut f| f.read_exact(&mut head))
         .is_ok()
         && &head[4..8] == b"ftyp"
@@ -77,7 +76,7 @@ pub fn video_info(path: &Path) -> Option<VideoInfo> {
     if !crate::has_extension(path, ISO_EXTENSIONS) {
         return None;
     }
-    let file = File::open(path).ok()?;
+    let file = crate::open_regular(path).ok()?;
     let len = file.metadata().ok()?.len();
     read_info(&mut BufReader::new(file), len)
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { numero } from "./copias";
 import {
   diaCorto,
   gigas,
@@ -8,6 +9,7 @@ import {
   textoAvance,
   textoLeido,
   textoProblemas,
+  textoReubicadas,
   textoRestante,
 } from "./comprobar";
 
@@ -52,5 +54,15 @@ describe("textos de la comprobación", () => {
     const t = new Date(2026, 10, 24, 17, 15).getTime() / 1000;
     expect(momento(t, hoy)).toBe("24 nov a las 17:15");
     expect(diaCorto(t, hoy)).toBe("24 nov");
+  });
+});
+
+describe("fotos reubicadas (decisión 012)", () => {
+  it("dice cuántas, en singular o plural, y nada si no hay", () => {
+    expect(textoReubicadas(0)).toBeNull();
+    expect(textoReubicadas(1)).toBe("1 foto reubicada: estaba en otra carpeta de Originales/");
+    expect(textoReubicadas(1200)).toBe(
+      `${numero(1200)} fotos reubicadas: estaban en otra carpeta de Originales/`,
+    );
   });
 });
