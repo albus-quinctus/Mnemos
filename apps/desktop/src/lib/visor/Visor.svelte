@@ -1633,7 +1633,14 @@
     grid-template-columns: minmax(0, 1fr);
     background: var(--visor-fondo);
     color: var(--visor-texto);
+    color-scheme: dark;
     outline: none;
+  }
+
+  /* El anillo de foco global usa --acento, que en tema claro es el azul de la
+     galería: sobre el fondo del visor, el acento del tema oscuro. */
+  .visor :global(:focus-visible) {
+    outline-color: var(--visor-acento);
   }
 
   .visor.con-panel {
@@ -1741,7 +1748,7 @@
   .error-fecha {
     display: block;
     margin-top: 6px;
-    color: #f2938c; /* --error del tema oscuro: el visor siempre es oscuro */
+    color: var(--visor-error);
     font-size: 0.8rem;
   }
 
@@ -1837,9 +1844,9 @@
   }
 
   .actual .punto {
-    border-color: #7aa7f5; /* --acento del tema oscuro: el visor siempre es oscuro */
-    background: #7aa7f5;
-    color: #0d1a33;
+    border-color: var(--visor-acento);
+    background: var(--visor-acento);
+    color: var(--visor-acento-texto);
   }
 
   .volver {
@@ -1962,7 +1969,7 @@
 
   .casilla-menu input {
     margin: 3px 0 0;
-    accent-color: var(--acento);
+    accent-color: var(--visor-acento);
   }
 
   .casilla-menu > span {
@@ -2053,7 +2060,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: #7aa7f5;
+    color: var(--visor-acento);
     font: inherit;
     cursor: pointer;
   }
