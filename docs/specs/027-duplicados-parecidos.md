@@ -178,8 +178,12 @@ código 0 haya o no parecidas.
       `crates/mnemos-core/src/similar.rs`).
 - [x] Grupos con 10 000 huellas sintéticas en menos de 1 s (medida
       `rendimiento_parecidas` en `docs/rendimiento.md`).
-- [ ] Ni el cálculo ni la búsqueda ni la CLI modifican originales (prueba
-      automática); solo escriben en las tablas nuevas.
+- [x] Ni el cálculo ni la búsqueda ni la CLI modifican originales (prueba
+      automática); solo escriben en las tablas nuevas (pruebas
+      `las_parecidas_no_tocan_los_originales` en
+      `crates/mnemos-core/tests/originales_intactos.rs` y
+      `calcular_buscar_y_la_cli_solo_escriben_en_sus_tablas` en
+      `crates/mnemos-cli/tests/parecidas.rs`).
 - [x] Pestaña «Parecidas» aprobada por Paulo con capturas (8 dic).
 
 ## Fuera de alcance

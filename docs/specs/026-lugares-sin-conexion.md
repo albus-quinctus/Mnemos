@@ -131,7 +131,12 @@ pendientes por foto** que se retoma donde se quedó. La reutilizarán la spec 02
       Detalles y búsqueda por ciudad, región y país.
 - [ ] Con 10 000 fotos, procesar la cola no bloquea la interfaz y `explore`
       sigue por debajo de 100 ms (medida en `docs/rendimiento.md`).
-- [ ] Sin ninguna conexión de red en todo el proceso.
+- [x] Sin ninguna conexión de red en todo el proceso (pruebas
+      `el_nucleo_no_enlaza_ningun_cliente_de_red` y
+      `el_codigo_de_la_pasada_de_lugares_no_usa_la_red` en
+      `crates/mnemos-core/tests/lugares_sin_red.rs`: ningún cliente de red en
+      `Cargo.lock` para `mnemos-core` y `mnemos-cli`, y nada de `std::net` en
+      el código de la pasada).
 - [x] Los originales no se modifican (prueba automática).
 
 ## Fuera de alcance

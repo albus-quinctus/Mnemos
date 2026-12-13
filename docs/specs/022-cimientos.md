@@ -297,11 +297,16 @@ las colecciones (spec 021).
   enteros en memoria.
 
 ## Criterios de aceptación
-- [ ] Una foto con EXIF `2024-07-14 23:30:00` y desfase `-04:00` sale en el día
+- [x] Una foto con EXIF `2024-07-14 23:30:00` y desfase `-04:00` sale en el día
       14 de julio a las 23:30 con cualquier zona del equipo (prueba con `TZ`
       distintas).
-- [ ] Una foto sin desfase sale con la hora que marcaba la cámara en cualquier
-      zona, también después de reindexar en otra zona.
+- [x] Una foto sin desfase sale con la hora que marcaba la cámara en cualquier
+      zona, también después de reindexar en otra zona (prueba
+      `la_hora_de_la_camara_no_depende_de_la_zona_del_equipo` en
+      `crates/mnemos-core/tests/hora_en_cualquier_zona.rs`, con `TZ` = UTC,
+      `America/New_York`, `Asia/Tokyo` y `Pacific/Kiritimati` en un
+      subproceso; solo en Unix, porque en Windows `TZ` no admite nombres
+      IANA).
 - [x] Cuadrícula, cabeceras, barra de meses, selección por día, búsqueda por
       fecha, Recuerdos y rangos usan `taken_local` (pruebas en el núcleo).
 - [x] Tras la migración 0016, una biblioteca existente se ve igual que antes en

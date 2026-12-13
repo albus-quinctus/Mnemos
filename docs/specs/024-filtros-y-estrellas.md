@@ -212,9 +212,12 @@ fusionarla.
   nada.
 
 ## Criterios de aceptación
-- [ ] Importar un JPEG con `xmp:Rating="4"` y `dc:subject` lo deja con 4
+- [x] Importar un JPEG con `xmp:Rating="4"` y `dc:subject` lo deja con 4
       estrellas y sus palabras clave como etiquetas (pruebas con archivos de
-      Lightroom, darktable y Windows).
+      Lightroom, darktable y Windows). Sin estrellas desde la nota del 6 dic:
+      solo las etiquetas (prueba
+      `importar_lee_las_palabras_clave_de_lightroom_darktable_y_windows` en
+      `crates/mnemos-core/src/metadata.rs`).
 - [x] Un `.xmp` junto al archivo de origen gana al XMP incrustado.
 - [ ] Reindexar una biblioteca ya importada rellena estrellas, etiquetas y
       cámara, y una segunda vez no cambia nada; las estrellas puestas a mano
