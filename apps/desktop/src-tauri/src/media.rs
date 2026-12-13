@@ -22,7 +22,7 @@
 //! solo con los bytes del clip dentro del archivo de la foto: los rangos
 //! cuentan desde el principio del clip y nunca se lee fuera de él.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -105,7 +105,10 @@ pub fn respond(
             else {
                 return status(StatusCode::NOT_FOUND);
             };
-            match fs::read(root.join(rel)) {
+            match mnemos_imaging::read_regular_limited(
+                &root.join(rel),
+                mnemos_imaging::MAX_THUMBNAIL_FILE,
+            ) {
                 Ok(jpeg) => build(StatusCode::OK, Some("image/jpeg"), etag, jpeg),
                 // Aún no generada: la interfaz muestra el hueco.
                 Err(_) => status(StatusCode::NOT_FOUND),
@@ -128,10 +131,19 @@ pub fn respond(
                 };
             }
             match mnemos_imaging::web_mime(&path) {
-                Ok(Some(mime)) => match fs::read(&path) {
-                    Ok(bytes) => build(StatusCode::OK, Some(mime), etag, bytes),
-                    Err(_) => status(StatusCode::NOT_FOUND),
-                },
+                // Se lee entera: una de más de 512 MiB no se sirve.
+                Ok(Some(mime)) => {
+                    match mnemos_imaging::read_regular_limited(
+                        &path,
+                        mnemos_imaging::MAX_IMAGE_FILE,
+                    ) {
+                        Ok(bytes) => build(StatusCode::OK, Some(mime), etag, bytes),
+                        Err(err) if mnemos_imaging::is_too_large(&err) => {
+                            status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
+                        }
+                        Err(_) => status(StatusCode::NOT_FOUND),
+                    }
+                }
                 Ok(None) => match mnemos_imaging::display_image(&path, media.orientation) {
                     Ok(img) => build(StatusCode::OK, Some("image/jpeg"), etag, img.jpeg),
                     Err(err) => display_error(&err),
@@ -254,9 +266,41 @@ fn video_response(code: StatusCode, mime: &str) -> tauri::http::response::Builde
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "no-cache")
         .header("X-Content-Type-Options", "nosniff")
-        // Para que la interfaz pueda pintar un fotograma en un `<canvas>` y
-        // guardarlo como miniatura (spec 019).
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+}
+
+/// Orígenes de la interfaz de la app: `tauri://localhost` en Linux y macOS,
+/// `http(s)://tauri.localhost` en Windows.
+const APP_ORIGINS: [&str; 3] = [
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+];
+
+/// El valor de `Access-Control-Allow-Origin` para una petición con la
+/// cabecera `Origin` `origin`: el mismo origen si es el de la app, o el del
+/// servidor de desarrollo `dev_origin` (solo se pasa en las compilaciones de
+/// depuración); para cualquier otro, ninguno.
+pub fn allowed_origin<'a>(origin: Option<&'a str>, dev_origin: Option<&str>) -> Option<&'a str> {
+    origin.filter(|o| APP_ORIGINS.contains(o) || Some(*o) == dev_origin)
+}
+
+/// Abre la respuesta de un vídeo al origen de la app, para que la interfaz
+/// pueda pintar un fotograma en un `<canvas>` y guardarlo como miniatura
+/// (spec 019). A cualquier otro origen no se le pone la cabecera, y el
+/// navegador no le deja leer el vídeo.
+pub fn allow_origin(
+    response: &mut Response<Vec<u8>>,
+    origin: Option<&str>,
+    dev_origin: Option<&str>,
+) {
+    let value =
+        allowed_origin(origin, dev_origin).and_then(|o| header::HeaderValue::from_str(o).ok());
+    let headers = response.headers_mut();
+    headers.insert(header::VARY, header::HeaderValue::from_static("origin"));
+    match value {
+        Some(value) => headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value),
+        None => headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+    };
 }
 
 /// Tipo MIME de un vídeo según su extensión, o `None` si no es un vídeo.
@@ -340,6 +384,8 @@ fn build(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use mnemos_core::Library;
 
     use super::*;
@@ -400,6 +446,77 @@ mod tests {
         let again = respond(dir.path(), Kind::Photo, &media, Some(&etag));
         assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
         assert!(again.body().is_empty());
+    }
+
+    /// Hace que `path` mida `len` bytes sin ocupar disco, como archivo
+    /// disperso. Lo crea si no existe y conserva lo que ya tenga.
+    ///
+    /// En Unix basta con alargarlo: lo que no se escribe no ocupa disco. En
+    /// Windows, NTFS reserva de verdad todo el tamaño (64 GiB llenan el disco de
+    /// la CI) salvo que antes se marque el archivo como disperso con
+    /// `fsutil sparse setflag`. Si `fsutil` falla o no existe, el archivo mide
+    /// `tope + 1`: lo justo para pasar del tope, que es lo que se comprueba (por
+    /// los metadatos, sin leerlo).
+    fn archivo_disperso(path: &Path, len: u64, tope: u64) {
+        // Se crea y se cierra antes de llamar a `fsutil`, que lo abre por su cuenta.
+        drop(
+            fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path)
+                .unwrap(),
+        );
+        let len = if cfg!(windows) && !marca_dispersa(path) {
+            tope + 1
+        } else {
+            len
+        };
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(len)
+            .unwrap();
+    }
+
+    /// Marca `path` como disperso en NTFS. Indica si se ha podido.
+    fn marca_dispersa(path: &Path) -> bool {
+        std::process::Command::new("fsutil")
+            .args(["sparse", "setflag"])
+            .arg(path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    /// S-05: un original de más de 512 MiB no se carga en memoria para
+    /// servirlo, ni tal cual ni convertido.
+    #[test]
+    fn no_sirve_un_original_por_encima_del_tope() {
+        for (nombre, formato) in [
+            ("a.jpg", image::ImageFormat::Jpeg),
+            ("a.tiff", image::ImageFormat::Tiff),
+        ] {
+            let (dir, lib, id) = library_with(nombre, formato);
+            // Disperso: crece sin escribir datos ni ocupar disco.
+            archivo_disperso(
+                &dir.path().join("Originales").join(nombre),
+                mnemos_imaging::MAX_IMAGE_FILE + 1,
+                mnemos_imaging::MAX_IMAGE_FILE,
+            );
+            let media = lib.photo_media(id).unwrap().unwrap();
+            for kind in [Kind::Photo, Kind::Original] {
+                let response = respond(dir.path(), kind, &media, None);
+                assert_eq!(
+                    response.status(),
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    "{nombre}"
+                );
+                assert!(response.body().is_empty());
+            }
+        }
     }
 
     #[test]
@@ -575,7 +692,13 @@ mod tests {
         assert_eq!(header_of(&r, header::CONTENT_RANGE), "bytes 100-199/10000");
         assert_eq!(header_of(&r, header::CONTENT_TYPE), "video/mp4");
         assert_eq!(header_of(&r, header::ACCEPT_RANGES), "bytes");
-        assert_eq!(header_of(&r, header::ACCESS_CONTROL_ALLOW_ORIGIN), "*");
+        // El origen permitido lo pone `serve` según la petición
+        // ([`allow_origin`]): el vídeo no sale abierto a cualquiera.
+        assert!(
+            r.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none()
+        );
 
         // Desde un punto hasta el final y los últimos bytes.
         let r = respond_video(&path, Some("bytes=9990-"));
@@ -665,7 +788,13 @@ mod tests {
         assert_eq!(header_of(&r, header::CONTENT_RANGE), "bytes 100-199/10000");
         assert_eq!(header_of(&r, header::CONTENT_TYPE), "video/mp4");
         assert_eq!(header_of(&r, header::ACCEPT_RANGES), "bytes");
-        assert_eq!(header_of(&r, header::ACCESS_CONTROL_ALLOW_ORIGIN), "*");
+        // El origen permitido lo pone `serve` según la petición
+        // ([`allow_origin`]): el vídeo no sale abierto a cualquiera.
+        assert!(
+            r.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none()
+        );
         // Los últimos bytes son los del clip, no los de detrás.
         let r = respond_clip(&path, 1000, 10_000, Some("bytes=-10"));
         assert_eq!(r.body(), &clip[9990..]);
@@ -712,5 +841,61 @@ mod tests {
         assert_eq!(header_of(&r, header::CONTENT_TYPE), "video/quicktime");
         let r = respond_clip(&path, 1000, total, Some(&format!("bytes={VIDEO_CHUNK}-")));
         assert_eq!(r.body(), &clip[VIDEO_CHUNK as usize..]);
+    }
+
+    #[test]
+    fn solo_el_origen_de_la_app_puede_leer_los_videos() {
+        let dev = Some("http://localhost:1420");
+        for app in APP_ORIGINS {
+            assert_eq!(allowed_origin(Some(app), None), Some(app));
+            assert_eq!(allowed_origin(Some(app), dev), Some(app));
+        }
+        // El servidor de desarrollo, solo si se pasa (compilación de depuración).
+        assert_eq!(allowed_origin(dev, dev), dev);
+        assert_eq!(allowed_origin(dev, None), None);
+        for other in [
+            "https://example.com",
+            "null",
+            "",
+            "*",
+            "tauri://localhost.example.com",
+            "http://tauri.localhost:8080",
+            "http://localhost:1421",
+            "TAURI://LOCALHOST",
+        ] {
+            assert_eq!(allowed_origin(Some(other), dev), None, "{other}");
+        }
+        assert_eq!(allowed_origin(None, dev), None);
+    }
+
+    #[test]
+    fn la_respuesta_del_video_lleva_el_origen_de_la_app_y_vary() {
+        let (_dir, path, _) = video_file(100);
+        let mut r = respond_video(&path, Some("bytes=0-9"));
+        allow_origin(&mut r, Some("http://tauri.localhost"), None);
+        assert_eq!(
+            header_of(&r, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            "http://tauri.localhost"
+        );
+        assert_eq!(header_of(&r, header::VARY), "origin");
+
+        let mut r = respond_video(&path, Some("bytes=0-9"));
+        allow_origin(&mut r, Some("https://example.com"), None);
+        assert!(
+            r.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none()
+        );
+        assert_eq!(header_of(&r, header::VARY), "origin");
+
+        // Sin `Origin` (el `<video>` sin `crossorigin`), tampoco.
+        let mut r = respond_video(&path, None);
+        allow_origin(&mut r, None, None);
+        assert!(
+            r.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none()
+        );
+        assert_eq!(r.status(), StatusCode::OK);
     }
 }
