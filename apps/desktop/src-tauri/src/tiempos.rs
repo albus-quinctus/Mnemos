@@ -223,6 +223,29 @@ impl Recuento {
     }
 }
 
+/// La relectura única del EXIF de las fotos ya indexadas (decisión 010),
+/// medida desde `inicio`. Escribe su línea solo si `fotos` dice cuántas se
+/// han releído: si ya estaba hecha o ha fallado, no escribe nada. Devuelve
+/// `reloj` corrido lo que ha tardado, para que «buscarlas» no la cuente.
+pub fn relectura_exif(
+    reloj: Option<Instant>,
+    inicio: Option<Instant>,
+    fotos: Option<u64>,
+) -> Option<Instant> {
+    let (Some(reloj), Some(inicio)) = (reloj, inicio) else {
+        return reloj;
+    };
+    let tarda = inicio.elapsed();
+    if let Some(fotos) = fotos {
+        escribir(&texto_relectura(fotos, tarda));
+    }
+    Some(reloj + tarda)
+}
+
+fn texto_relectura(fotos: u64, tarda: Duration) -> String {
+    format!("relectura del EXIF: {fotos} fotos en {} ms", ms(tarda))
+}
+
 /// Las miniaturas que faltaban al abrir, ya en la cola.
 pub fn por_hacer(reloj: Option<Instant>, cuantas: usize) {
     if let Some(inicio) = reloj {
@@ -372,6 +395,25 @@ mod pruebas {
             texto_cuadricula(24, Duration::from_millis(568)),
             "primera cuadrícula con miniaturas pintadas: 24 miniaturas (568 ms desde la apertura)"
         );
+    }
+
+    #[test]
+    fn la_relectura_del_exif_va_aparte_de_buscar_las_miniaturas() {
+        assert_eq!(
+            texto_relectura(10_000, Duration::from_millis(95)),
+            "relectura del EXIF: 10000 fotos en 95 ms"
+        );
+        // Sin el registro activo no hay reloj que correr.
+        assert_eq!(relectura_exif(None, None, Some(3)), None);
+        // El reloj de «buscarlas» avanza lo que tardó la relectura, la
+        // escriba o no (ya hecha o fallida).
+        let reloj = Instant::now();
+        let tarda = Duration::from_millis(50);
+        let Some(inicio) = Instant::now().checked_sub(tarda) else {
+            return;
+        };
+        let corrido = relectura_exif(Some(reloj), Some(inicio), None).unwrap();
+        assert!(corrido >= reloj + tarda);
     }
 
     #[test]

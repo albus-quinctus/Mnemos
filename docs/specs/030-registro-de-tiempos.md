@@ -22,6 +22,7 @@ parte.
   MNEMOS tiempos     412 ms · biblioteca abierta (abrirla: 180 ms)
   MNEMOS tiempos     455 ms · primera página de la cuadrícula: 500 fotos en 9 ms (43 ms desde la apertura)
   MNEMOS tiempos     980 ms · primera cuadrícula con miniaturas pintadas: 24 miniaturas (568 ms desde la apertura)
+  MNEMOS tiempos     590 ms · relectura del EXIF: 10000 fotos en 95 ms
   MNEMOS tiempos    1203 ms · miniaturas: 3012 por hacer (buscarlas: 760 ms)
   MNEMOS tiempos    7310 ms · visor: Originales/2024/07/IMG_0001.CR2 (RAW) nítida en 850 ms
   MNEMOS tiempos   61203 ms · miniaturas: 118 en el último minuto (118 hechas, 0 fallidas, 2894 por hacer)
@@ -47,6 +48,11 @@ parte.
   U+2066–2069, U+200E/F, U+061C) de la ruta salen escapados (`\u{1b}`,
   `\u{202e}`): un nombre de archivo no puede manipular la terminal (como S-10
   en la CLI).
+- **Relectura del EXIF** (decisión 010): la primera vez que se abre una
+  biblioteca después de la versión que la trae, antes de buscar las
+  miniaturas, cuántas fotos se han vuelto a leer y cuánto ha tardado. Solo
+  cuando de verdad se hace: si ya estaba hecha o falla, no hay línea. Se mide
+  aparte y el tiempo de «buscarlas» no la incluye.
 - **Miniaturas de la cola**: cuántas quedan por hacer al abrir; cada minuto
   con trabajo, cuántas se han hecho en ese minuto y cuántas quedan por hacer
   (en cola o en curso); y al vaciarse la cola, el total y la media por minuto.
@@ -58,6 +64,8 @@ parte.
 ## Casos límite
 - Biblioteca vacía: no hay primera cuadrícula pintada; no se escribe nada.
 - Todas las miniaturas hechas: «0 por hacer» y nada más de la cola.
+- Relectura del EXIF ya hecha (cualquier apertura después de la primera):
+  no hay línea de relectura.
 - Se abre otra biblioteca: las primeras marcas vuelven a contar desde esa
   apertura; el recuento por minuto de la cola anterior se para.
 - Disco desconectado: la cola se para (`Stopped`) y el recuento con ella.
@@ -71,6 +79,8 @@ parte.
       (pruebas del formato en Rust).
 - [x] La ruta del visor sale con los caracteres de control y bidi escapados
       (prueba con ESC y con U+202E).
+- [x] La relectura del EXIF tiene su propia línea, solo cuando se hace, y no
+      cuenta en «buscarlas» (prueba del formato y del reloj en Tauri).
 - [x] «Cola vacía» solo se escribe sin trabajos en cola ni en curso (prueba
       de `unfinished` en `mnemos-core` y de la vigilancia en Tauri).
 - [x] Nada se escribe en la biblioteca, en otro archivo ni en la red.

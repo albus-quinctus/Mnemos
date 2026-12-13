@@ -234,8 +234,7 @@ fn guardar_diapositivas(
 /// biblioteca, se relee el EXIF de las fotos con un EXIF dañado (decisión
 /// 010); si alguna recibe coordenadas, se procesa la cola de lugares. Con el
 /// registro de tiempos (spec 030), el mismo hilo se queda después contando las
-/// que se hacen; el tiempo de buscarlas incluye esa relectura la vez que se
-/// hace.
+/// que se hacen.
 fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Result<(), String> {
     let emitter = app.clone();
     let recuento = tiempos::Recuento::nuevo().map(Arc::new);
@@ -252,10 +251,8 @@ fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Re
     let root = root.to_owned();
     let app = app.clone();
     std::thread::spawn(move || {
-        let reloj = tiempos::empezar();
         match metadatos::exif_y_miniaturas(&root) {
             Ok((informe, jobs)) => {
-                tiempos::por_hacer(reloj, jobs.len());
                 queue.push(jobs);
                 metadatos::avisar(&app, informe.updated);
                 let abierta = lock(&app.state::<OpenLibrary>().0)
