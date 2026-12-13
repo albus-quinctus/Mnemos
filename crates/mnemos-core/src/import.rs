@@ -81,7 +81,10 @@ impl Library {
                 source: err,
             })?;
         let root = self.root.canonicalize()?;
-        if source.starts_with(&root) {
+        // Solo `Originales/` y `.mnemos/` son de la biblioteca. Lo demás que
+        // haya en su carpeta (en el disco portátil, la biblioteca puede ser
+        // la raíz y tener al lado el Takeout) se puede importar.
+        if gestionada(&source, &root) {
             return Err(Error::SourceInsideLibrary(source));
         }
         let tmp = self.root.join(DATA_DIR).join(TMP_DIR);
@@ -195,13 +198,20 @@ impl Origen<'_> {
     }
 }
 
+/// Indica si `path` está en una parte que lleva la biblioteca de `root`:
+/// `Originales/` o `.mnemos/`. Las dos rutas ya vienen canonizadas.
+fn gestionada(path: &Path, root: &Path) -> bool {
+    path.starts_with(root.join(ORIGINALS_DIR)) || path.starts_with(root.join(DATA_DIR))
+}
+
 /// Imágenes de `source` que pueden importarse. Los errores al recorrer se
-/// anotan en `report`. Si la biblioteca está dentro del origen, no se recorre.
+/// anotan en `report`. Si la biblioteca está dentro del origen (o es el
+/// origen), no se recorren sus `Originales/` ni su `.mnemos/`.
 fn candidatos(source: &Path, root: &Path, report: &mut ImportReport) -> Vec<PathBuf> {
     let walker = WalkDir::new(source)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|e| !is_hidden(e) && e.path() != root);
+        .filter_entry(|e| !is_hidden(e) && !gestionada(e.path(), root));
     let mut archivos = Vec::new();
     for entry in walker {
         match entry {
@@ -512,6 +522,52 @@ mod tests {
             lib.import_from(&inside),
             Err(Error::SourceInsideLibrary(_))
         ));
+    }
+
+    #[test]
+    fn importa_una_carpeta_junto_a_originales() {
+        // En el disco portátil la biblioteca puede ser la raíz del disco, con
+        // la carpeta del Takeout al lado de `Originales/`.
+        let (dir, mut lib, _src) = setup();
+        let takeout = dir.path().join("Biblioteca/Takeout/Google Fotos");
+        write_png(&takeout.join("a.png"), 1, 1, b"a");
+        set_mtime(&takeout.join("a.png"), NOV_2023);
+
+        let report = lib.import_from(&takeout).unwrap();
+        assert_eq!(report.copied, 1);
+        assert!(
+            dir.path()
+                .join("Biblioteca/Originales/2023/11/a.png")
+                .is_file()
+        );
+        assert!(takeout.join("a.png").is_file());
+    }
+
+    #[test]
+    fn rechaza_importar_desde_los_datos_de_la_biblioteca() {
+        let (dir, mut lib, _src) = setup();
+        let datos = dir.path().join("Biblioteca/.mnemos");
+        assert!(matches!(
+            lib.import_from(&datos),
+            Err(Error::SourceInsideLibrary(_))
+        ));
+    }
+
+    #[test]
+    fn importa_desde_la_raiz_de_la_biblioteca_sin_volver_a_copiar_originales() {
+        let (dir, mut lib, _src) = setup();
+        let raiz = dir.path().join("Biblioteca");
+        write_png(&raiz.join("Originales/b.png"), 1, 1, b"b");
+        write_png(&raiz.join("Takeout/a.png"), 1, 1, b"a");
+
+        let report = lib.import_from(&raiz).unwrap();
+        assert_eq!(report.copied, 1);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let n: i64 = lib
+            .connection()
+            .query_row("SELECT COUNT(*) FROM photos", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
     }
 
     #[test]
