@@ -26,6 +26,7 @@
   --aviso: #8a5a00;
   --aviso-suave: #fbf0d9;
   --bien: #1e7a3c;
+  --velo: rgba(0, 0, 0, 0.4); /* tras los diálogos; igual en los dos temas */
 
   /* Cuarto oscuro: el visor es oscuro en los dos modos. */
   --visor-fondo: #0d0d0e;
@@ -35,6 +36,29 @@
   --visor-error: #f2938c;
   --visor-acento: #7aa7f5; /* el --acento del tema oscuro */
   --visor-acento-texto: #0d1a33;
+  --visor-superficie-alta: #232327;
+  --visor-borde: #3a3b40;
+  --visor-separador: #2c2d31;
+  --visor-relleno: rgb(255 255 255 / 0.05);
+  --visor-relleno-activo: rgb(255 255 255 / 0.08);
+  --visor-pastilla: rgb(255 255 255 / 0.1);
+  --visor-pastilla-activa: rgb(255 255 255 / 0.12);
+  --visor-trazo: rgb(255 255 255 / 0.3);
+  --visor-trazo-activo: rgb(255 255 255 / 0.5);
+  --visor-sombra: rgb(0 0 0 / 0.5);
+  --visor-velo: rgb(0 0 0 / 0.55);
+  --visor-sombra-menu: rgb(0 0 0 / 0.4);
+  --visor-pista: rgb(255 255 255 / 0.15);
+  --visor-flotante: rgba(20, 20, 24, 0.88);
+  --visor-texto-sobre-foto: #fff;
+  --visor-favorita: #ffd45c;
+  --visor-resalte: #fff;
+  --visor-insignia: rgba(0, 0, 0, 0.7);
+  /* Recorte del editor: marco, máscara, guías y tiradores sobre la foto. */
+  --visor-recorte-marco: rgb(255 255 255 / 0.95);
+  --visor-recorte-mascara: rgb(0 0 0 / 0.62);
+  --visor-recorte-guia: rgb(255 255 255 / 0.45);
+  --visor-recorte-tirador: #fff;
 
   --radio: 8px;
   --objetivo: 44px; /* tamaño mínimo de clic */
