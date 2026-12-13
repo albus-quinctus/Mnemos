@@ -770,6 +770,27 @@ mod tests {
         assert_eq!(fechas(&lib)[0].2, "takeout");
     }
 
+    /// S-03: un `.json` de Takeout que es un FIFO no deja la importación
+    /// esperando para siempre: la foto entra sin sus metadatos.
+    #[cfg(unix)]
+    #[test]
+    fn un_json_que_es_un_fifo_no_bloquea_la_importacion() {
+        use crate::takeout::tests::{mkfifo, sin_bloquearse};
+        let (_dir, mut lib, src) = setup();
+        write_png(&src.join("foto.png"), 1, 1, b"a");
+        let fifo = src.join("foto.png.supplemental-metadata.json");
+        if mkfifo(&fifo).is_none() {
+            eprintln!("sin mkfifo: se salta la prueba");
+            return;
+        }
+        let (copiadas, fechas) = sin_bloquearse(move || {
+            let copiadas = lib.import_from(&src).unwrap().copied;
+            (copiadas, fechas(&lib))
+        });
+        assert_eq!(copiadas, 1);
+        assert_ne!(fechas[0].2, "takeout");
+    }
+
     /// Metadatos de cada foto, por ruta: descripción, latitud, favorita,
     /// archivada y álbumes.
     type Metadatos = (
