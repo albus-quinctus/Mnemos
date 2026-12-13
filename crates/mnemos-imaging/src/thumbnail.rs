@@ -227,7 +227,7 @@ pub fn web_mime(path: &Path) -> std::io::Result<Option<&'static str>> {
         return Ok(None);
     }
     let mut head = [0u8; 12];
-    let n = std::fs::File::open(path)?.read(&mut head)?;
+    let n = crate::open_regular(path)?.read(&mut head)?;
     let head = &head[..n];
     Ok(if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("image/jpeg")
@@ -259,7 +259,7 @@ pub(crate) fn decode(
     let bytes = if is_raw {
         crate::raw_preview(path)?.ok_or(ThumbnailError::Unsupported)?
     } else {
-        std::fs::read(path)?
+        read_image(path)?
     };
     if !is_raw && !bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
@@ -275,6 +275,18 @@ pub(crate) fn decode(
     let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg);
     reader.limits(limits());
     Ok(reader.decode()?.into())
+}
+
+/// Lee entera una imagen que no es RAW. Una de más de
+/// [`crate::MAX_IMAGE_FILE`] no se lee: falla como un formato sin soporte.
+fn read_image(path: &Path) -> Result<Vec<u8>, ThumbnailError> {
+    crate::read_regular_limited(path, crate::MAX_IMAGE_FILE).map_err(|err| {
+        if crate::is_too_large(&err) {
+            ThumbnailError::Unsupported
+        } else {
+            ThumbnailError::Io(err)
+        }
+    })
 }
 
 /// Decodifica un JPEG reducido ya en la IDCT a 1/2, 1/4 o 1/8: el menor de
@@ -510,6 +522,42 @@ mod tests {
         let img = image::load_from_memory(&thumb.jpeg).unwrap().to_rgb8();
         assert!(img.get_pixel(5, 5).0.iter().all(|&c| c > 240));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// S-05: una imagen de más de [`crate::MAX_IMAGE_FILE`] no se lee entera:
+    /// la miniatura falla como la de un formato sin soporte.
+    #[test]
+    fn una_imagen_por_encima_del_tope_no_se_lee() {
+        let dir = tempfile::tempdir().unwrap();
+        for nombre in ["enorme.jpg", "enorme.png"] {
+            let path = dir.path().join(nombre);
+            write_image(&path, 10, 10, ImageFormat::from_path(&path).unwrap());
+            // Disperso: crece sin escribir datos ni ocupar disco.
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len(crate::MAX_IMAGE_FILE + 1)
+                .unwrap();
+            assert!(
+                matches!(thumbnail(&path, 1), Err(ThumbnailError::Unsupported)),
+                "{nombre}"
+            );
+            assert!(matches!(
+                display_image(&path, 1),
+                Err(ThumbnailError::Unsupported)
+            ));
+        }
+    }
+
+    /// S-03: un enlace simbólico no se sigue, igual que al importar.
+    #[cfg(unix)]
+    #[test]
+    fn no_sigue_enlaces_ni_lee_dispositivos() {
+        let dir = tempfile::tempdir().unwrap();
+        let cero = dir.path().join("cero.jpg");
+        std::os::unix::fs::symlink("/dev/zero", &cero).unwrap();
+        assert!(matches!(thumbnail(&cero, 1), Err(ThumbnailError::Io(_))));
     }
 
     #[test]
