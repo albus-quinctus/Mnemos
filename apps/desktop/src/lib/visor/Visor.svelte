@@ -62,6 +62,7 @@
   import { abrirCarpeta, abrirEtiqueta, abrirLugar, abrirPila } from "$lib/navegacion.svelte";
   import { lugarCompleto } from "$lib/explorar/explorar";
   import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "$lib/media";
+  import { anotarTiempo } from "$lib/tiempos/tiempos";
   import {
     exportarMovimiento,
     fuenteMovimiento,
@@ -396,6 +397,22 @@
     const { img, estado, aviso } = cache.obtener(foto.id);
     return { src: img.src, estado, aviso };
   });
+
+  // Registro de tiempos (spec 030): desde que se enseña una foto (al abrir el
+  // visor o al pasar a otra) hasta que se ve la imagen completa. La marca solo
+  // llega al núcleo si el registro está activo.
+  let mostrada: { id: number; desde: number } | null = null;
+  $effect.pre(() => {
+    const id = foto?.id;
+    if (id !== undefined && !esVideo && mostrada?.id !== id)
+      mostrada = { id, desde: performance.now() };
+  });
+  function alVerseNitida(id: number) {
+    if (mostrada?.id !== id) return;
+    const ms = Math.round(performance.now() - mostrada.desde);
+    mostrada = null;
+    anotarTiempo({ tipo: "visor", id, ms });
+  }
 
   // Precarga de las vecinas y, cerca del final de lo cargado, más páginas.
   $effect(() => {
@@ -1281,6 +1298,7 @@
             src={completa.src}
             alt={foto.name}
             draggable="false"
+            onload={() => alVerseNitida(foto.id)}
             onpointerdown={alApretarFoto}
             onpointerup={alSoltarFoto}
             onpointerleave={alSoltarFoto}

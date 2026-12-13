@@ -7,7 +7,6 @@
 //! leen la cabecera XMP, el final del archivo y unas pocas cajas o entradas
 //! con `seek`: nunca el archivo entero. Nunca se escribe.
 
-use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -62,7 +61,7 @@ pub fn motion_clip(path: &Path) -> Option<MotionClip> {
     if !jpeg && !heif {
         return None;
     }
-    let file = File::open(path).ok()?;
+    let file = crate::open_regular(path).ok()?;
     let len = file.metadata().ok()?.len();
     let mut r = BufReader::new(file);
 
@@ -81,7 +80,7 @@ pub fn motion_clip(path: &Path) -> Option<MotionClip> {
 
 /// Datos del vídeo (spec 019) de un clip incrustado, leyendo solo su `moov`.
 pub fn video_info_at(path: &Path, offset: u64, length: u64) -> Option<VideoInfo> {
-    let file = File::open(path).ok()?;
+    let file = crate::open_regular(path).ok()?;
     let len = file.metadata().ok()?.len();
     if offset.checked_add(length)? > len {
         return None;

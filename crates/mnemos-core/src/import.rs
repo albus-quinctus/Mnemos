@@ -340,7 +340,9 @@ fn copy_verified(
     modified: std::time::SystemTime,
 ) -> Result<()> {
     let mut out = File::create(dest)?;
-    io::copy(&mut File::open(src)?, &mut out)?;
+    // `src` salió de un recorrido que solo admite archivos normales, pero
+    // pudo cambiar después: se vuelve a mirar al abrirlo.
+    io::copy(&mut mnemos_imaging::open_regular(src)?, &mut out)?;
     out.set_modified(modified)?;
     out.sync_all()?;
     drop(out);
