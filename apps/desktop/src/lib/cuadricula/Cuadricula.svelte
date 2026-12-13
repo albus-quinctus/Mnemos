@@ -15,15 +15,15 @@
     type Mes,
     type PaginaFotos,
     type Vista,
-  } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { borrarFiltros, busqueda } from "$lib/busqueda/busqueda.svelte";
-  import { sinFiltros } from "$lib/busqueda/filtros";
-  import { nombreTipo, textoFotos } from "$lib/pilas/pilas";
-  import { abrirPila } from "$lib/navegacion.svelte";
-  import { miniaturaUrl } from "$lib/media";
-  import { anotarTiempo, pantallaPintada, registroActivo } from "$lib/tiempos/tiempos";
-  import { apuntarMovimiento } from "$lib/movimiento/movimiento.svelte";
+  } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { borrarFiltros, busqueda } from "#lib/busqueda/busqueda.svelte.ts";
+  import { sinFiltros } from "#lib/busqueda/filtros.ts";
+  import { nombreTipo, textoFotos } from "#lib/pilas/pilas.ts";
+  import { abrirPila } from "#lib/navegacion.svelte.ts";
+  import { miniaturaUrl } from "#lib/media.ts";
+  import { anotarTiempo, pantallaPintada, registroActivo } from "#lib/tiempos/tiempos.ts";
+  import { apuntarMovimiento } from "#lib/movimiento/movimiento.svelte.ts";
   import {
     alternarDia,
     avisarFallo,
@@ -62,7 +62,7 @@
     nombreTramo,
     textoArchivos,
     vacioProblemas,
-  } from "$lib/explorar/explorar";
+  } from "#lib/explorar/explorar.ts";
 
   // Con `texto` o `filtros` (spec 024), la cuadrícula muestra solo los
   // resultados de esa búsqueda.

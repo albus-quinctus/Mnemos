@@ -3,16 +3,16 @@
   // volver a Explorar, el nombre y «N elementos». No se puede renombrar ni
   // borrar. En «Archivos grandes» (spec 028): «N archivos · 23,4 GB». En «Con
   // problemas» (decisión 012), el filtro «Todas · Faltan · Dañadas».
-  import { explorar, vistaMeses } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import BotonDiapositivas from "$lib/diapositivas/BotonDiapositivas.svelte";
-  import { abrirAjustes } from "$lib/ajustes/estado.svelte";
+  import { explorar, vistaMeses } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import BotonDiapositivas from "#lib/diapositivas/BotonDiapositivas.svelte";
+  import { abrirAjustes } from "#lib/ajustes/estado.svelte.ts";
   import {
     abrirEnExplorar,
     irA,
     navegacion,
     type AbiertoEnExplorar,
-  } from "$lib/navegacion.svelte";
+  } from "#lib/navegacion.svelte.ts";
   import {
     coleccionDe,
     esConProblemas,

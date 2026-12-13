@@ -26,11 +26,11 @@
     restaurarSeleccion,
     todasFavoritas,
   } from "./acciones.svelte";
-  import { borrado, pedirEliminar } from "$lib/papelera/papelera.svelte";
-  import { olvidables, pedirOlvidar } from "$lib/desaparecidas/olvidar.svelte";
-  import { usarSeleccionComoPortada } from "$lib/pilas/acciones.svelte";
-  import { pilaDeLaSeleccion } from "$lib/pilas/alcance";
-  import type { TamanoExportacion } from "$lib/biblioteca";
+  import { borrado, pedirEliminar } from "#lib/papelera/papelera.svelte.ts";
+  import { olvidables, pedirOlvidar } from "#lib/desaparecidas/olvidar.svelte.ts";
+  import { usarSeleccionComoPortada } from "#lib/pilas/acciones.svelte.ts";
+  import { pilaDeLaSeleccion } from "#lib/pilas/alcance.ts";
+  import type { TamanoExportacion } from "#lib/biblioteca.ts";
   import {
     descargarSeleccion,
     enCurso,

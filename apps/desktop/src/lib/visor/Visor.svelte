@@ -53,16 +53,16 @@
     mayuscula,
     nombreDe,
     unir,
-  } from "$lib/copiar/copiar";
-  import { avisarCambio } from "$lib/cambios.svelte";
-  import { lineaCompartida } from "$lib/editor/compartida";
-  import Editor from "$lib/editor/Editor.svelte";
-  import EtiquetasFoto from "$lib/etiquetas/EtiquetasFoto.svelte";
-  import { importadaEl, posicionDeOrigen, rutaOrigen } from "$lib/carpetas/carpetas";
-  import { abrirCarpeta, abrirEtiqueta, abrirLugar, abrirPila } from "$lib/navegacion.svelte";
-  import { lugarCompleto } from "$lib/explorar/explorar";
-  import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "$lib/media";
-  import { anotarTiempo } from "$lib/tiempos/tiempos";
+  } from "#lib/copiar/copiar.ts";
+  import { avisarCambio } from "#lib/cambios.svelte.ts";
+  import { lineaCompartida } from "#lib/editor/compartida.ts";
+  import Editor from "#lib/editor/Editor.svelte";
+  import EtiquetasFoto from "#lib/etiquetas/EtiquetasFoto.svelte";
+  import { importadaEl, posicionDeOrigen, rutaOrigen } from "#lib/carpetas/carpetas.ts";
+  import { abrirCarpeta, abrirEtiqueta, abrirLugar, abrirPila } from "#lib/navegacion.svelte.ts";
+  import { lugarCompleto } from "#lib/explorar/explorar.ts";
+  import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "#lib/media.ts";
+  import { anotarTiempo } from "#lib/tiempos/tiempos.ts";
   import {
     exportarMovimiento,
     fuenteMovimiento,
