@@ -533,12 +533,7 @@ mod tests {
             let path = dir.path().join(nombre);
             write_image(&path, 10, 10, ImageFormat::from_path(&path).unwrap());
             // Disperso: crece sin escribir datos ni ocupar disco.
-            std::fs::OpenOptions::new()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_len(crate::MAX_IMAGE_FILE + 1)
-                .unwrap();
+            crate::files::archivo_disperso(&path, crate::MAX_IMAGE_FILE + 1, crate::MAX_IMAGE_FILE);
             assert!(
                 matches!(thumbnail(&path, 1), Err(ThumbnailError::Unsupported)),
                 "{nombre}"
