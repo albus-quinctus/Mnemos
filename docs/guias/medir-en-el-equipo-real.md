@@ -286,10 +286,15 @@ Salen líneas como estas:
 ```text
 MNEMOS tiempos     412 ms · biblioteca abierta (abrirla: 180 ms)
 MNEMOS tiempos     455 ms · primera página de la cuadrícula: 500 fotos en 9 ms (43 ms desde la apertura)
+MNEMOS tiempos     590 ms · relectura del EXIF: 10000 fotos en 95 ms
 MNEMOS tiempos     980 ms · primera cuadrícula con miniaturas pintadas: 24 miniaturas (568 ms desde la apertura)
 MNEMOS tiempos    1203 ms · miniaturas: 3012 por hacer (buscarlas: 760 ms)
 MNEMOS tiempos    7310 ms · visor: Originales/2024/07/IMG_0001.CR2 (RAW) nítida en 850 ms
 ```
+
+La línea «relectura del EXIF» solo sale la vez que se hace esa relectura, una
+por biblioteca (ver «Relectura de la orientación con el HDD frío», más abajo);
+«buscarlas» no la cuenta.
 
 Con la caché fría (paso 0), anota:
 
