@@ -12,6 +12,8 @@ use mnemos_core::{ExifRereadReport, Library, ThumbnailJob};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+use crate::tiempos;
+
 /// Lo que lleva el evento `metadatos`.
 #[derive(Debug, Clone, Serialize)]
 struct EventoMetadatos {
@@ -40,15 +42,26 @@ pub fn avisar(app: &AppHandle, leidas: u64) {
 /// foto corregida con la orientación vieja: las corregidas pierden su
 /// miniatura y entran en la lista ya giradas. Si la relectura falla, se
 /// buscan igual las miniaturas y se repite al abrir la próxima vez.
+///
+/// Con el registro de tiempos (spec 030) escribe cuánto tardó la relectura,
+/// solo la vez que de verdad se hace, y cuántas miniaturas faltan y cuánto
+/// costó buscarlas, sin contar la relectura.
 pub fn exif_y_miniaturas(
     root: &Path,
 ) -> mnemos_core::Result<(ExifRereadReport, Vec<ThumbnailJob>)> {
+    let reloj = tiempos::empezar();
     let mut lib = Library::open(root)?;
-    let informe = lib.reread_damaged_exif().unwrap_or_else(|e| {
+    let inicio = tiempos::empezar();
+    let relectura = lib.reread_damaged_exif();
+    let hecha = relectura.as_ref().ok().filter(|i| !i.already_done);
+    let reloj = tiempos::relectura_exif(reloj, inicio, hecha.map(|i| i.examined));
+    let informe = relectura.unwrap_or_else(|e| {
         eprintln!("no se pudo releer el EXIF de las fotos: {e}");
         ExifRereadReport::default()
     });
-    Ok((informe, lib.pending_thumbnails()?))
+    let jobs = lib.pending_thumbnails()?;
+    tiempos::por_hacer(reloj, jobs.len());
+    Ok((informe, jobs))
 }
 
 /// Lee en segundo plano los metadatos que faltan. Si lee alguno, emite el
