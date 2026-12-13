@@ -258,7 +258,7 @@
     max-width: 100%;
     height: 32px;
     border-radius: 999px;
-    background: rgb(255 255 255 / 0.1);
+    background: var(--visor-pastilla);
     color: var(--visor-texto);
   }
 
@@ -299,14 +299,14 @@
   }
 
   .cruz:hover {
-    background: rgb(255 255 255 / 0.12) !important;
+    background: var(--visor-pastilla-activa) !important;
     color: var(--visor-texto) !important;
   }
 
   .anadir-boton {
     gap: 6px;
     padding: 0 14px 0 10px;
-    border: 1px dashed rgb(255 255 255 / 0.3);
+    border: 1px dashed var(--visor-trazo);
     background: none;
     color: var(--visor-texto-suave);
     font: inherit;
@@ -315,7 +315,7 @@
   }
 
   .anadir-boton:hover {
-    border-color: rgb(255 255 255 / 0.5);
+    border-color: var(--visor-trazo-activo);
     color: var(--visor-texto);
   }
 
@@ -324,7 +324,7 @@
     width: 100%;
     height: 40px;
     padding: 0 12px;
-    border: 2px solid #7aa7f5;
+    border: 2px solid var(--visor-acento);
     border-radius: 8px;
     background: var(--visor-fondo);
     color: var(--visor-texto);
@@ -336,7 +336,7 @@
     margin: 8px 0 0;
     padding: 4px;
     border-radius: 10px;
-    background: rgb(255 255 255 / 0.05);
+    background: var(--visor-relleno);
     list-style: none;
   }
 
@@ -359,7 +359,7 @@
   .sugerencias button:hover,
   .sugerencias button:focus-visible,
   .sugerencias .primera {
-    background: rgb(255 255 255 / 0.08);
+    background: var(--visor-relleno-activo);
     outline: none;
   }
 
@@ -377,7 +377,7 @@
   }
 
   .sugerencias .crear {
-    color: #7aa7f5;
+    color: var(--visor-acento);
     font-weight: 600;
   }
 

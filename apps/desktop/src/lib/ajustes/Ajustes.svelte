@@ -388,7 +388,7 @@
     display: grid;
     place-items: center;
     padding: 1rem;
-    background: rgba(0, 0, 0, 0.4);
+    background: var(--velo);
   }
 
   .ventana {

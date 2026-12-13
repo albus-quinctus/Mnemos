@@ -1918,8 +1918,8 @@
     gap: 6px;
     padding: 4px 12px 4px 9px;
     border-radius: 999px;
-    background: rgb(0 0 0 / 0.55);
-    color: #fff;
+    background: var(--visor-velo);
+    color: var(--visor-texto-sobre-foto);
     font-size: 0.8rem;
     font-weight: 600;
     transform: translateX(-50%);
@@ -1934,7 +1934,7 @@
     left: 72px;
     height: 3px;
     border-radius: 999px;
-    background: rgb(255 255 255 / 0.15);
+    background: var(--visor-pista);
     overflow: hidden;
   }
 
@@ -2009,7 +2009,7 @@
     padding: 6px;
     border-radius: var(--radio);
     background: var(--visor-superficie);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+    box-shadow: 0 8px 24px var(--visor-sombra-menu);
   }
 
   .menu button {
@@ -2157,7 +2157,7 @@
   }
 
   .boton.favorita {
-    color: #ffd45c;
+    color: var(--visor-favorita);
   }
 
   .escenario {
@@ -2195,7 +2195,7 @@
     padding: 6px 14px;
     border: 0;
     border-radius: 999px;
-    background: rgba(20, 20, 24, 0.88);
+    background: var(--visor-flotante);
     color: var(--visor-texto);
     font: inherit;
     font-size: 0.85rem;
