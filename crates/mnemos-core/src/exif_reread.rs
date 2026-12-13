@@ -15,6 +15,10 @@
 //!   la cola del paso `lugar` (spec 026), que pone su lugar y lo añade a la
 //!   búsqueda. Nunca pisa un valor que ya está.
 //!
+//! Las fotos sueltas que reciben fecha o cámara vuelven a pasar por la
+//! agrupación automática de pilas (spec 023), como al indexar; las que el
+//! usuario apiló o desapiló no se tocan.
+//!
 //! Cada parte se marca como hecha con su clave en `library_meta`, sin
 //! migración. Si faltan las dos, cada archivo se abre una sola vez para las
 //! dos.
@@ -68,6 +72,9 @@ pub struct ExifRereadReport {
     pub cameras: u64,
     /// Fotos que han recibido coordenadas y vuelven a la cola de lugares.
     pub located: u64,
+    /// Pilas automáticas creadas o ampliadas con las fotos que han recibido
+    /// fecha o cámara (spec 023).
+    pub stacked: u64,
 }
 
 /// Lo leído de una foto que hay que guardar.
@@ -187,6 +194,7 @@ impl Library {
         }
 
         let tx = self.conn.transaction()?;
+        let mut restack = false;
         for c in &changes {
             let mut updated = false;
             if let Some(o) = c.orientation
@@ -201,6 +209,9 @@ impl Library {
                 report.cameras += u64::from(camera);
                 report.located += u64::from(located);
                 updated |= dated || camera || located;
+                if dated || camera {
+                    restack |= mark_for_auto_stack(&tx, c.id)?;
+                }
             }
             report.updated += u64::from(updated);
         }
@@ -217,8 +228,27 @@ impl Library {
             }
         }
         tx.commit()?;
+        // Con la fecha y la cámara, las reglas de las pilas automáticas (la
+        // ráfaga por la cámara) pueden dar otra cosa: se vuelven a aplicar a
+        // esas fotos por el mismo camino que al indexar. Si falla, siguen
+        // pendientes y se apilan al indexar o al abrir la próxima vez.
+        if restack {
+            report.stacked = self.auto_stack_pending()? as u64;
+        }
         Ok(report)
     }
+}
+
+/// Deja la foto `id` pendiente de la agrupación automática (spec 023) si va
+/// suelta y el usuario no la apiló ni la desapiló (`stack_manual`): esas no
+/// las mira la agrupación. Una foto que ya está en una pila automática se
+/// queda en ella. Devuelve si la marcó.
+fn mark_for_auto_stack(tx: &Connection, id: i64) -> Result<bool> {
+    Ok(tx.execute(
+        "UPDATE photos SET stack_auto_at = NULL
+         WHERE id = ?1 AND stack_manual = 0 AND stack_id IS NULL",
+        [id],
+    )? > 0)
 }
 
 /// Cambia la orientación de la foto si sigue a 1 y borra su huella
@@ -803,5 +833,90 @@ mod tests {
         let (taken_at, source, ..) = row(&lib, a_mano);
         assert_eq!((taken_at, source.as_deref()), (Some(exif_at), Some("exif")));
         assert!(lib.reread_damaged_exif().unwrap().already_done);
+    }
+
+    #[test]
+    fn rehace_las_pilas_automaticas_sin_tocar_las_del_usuario() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut lib = Library::create(root).unwrap();
+        // Tres ráfagas de la misma cámara, con 1 s entre foto y foto.
+        let rafagas = [
+            ["Originales/IMG_4501.JPG", "Originales/IMG_4502.JPG"],
+            ["Originales/IMG_4601.JPG", "Originales/IMG_4602.JPG"],
+            ["Originales/IMG_4701.JPG", "Originales/IMG_4702.JPG"],
+        ];
+        for (k, [a, b]) in rafagas.iter().enumerate() {
+            let shade = 40 * k as u8;
+            write_damaged_jpeg_with_data(&root.join(a), shade, "2019:05:12 14:30:05");
+            write_damaged_jpeg_with_data(&root.join(b), shade + 20, "2019:05:12 14:30:06");
+        }
+        lib.index().unwrap();
+        let stack_of = |lib: &Library, rel: &str| -> Option<i64> {
+            lib.connection()
+                .query_row(
+                    "SELECT stack_id FROM photos WHERE rel_path = ?1",
+                    [rel],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        // Con el lector tolerante, el indexado las apila. El usuario separa
+        // la segunda.
+        let separada = stack_of(&lib, rafagas[1][0]).unwrap();
+        lib.unstack(&[separada]).unwrap();
+
+        // El lector estricto no las apiló: sin fecha ni cámara no hay ráfaga.
+        as_strict(&lib);
+        lib.connection()
+            .execute_batch("DELETE FROM stacks; UPDATE photos SET stack_hidden = 0;")
+            .unwrap();
+        // El usuario apila a mano la tercera.
+        let ids: Vec<i64> = rafagas[2].iter().map(|r| id_of(&lib, r)).collect();
+        lib.stack_photos(&ids).unwrap();
+        let manual = stack_of(&lib, rafagas[2][0]).unwrap();
+        let manual_before: (String, i64) = lib
+            .connection()
+            .query_row(
+                "SELECT kind, cover_id FROM stacks WHERE id = ?1",
+                [manual],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(stack_of(&lib, rafagas[0][0]), None);
+
+        let report = lib.reread_damaged_exif().unwrap();
+        assert_eq!((report.dated, report.stacked), (6, 1), "{report:?}");
+
+        // La primera ráfaga vuelve a ser una pila automática.
+        let rafaga = stack_of(&lib, rafagas[0][0]).unwrap();
+        assert_eq!(stack_of(&lib, rafagas[0][1]), Some(rafaga));
+        let kind: String = lib
+            .connection()
+            .query_row("SELECT kind FROM stacks WHERE id = ?1", [rafaga], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kind, "rafaga");
+        // La separada sigue suelta y la manual no cambia.
+        assert_eq!(stack_of(&lib, rafagas[1][0]), None);
+        assert_eq!(stack_of(&lib, rafagas[1][1]), None);
+        assert_eq!(stack_of(&lib, rafagas[2][0]), Some(manual));
+        assert_eq!(stack_of(&lib, rafagas[2][1]), Some(manual));
+        let manual_after: (String, i64) = lib
+            .connection()
+            .query_row(
+                "SELECT kind, cover_id FROM stacks WHERE id = ?1",
+                [manual],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(manual_after, manual_before);
+        let stacks: i64 = lib
+            .connection()
+            .query_row("SELECT count(*) FROM stacks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stacks, 2);
+        assert!(crate::stacks::invariant_violations(lib.connection()).is_empty());
     }
 }
