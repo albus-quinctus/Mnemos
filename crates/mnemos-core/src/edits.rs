@@ -704,7 +704,7 @@ mod tests {
         assert!(motivo.contains("1 MiB"), "{motivo}");
 
         // Dispersa: mide 64 GiB sin ocupar disco. Leerla agotaría la memoria.
-        fs::File::create(&path).unwrap().set_len(64 << 30).unwrap();
+        crate::files::archivo_disperso(&path, 64 << 30, MAX_RECIPE);
         assert!(matches!(
             s.lib.photo_recipe(s.id).unwrap(),
             StoredRecipe::Damaged(_)
