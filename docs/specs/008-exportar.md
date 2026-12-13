@@ -38,7 +38,12 @@ de su barra de selección usando el mismo núcleo.
   sesión, el selector propone la última carpeta usada.
 - **Nombres:** nunca se sobrescribe nada en el destino. Si ya existe
   `foto.jpg`, se guarda como `foto (1).jpg`, `foto (2).jpg`… igual que al
-  importar.
+  importar. En todos los sistemas, el nombre de destino se hace válido en
+  Windows (el destino suele ser un disco que luego se lee allí): `_` en lugar
+  de `<>:"/\|?*` y de los caracteres de control, sin puntos ni espacios al
+  final y con `_` tras los nombres reservados (`CON.jpg` → `CON_.jpg`,
+  `aux` → `aux_`). Un nombre que se queda vacío pasa a `foto`. Lo mismo al
+  exportar varias y al descargar.
 - **Aviso:** al terminar, abajo en el visor: «Guardada en <ruta completa>»
   durante unos segundos. Si falla, el motivo en lenguaje claro.
 - `Esc` con el menú abierto cierra el menú, no el visor.
