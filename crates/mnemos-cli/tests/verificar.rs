@@ -122,4 +122,26 @@ mod verificar {
             assert!(err(&o).contains("mnemos verificar"));
         }
     }
+
+    #[test]
+    fn reubica_la_que_se_movio() {
+        let dir = library();
+        let o = dir.path().join("Originales");
+        std::fs::create_dir_all(o.join("sub")).unwrap();
+        std::fs::rename(o.join("b.png"), o.join("sub/b.png")).unwrap();
+
+        let r = verificar(dir.path(), &[]);
+        assert_eq!(r.status.code(), Some(0), "{}", err(&r));
+        let text = out(&r);
+        assert!(
+            text.contains(
+                "1 foto estaba en otra ruta y se ha reubicado:\n  Originales/b.png -> Originales/sub/b.png"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("Todo en orden: 3 fotos comprobadas."),
+            "{text}"
+        );
+    }
 }

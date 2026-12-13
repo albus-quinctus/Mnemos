@@ -50,7 +50,6 @@ pub use thumbnail::{
 pub use video::{VIDEO_EXTENSIONS, VideoInfo, is_video, video_info};
 pub use xmp::{XMP_MAX_BYTES, XmpData, parse_xmp, read_xmp, read_xmp_sidecar};
 
-use std::fs::File;
 use std::io::{BufRead, BufReader, Seek};
 use std::path::Path;
 
@@ -89,7 +88,10 @@ fn has_extension(path: &Path, list: &[&str]) -> bool {
 ///
 /// Devuelve `None` si la cabecera no se reconoce o está dañada.
 pub fn dimensions(path: &Path) -> Option<(u32, u32)> {
-    let size = imagesize::size(path).ok()?;
+    // `imagesize::size` abriría con `File::open`, que se queda esperando
+    // en un FIFO y sigue enlaces.
+    let file = open_regular(path).ok()?;
+    let size = imagesize::reader_size(BufReader::new(file)).ok()?;
     Some((
         u32::try_from(size.width).ok()?,
         u32::try_from(size.height).ok()?,
@@ -118,19 +120,77 @@ pub fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
 /// con contenedor propio (CR3, RAF, ORF y RW2) se leen con el extractor de
 /// vistas previas de la decisión 004.
 pub fn orientation(path: &Path) -> Option<u16> {
-    let file = File::open(path).ok()?;
+    let file = open_regular(path).ok()?;
     orientation_from_container(&mut BufReader::new(file))
         .or_else(|| is_raw(path).then(|| raw::raw_orientation(path)).flatten())
 }
 
 /// Orientación EXIF de un contenedor que entiende `kamadak-exif`.
 pub(crate) fn orientation_from_container(reader: &mut (impl BufRead + Seek)) -> Option<u16> {
-    let exif = exif::Reader::new().read_from_container(reader).ok()?;
+    orientation_of_exif(&read_exif(reader)?)
+}
+
+/// Orientación (1 a 8) de un EXIF ya leído.
+fn orientation_of_exif(exif: &exif::Exif) -> Option<u16> {
     let value = exif
         .get_field(exif::Tag::Orientation, exif::In::PRIMARY)?
         .value
         .get_uint(0)?;
     u16::try_from(value).ok().filter(|v| (1..=8).contains(v))
+}
+
+/// Orientación, fecha de captura y cámara del EXIF de una foto, leídos de una
+/// sola vez. Cada campo vale lo mismo que [`orientation`], [`capture_time`] y
+/// [`camera_info`] por separado, pero el archivo se abre (con
+/// [`open_regular`]) y su EXIF se interpreta una sola vez. No sirve para los
+/// vídeos, cuya fecha y cámara salen del contenedor.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ExifSummary {
+    pub orientation: Option<u16>,
+    pub capture_time: Option<CaptureTime>,
+    pub camera: Option<CameraInfo>,
+}
+
+/// Lee el [`ExifSummary`] de la foto `path`. Solo da error si el archivo no
+/// se puede abrir o no es un archivo normal; sin EXIF legible, todos los
+/// campos faltan. Solo lee el archivo.
+pub fn exif_summary(path: &Path) -> std::io::Result<ExifSummary> {
+    let file = open_regular(path)?;
+    let summary = match read_exif(&mut BufReader::new(file)) {
+        Some(exif) => ExifSummary {
+            orientation: orientation_of_exif(&exif),
+            capture_time: capture::capture_time_of_exif(&exif),
+            camera: camera::camera_info_of_exif(&exif),
+        },
+        None => ExifSummary::default(),
+    };
+    Ok(ExifSummary {
+        orientation: summary
+            .orientation
+            .or_else(|| is_raw(path).then(|| raw::raw_orientation(path)).flatten()),
+        ..summary
+    })
+}
+
+/// EXIF de un contenedor que entiende `kamadak-exif` (JPEG, TIFF y los RAW
+/// con cabecera TIFF, PNG, WebP y HEIF), con las etiquetas que se leyeron
+/// enteras aunque otras estén dañadas (decisión 010).
+///
+/// Un IFD cortado o una entrada que apunta fuera de su bloque ya no tiran
+/// todo el EXIF: se conserva lo leído y se descartan los errores. Los límites
+/// son los mismos, así que nunca se lee fuera del segmento. Un contenedor
+/// ilegible (sin cabecera TIFF, o un JPEG cortado antes de acabar el APP1)
+/// sigue dando `None`. Cada lector valida sus valores como siempre: la
+/// orientación de 1 a 8, las fechas posibles, la cámara y el GPS.
+///
+/// Todos los lectores de EXIF de este crate pasan por aquí, salvo el EXIF que
+/// se copia a «Guardar como copia», que sigue siendo estricto (`copy.rs`).
+pub(crate) fn read_exif(reader: &mut (impl BufRead + Seek)) -> Option<exif::Exif> {
+    exif::Reader::new()
+        .continue_on_error(true)
+        .read_from_container(reader)
+        .or_else(|err| err.distill_partial_result(|_errors| {}))
+        .ok()
 }
 
 /// Indica si la orientación gira la imagen 90° o 270°, de modo que su ancho y
@@ -180,6 +240,74 @@ mod tests {
         v.extend_from_slice(&height.to_be_bytes());
         v.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
         v
+    }
+
+    fn fixture(nombre: &str) -> Vec<u8> {
+        std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures")
+                .join(nombre),
+        )
+        .unwrap()
+    }
+
+    fn orientacion_de(exif: &exif::Exif) -> Option<u32> {
+        exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)?
+            .value
+            .get_uint(0)
+    }
+
+    #[test]
+    fn el_exif_cortado_conserva_las_etiquetas_enteras() {
+        let roto = fixture("exif-roto.jpg");
+        // El lector estricto lo pierde todo; el tolerante, solo lo cortado.
+        assert!(
+            exif::Reader::new()
+                .read_from_container(&mut std::io::Cursor::new(&roto))
+                .is_err()
+        );
+        let exif = read_exif(&mut std::io::Cursor::new(&roto)).unwrap();
+        assert_eq!(orientacion_de(&exif), Some(6));
+        assert_eq!(exif.fields().count(), 1);
+
+        let sano = fixture("orientacion-6.jpg");
+        let exif = read_exif(&mut std::io::Cursor::new(&sano)).unwrap();
+        assert_eq!(orientacion_de(&exif), Some(6));
+    }
+
+    #[test]
+    fn sin_exif_o_sin_contenedor_no_hay_nada_que_conservar() {
+        let sin_exif = fixture("foto de año 🌅.jpg");
+        assert!(read_exif(&mut std::io::Cursor::new(&sin_exif)).is_none());
+        assert!(read_exif(&mut std::io::Cursor::new(b"no es una imagen")).is_none());
+        // Un JPEG cortado antes de acabar el APP1 sigue siendo un error duro.
+        let roto = fixture("exif-roto.jpg");
+        let corte = roto.windows(4).position(|w| w == b"Exif").unwrap() + 8;
+        assert!(read_exif(&mut std::io::Cursor::new(&roto[..corte])).is_none());
+    }
+
+    #[test]
+    fn el_resumen_del_exif_coincide_con_cada_lector() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        let mut fotos = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if !is_supported_image(&path) {
+                continue;
+            }
+            fotos += 1;
+            let summary = exif_summary(&path).unwrap();
+            assert_eq!(summary.orientation, orientation(&path), "{path:?}");
+            assert_eq!(summary.capture_time, capture_time(&path), "{path:?}");
+            assert_eq!(summary.camera, camera_info(&path), "{path:?}");
+        }
+        assert!(fotos >= 6, "{fotos}");
+        // Sin archivo, error; sin EXIF, todo vacío.
+        assert!(exif_summary(&dir.join("no_existe.jpg")).is_err());
+        assert_eq!(
+            exif_summary(&dir.join("degradado.png")).unwrap(),
+            ExifSummary::default()
+        );
     }
 
     #[test]

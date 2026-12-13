@@ -1,6 +1,5 @@
 //! Datos de cámara del EXIF para el panel de información (spec 011).
 
-use std::fs::File;
 use std::io::{BufRead, BufReader, Seek};
 use std::path::Path;
 
@@ -47,12 +46,16 @@ pub fn camera_info(path: &Path) -> Option<CameraInfo> {
         };
         return (!info.is_empty()).then_some(info);
     }
-    let file = File::open(path).ok()?;
+    let file = crate::open_regular(path).ok()?;
     camera_info_from_container(&mut BufReader::new(file))
 }
 
 pub(crate) fn camera_info_from_container(reader: &mut (impl BufRead + Seek)) -> Option<CameraInfo> {
-    let exif = exif::Reader::new().read_from_container(reader).ok()?;
+    camera_info_of_exif(&crate::read_exif(reader)?)
+}
+
+/// Datos de cámara de un EXIF ya leído (ver [`camera_info`]).
+pub(crate) fn camera_info_of_exif(exif: &exif::Exif) -> Option<CameraInfo> {
     let value = |tag| exif.get_field(tag, In::PRIMARY).map(|f| &f.value);
     let text = |tag| match value(tag)? {
         Value::Ascii(v) => {
@@ -82,7 +85,7 @@ pub(crate) fn camera_info_from_container(reader: &mut (impl BufRead + Seek)) -> 
         focal_35mm: uint(Tag::FocalLengthIn35mmFilm).filter(|&v| v > 0),
         // El bit 0 dice si saltó.
         flash: uint(Tag::Flash).map(|v| v & 1 == 1),
-        gps: gps(&exif),
+        gps: gps(exif),
     };
     (!info.is_empty()).then_some(info)
 }
@@ -291,6 +294,56 @@ mod tests {
                 ..CameraInfo::default()
             }
         );
+    }
+
+    #[test]
+    fn de_un_exif_danado_conserva_camara_fecha_y_gps() {
+        // `Software` dice medir 1000 bytes y apunta fuera del bloque: el
+        // lector estricto pierde todo el EXIF; el tolerante, solo esa entrada
+        // (decisión 010).
+        let software = (0x0131, 2, 1000, 0xFFFF_FF00u32.to_le_bytes().to_vec());
+        let bytes = jpeg(
+            vec![
+                ascii(0x010F, "Canon"),
+                ascii(0x0110, "Canon EOS 80D"),
+                short(0x0112, 6),
+                software,
+            ],
+            vec![
+                ascii(0x9003, "2019:05:12 14:30:05"),
+                ascii(0xA434, "EF50mm"),
+            ],
+            vec![
+                ascii(0x0001, "N"),
+                rationals(0x0002, &[(41, 1), (23, 1), (642, 100)]),
+                ascii(0x0003, "W"),
+                rationals(0x0004, &[(2, 1), (10, 1), (264, 100)]),
+            ],
+        );
+        assert!(
+            exif::Reader::new()
+                .read_from_container(&mut Cursor::new(&bytes))
+                .is_err()
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("roto.jpg");
+        std::fs::write(&path, &bytes).unwrap();
+
+        let summary = crate::exif_summary(&path).unwrap();
+        assert_eq!(summary.orientation, Some(6));
+        let taken = summary.capture_time.unwrap();
+        assert_eq!(
+            (taken.year, taken.month, taken.day, taken.hour),
+            (2019, 5, 12, 14)
+        );
+        let info = summary.camera.clone().unwrap();
+        assert_eq!(info.camera.as_deref(), Some("Canon EOS 80D"));
+        assert_eq!(info.lens.as_deref(), Some("EF50mm"));
+        assert!(info.gps.is_some());
+        // Lo mismo que los lectores de cada cosa por separado.
+        assert_eq!(summary.orientation, crate::orientation(&path));
+        assert_eq!(summary.capture_time, crate::capture_time(&path));
+        assert_eq!(summary.camera, camera_info(&path));
     }
 
     #[test]

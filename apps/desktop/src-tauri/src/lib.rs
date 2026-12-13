@@ -5,6 +5,7 @@ mod comprobar;
 mod configuracion;
 mod copiar;
 mod copias;
+mod desaparecidas;
 mod diapositivas;
 mod duplicados;
 #[cfg(target_os = "linux")]
@@ -223,7 +224,9 @@ fn guardar_diapositivas(
 }
 
 /// Arranca la cola de miniaturas y le pasa en segundo plano las que faltan:
-/// buscarlas obliga a mirar el disco foto a foto.
+/// buscarlas obliga a mirar el disco foto a foto. Antes, una sola vez por
+/// biblioteca, se relee el EXIF de las fotos con un EXIF dañado (decisión
+/// 010); si alguna recibe coordenadas, se procesa la cola de lugares.
 fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Result<(), String> {
     let emitter = app.clone();
     let queue = ThumbnailQueue::start(root, DEFAULT_WORKERS, move |event| {
@@ -233,9 +236,19 @@ fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Re
     .map_err(|e| e.to_string())?;
     *lock(&miniaturas.0) = Some(Arc::clone(&queue));
     let root = root.to_owned();
+    let app = app.clone();
     std::thread::spawn(move || {
-        match Library::open(&root).and_then(|lib| lib.pending_thumbnails()) {
-            Ok(jobs) => queue.push(jobs),
+        match metadatos::exif_y_miniaturas(&root) {
+            Ok((informe, jobs)) => {
+                queue.push(jobs);
+                metadatos::avisar(&app, informe.updated);
+                let abierta = lock(&app.state::<OpenLibrary>().0)
+                    .as_ref()
+                    .is_some_and(|lib| lib.root() == root);
+                if informe.located > 0 && abierta {
+                    lugares::procesar_lugares(&app, &root);
+                }
+            }
             Err(e) => eprintln!("no se pudieron buscar las miniaturas que faltan: {e}"),
         }
         // Si entretanto se abrió otra biblioteca, esta es la última referencia
@@ -803,6 +816,7 @@ pub fn run() {
             comprobar::comprobacion_estado,
             comprobar::comprobar,
             comprobar::cancelar_comprobacion,
+            desaparecidas::olvidar_desaparecidas,
             copias::copias,
             copias::restaurar_copia,
             crear_biblioteca,

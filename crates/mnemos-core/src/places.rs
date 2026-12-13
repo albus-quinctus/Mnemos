@@ -6,7 +6,6 @@
 //! `places`. También rehace la columna `place` del índice de búsqueda.
 //! Solo se leen los originales.
 
-use std::fs::File;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -86,8 +85,9 @@ fn place_job(conn: &Connection, photo_id: i64, path: &Path) -> Result<()> {
         Some(c) => Some(c),
         None => {
             // Si no se puede abrir es un fallo (cuenta intento); si se abre
-            // pero no trae GPS, la foto simplemente no tiene lugar.
-            File::open(path)?;
+            // pero no trae GPS, la foto simplemente no tiene lugar. Solo un
+            // archivo normal: un FIFO dejaría el paso esperando.
+            mnemos_imaging::open_regular(path)?;
             let gps = mnemos_imaging::camera_info(path).and_then(|i| i.gps);
             if let Some((lat, lon)) = gps {
                 conn.execute(
@@ -659,5 +659,24 @@ mod tests {
         assert_eq!(lugar.country_code, "ES");
         assert_eq!(b.lib.photo_place(sin).unwrap(), None);
         assert_eq!(b.lib.photo_place(999).unwrap(), None);
+    }
+
+    /// Un original cambiado por un FIFO tras indexarlo no deja el paso del
+    /// lugar esperando: cuenta como un fallo.
+    #[cfg(unix)]
+    #[test]
+    fn un_original_cambiado_por_un_fifo_no_bloquea_el_lugar() {
+        use crate::takeout::tests::{mkfifo, sin_bloquearse};
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path()).unwrap();
+        let fifo = dir.path().join(ORIGINALS_DIR).join("a.jpg");
+        fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+        if mkfifo(&fifo).is_none() {
+            eprintln!("sin mkfifo: se salta la prueba");
+            return;
+        }
+        assert!(sin_bloquearse(
+            move || place_job(&lib.conn, 1, &fifo).is_err()
+        ));
     }
 }
