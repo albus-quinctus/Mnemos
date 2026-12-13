@@ -65,6 +65,10 @@ Fotos (puntos 1, 2 y 7 de la prioridad 1, y el título del día).
   Fotos. En el visor se pasa a la foto siguiente.
 - **Deshacer:** tras archivar o desarchivar aparece un aviso abajo, «N fotos
   archivadas · Deshacer», durante 8 segundos.
+  Deshacer deja cada foto exactamente como estaba: tras «Archivar», sin fecha
+  de archivo; tras «Desarchivar», de vuelta en Archivo con la fecha de archivo
+  que tenía, no con la de hoy (el núcleo la apunta al desarchivar). Si la foto
+  ya se había vuelto a archivar por otro camino, conserva esa última fecha.
 - **Vista Archivo:** entrada nueva «Archivo» en el menú lateral, entre
   Favoritos y Papelera, con el mismo icono de caja que usa Google Fotos. Es la
   misma cuadrícula filtrada. Si está vacía: «No hay nada archivado. Las fotos
@@ -144,7 +148,7 @@ Fotos (puntos 1, 2 y 7 de la prioridad 1, y el título del día).
 - [x] Marcar o archivar 10 000 fotos sintéticas tarda menos de 1 s y paginar
   Fotos, Favoritos y Archivo sigue por debajo de lo medido en
   `docs/rendimiento.md`.
-- [x] Deshacer devuelve las fotos a su estado anterior.
+- [x] Deshacer devuelve las fotos a su estado anterior, fecha de archivo incluida.
 - [x] Capturas de la barra de selección, la estrella, Archivo y el título del
   día aprobadas por Paulo antes de cerrar la interfaz.
 - [x] Los originales no se modifican: huella BLAKE3 y fecha de modificación

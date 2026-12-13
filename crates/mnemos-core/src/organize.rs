@@ -9,9 +9,10 @@
 //! solo a esas fotos deja la biblioteca como estaba, aunque la selección
 //! mezclara fotos que ya eran favoritas o ya estaban archivadas.
 
+use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
-use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
@@ -84,14 +85,23 @@ impl Library {
     /// Aplica la acción contraria a la que hizo `movidas`, solo sobre las
     /// fotos que cambiaron, y deja las pilas como estaban antes. Todo en una
     /// sola transacción.
+    ///
+    /// Deshacer un «Restaurar» o un «Desarchivar» devuelve a cada foto la
+    /// fecha que tenía (`Movidas::fechas`): la de envío a la Papelera, para
+    /// que el plazo de 30 días no vuelva a empezar (spec 015), o la de
+    /// archivo (spec 006). Una foto que ya había vuelto a la Papelera o al
+    /// Archivo por otro camino conserva la fecha de esa última vez.
     pub fn deshacer_movidas(&mut self, movidas: &Movidas) -> Result<()> {
         let tx = self.conn.transaction()?;
-        mover_tx(
+        let hechas = mover_tx(
             &tx,
             &movidas.changed,
             Alcance::Foto,
             movidas.movimiento.contrario(),
         )?;
+        if let Some(columna) = movidas.movimiento.fecha_que_borra() {
+            devolver_fechas(&tx, columna, &hechas.changed, &movidas.fechas)?;
+        }
         restore_stacks_tx(&tx, &movidas.pilas)?;
         tx.commit()?;
         Ok(())
@@ -134,6 +144,16 @@ impl Movimiento {
         }
     }
 
+    /// La columna de fecha que esta acción pone a `NULL`, si la hay: al
+    /// restaurar se pierde `trashed_at` y al desarchivar, `archived_at`.
+    fn fecha_que_borra(self) -> Option<&'static str> {
+        match self {
+            Self::Restaurar => Some("trashed_at"),
+            Self::Desarchivar => Some("archived_at"),
+            Self::Archivar | Self::Papelera => None,
+        }
+    }
+
     fn sql(self) -> (&'static str, Option<i64>) {
         match self {
             Self::Archivar => (
@@ -167,6 +187,11 @@ pub struct Movidas {
     pub pilas: StackUndo,
     /// La acción que se hizo.
     pub movimiento: Movimiento,
+    /// Solo al restaurar o desarchivar: la fecha que tenía cada foto que
+    /// salió (`trashed_at` o `archived_at`), como `(id, fecha)`. «Deshacer»
+    /// se la devuelve (ver [`Library::deshacer_movidas`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fechas: Vec<(i64, i64)>,
 }
 
 /// Ejecuta `sql` para cada id dentro de la transacción de quien llama.
@@ -198,8 +223,18 @@ fn mover_tx(
 ) -> Result<Movidas> {
     // El vídeo de una Live Photo va con su foto (spec 025).
     let ids = resolver_con_movimiento_en(tx, ids, alcance)?;
+    // Al restaurar o desarchivar se pierde la fecha: se apunta antes para
+    // «Deshacer».
+    let antes = match movimiento.fecha_que_borra() {
+        Some(columna) => fechas_previas(tx, columna, &ids)?,
+        None => HashMap::new(),
+    };
     let (sql, value) = movimiento.sql();
     let changed = update_each_tx(tx, &ids, sql, value)?;
+    let fechas = changed
+        .iter()
+        .filter_map(|id| antes.get(id).map(|&fecha| (*id, fecha)))
+        .collect();
     let pilas = match alcance {
         Alcance::Pila => StackUndo::default(),
         Alcance::Foto => sacar_de_sus_pilas(tx, &changed)?,
@@ -208,7 +243,48 @@ fn mover_tx(
         changed,
         pilas,
         movimiento,
+        fechas,
     })
+}
+
+/// El valor de `columna` (una fecha de [`Movimiento::fecha_que_borra`]) de
+/// las fotos `ids` que la tienen.
+fn fechas_previas(
+    tx: &Transaction,
+    columna: &'static str,
+    ids: &[i64],
+) -> Result<HashMap<i64, i64>> {
+    let mut stmt = tx.prepare(&format!(
+        "SELECT {columna} FROM photos WHERE id = ?1 AND {columna} IS NOT NULL"
+    ))?;
+    let mut fechas = HashMap::new();
+    for &id in ids {
+        if let Some(fecha) = stmt.query_row([id], |r| r.get(0)).optional()? {
+            fechas.insert(id, fecha);
+        }
+    }
+    Ok(fechas)
+}
+
+/// Pone a las fotos `vueltas` (las que «Deshacer» acaba de devolver a la
+/// Papelera o al Archivo con la fecha de hoy) la `columna` que tenían en
+/// `fechas`. Las demás no se tocan.
+fn devolver_fechas(
+    tx: &Transaction,
+    columna: &'static str,
+    vueltas: &[i64],
+    fechas: &[(i64, i64)],
+) -> Result<()> {
+    let vueltas: HashSet<i64> = vueltas.iter().copied().collect();
+    let mut stmt = tx.prepare(&format!(
+        "UPDATE photos SET {columna} = ?2 WHERE id = ?1 AND {columna} IS NOT NULL"
+    ))?;
+    for &(id, fecha) in fechas {
+        if vueltas.contains(&id) {
+            stmt.execute((id, fecha))?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -288,6 +364,73 @@ mod tests {
 
         assert_eq!(lib.set_archived(&[2, 3, 99], false).unwrap(), [2, 3]);
         assert_eq!(ids_where(&lib, "archived_at IS NOT NULL"), [1]);
+    }
+
+    fn archivada_el(lib: &Library, id: i64) -> Option<i64> {
+        lib.conn
+            .query_row("SELECT archived_at FROM photos WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    }
+
+    /// «Deshacer» un «Desarchivar» devuelve a cada foto la fecha de archivo
+    /// que tenía, no la de hoy.
+    #[test]
+    fn deshacer_desarchivar_devuelve_la_fecha_de_archivo() {
+        for alcance in [Alcance::Pila, Alcance::Foto] {
+            let (_dir, mut lib) = library(4);
+            for (id, at) in [(1, 100), (2, 200), (4, 400)] {
+                lib.conn
+                    .execute("UPDATE photos SET archived_at = ?2 WHERE id = ?1", [id, at])
+                    .unwrap();
+            }
+            // La 3 no estaba archivada: no cambia ni se apunta.
+            let movidas = lib.set_archived_in(&[1, 2, 3], false, alcance).unwrap();
+            assert_eq!(movidas.changed, [1, 2], "{alcance:?}");
+            assert_eq!(archivada_el(&lib, 1), None);
+
+            // Viaja a la interfaz y vuelve, como en la aplicación.
+            let json = serde_json::to_string(&movidas).unwrap();
+            let movidas: Movidas = serde_json::from_str(&json).unwrap();
+            lib.deshacer_movidas(&movidas).unwrap();
+            for (id, at) in [(1, Some(100)), (2, Some(200)), (3, None), (4, Some(400))] {
+                assert_eq!(archivada_el(&lib, id), at, "{alcance:?}: foto {id}");
+            }
+        }
+    }
+
+    /// «Deshacer» un «Archivar» deja las fotos sin fecha de archivo, y las
+    /// que ya estaban archivadas, con la suya.
+    #[test]
+    fn deshacer_archivar_deja_sin_fecha() {
+        let (_dir, mut lib) = library(3);
+        lib.conn
+            .execute("UPDATE photos SET archived_at = 5 WHERE id = 1", [])
+            .unwrap();
+        let movidas = lib.set_archived_in(&[1, 2], true, Alcance::Foto).unwrap();
+        assert_eq!(movidas.changed, [2]);
+        assert!(archivada_el(&lib, 2).is_some());
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(archivada_el(&lib, 1), Some(5));
+        assert_eq!(archivada_el(&lib, 2), None);
+        assert_eq!(archivada_el(&lib, 3), None);
+    }
+
+    /// Si la foto ya se ha vuelto a archivar antes de «Deshacer», conserva la
+    /// fecha de ese último archivo.
+    #[test]
+    fn deshacer_desarchivar_no_pisa_un_archivo_posterior() {
+        let (_dir, mut lib) = library(1);
+        lib.conn
+            .execute("UPDATE photos SET archived_at = 100 WHERE id = 1", [])
+            .unwrap();
+        let movidas = lib.set_archived_in(&[1], false, Alcance::Foto).unwrap();
+        lib.set_archived(&[1], true).unwrap();
+        let de_nuevo = archivada_el(&lib, 1).unwrap();
+        assert!(de_nuevo > 1_700_000_000);
+        lib.deshacer_movidas(&movidas).unwrap();
+        assert_eq!(archivada_el(&lib, 1), Some(de_nuevo));
     }
 
     #[test]
