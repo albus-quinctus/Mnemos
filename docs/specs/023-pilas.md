@@ -152,7 +152,9 @@ siguiente foto de la pila por fecha pasa a ser la portada.
 - **Fotos, Archivo y Papelera**: una tarjeta por pila (la portada). En la
   Papelera, «Restaurar» y «Eliminar para siempre» actúan sobre toda la pila;
   la confirmación dice el número de fotos («Se eliminarán 3 fotos para
-  siempre»). El vaciado automático de los 30 días también.
+  siempre»). El vaciado automático de los 30 días también: cuenta por pila,
+  con la fecha de la última foto de la pila que entró en la Papelera, y la
+  borra entera cuando esa cumple 30 días (spec 015). Nada se borra antes.
 - **Favoritos, álbumes, etiquetas, colecciones y recuerdos de Explorar**:
   sale la tarjeta de la pila (portada y número) si **alguna** de sus fotos
   cumple la condición de la vista. Con las acciones a toda la pila, lo normal
@@ -267,7 +269,12 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
 - **Guardar como copia** de una foto que ya es una copia o que está en una
   pila: la copia nueva entra en esa misma pila y pasa a ser la portada.
 - **Restaurar** desde la Papelera una foto que salió de su pila: vuelve
-  suelta. Deshacer justo después sí la devuelve a la pila.
+  suelta. Deshacer justo después sí la devuelve a la pila, con la fecha de
+  envío que tenía (así la pila no queda con fechas mezcladas).
+- **Pila con fechas de envío distintas** en la Papelera (datos de antes del
+  arreglo de «Deshacer»): el vaciado espera a la más reciente. La tarjeta, su
+  cabecera de día y el visor siguen enseñando la fecha de la portada, que
+  puede ser anterior: avisan antes de tiempo, nunca después.
 - **Pilas enormes** (una ráfaga de 200 fotos): la tira se desplaza y carga
   las miniaturas por partes, como la cuadrícula.
 - **Rutas con caracteres especiales** en Windows, macOS y Linux: las reglas

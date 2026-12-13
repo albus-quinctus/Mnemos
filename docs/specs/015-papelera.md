@@ -90,6 +90,10 @@ Salvaguardas que la acompañan:
 ### Restaurar
 - Devuelve la foto a donde estaba (Fotos o Archivo, con su favorito).
 - Aviso de 8 s «3 fotos restauradas · Deshacer».
+- «Deshacer» devuelve cada foto a la Papelera con la fecha de envío que
+  tenía, no con la de hoy: el plazo de 30 días no vuelve a empezar. Si la
+  foto ya había vuelto a la Papelera por otro camino, se queda con la fecha
+  de ese último envío.
 
 ### Eliminar para siempre
 - Desde la barra de selección o el visor de la Papelera, y «Vaciar papelera»
@@ -111,6 +115,12 @@ Salvaguardas que la acompañan:
 - Al abrir la biblioteca, en segundo plano, se eliminan las fotos que llevan
   30 días o más en la Papelera (con las mismas comprobaciones). Si la app se
   queda abierta, se repite cada hora.
+- **Pilas (spec 023):** cuentan por pila, con la fecha de la última foto de
+  la pila que entró en la Papelera. Una pila se elimina entera cuando esa
+  foto cumple 30 días, y ninguna foto se elimina antes de cumplir los suyos:
+  como mucho, alguna espera más. Los miembros que no están en la Papelera no
+  cuentan. Las fotos sueltas van cada una por su fecha. `mnemos papelera`
+  enseña para cada foto apilada el día de la pila.
 - Si se ha eliminado alguna, aviso: «Se eliminaron 4 fotos que llevaban 30
   días en la papelera».
 - La biblioteca guarda la fecha de la última apertura para la salvaguarda 6.
@@ -174,6 +184,13 @@ Salvaguardas que la acompañan:
 - [x] El vaciado automático borra solo lo que lleva 30 días o más, y no hace
   nada con el reloj adelantado más de 60 días (prueba automática con reloj
   simulado).
+- [x] Una pila con fotos enviadas en días distintos no pierde ninguna el día
+  31 de la primera y se va entera el día 31 de la última; las sueltas
+  caducan cada una por su fecha (`una_pila_con_fechas_distintas_…` en
+  `trash.rs`).
+- [x] «Deshacer» un «Restaurar» conserva la fecha de envío de cada foto,
+  también la del vídeo de una Live Photo y la de una foto que vuelve a su
+  pila (pruebas en `trash.rs` y `live.rs`).
 - [x] Las fotos en la Papelera no salen en Fotos, Favoritos, Archivo,
   búsqueda, barra de meses ni Duplicados (prueba automática).
 - [x] Restaurar devuelve favorito, archivo y edición (pruebas en `trash.rs` y

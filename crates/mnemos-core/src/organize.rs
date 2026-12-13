@@ -9,9 +9,10 @@
 //! solo a esas fotos deja la biblioteca como estaba, aunque la selección
 //! mezclara fotos que ya eran favoritas o ya estaban archivadas.
 
+use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
-use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
@@ -84,14 +85,22 @@ impl Library {
     /// Aplica la acción contraria a la que hizo `movidas`, solo sobre las
     /// fotos que cambiaron, y deja las pilas como estaban antes. Todo en una
     /// sola transacción.
+    ///
+    /// Deshacer un «Restaurar» devuelve a cada foto la fecha de envío a la
+    /// Papelera que tenía (`Movidas::fechas`), para que el plazo de 30 días
+    /// no vuelva a empezar (spec 015). Una foto que ya había vuelto a la
+    /// Papelera por otro camino conserva la fecha de ese último envío.
     pub fn deshacer_movidas(&mut self, movidas: &Movidas) -> Result<()> {
         let tx = self.conn.transaction()?;
-        mover_tx(
+        let hechas = mover_tx(
             &tx,
             &movidas.changed,
             Alcance::Foto,
             movidas.movimiento.contrario(),
         )?;
+        if movidas.movimiento == Movimiento::Restaurar {
+            devolver_fechas_de_envio(&tx, &hechas.changed, &movidas.fechas)?;
+        }
         restore_stacks_tx(&tx, &movidas.pilas)?;
         tx.commit()?;
         Ok(())
@@ -167,6 +176,11 @@ pub struct Movidas {
     pub pilas: StackUndo,
     /// La acción que se hizo.
     pub movimiento: Movimiento,
+    /// Solo al restaurar: la fecha de envío a la Papelera (`trashed_at`) que
+    /// tenía cada foto que salió, como `(id, fecha)`. «Deshacer» se la
+    /// devuelve (ver [`Library::deshacer_movidas`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fechas: Vec<(i64, i64)>,
 }
 
 /// Ejecuta `sql` para cada id dentro de la transacción de quien llama.
@@ -198,8 +212,17 @@ fn mover_tx(
 ) -> Result<Movidas> {
     // El vídeo de una Live Photo va con su foto (spec 025).
     let ids = resolver_con_movimiento_en(tx, ids, alcance)?;
+    // Al restaurar se pierde `trashed_at`: se apunta antes para «Deshacer».
+    let antes = match movimiento {
+        Movimiento::Restaurar => fechas_de_envio(tx, &ids)?,
+        _ => HashMap::new(),
+    };
     let (sql, value) = movimiento.sql();
     let changed = update_each_tx(tx, &ids, sql, value)?;
+    let fechas = changed
+        .iter()
+        .filter_map(|id| antes.get(id).map(|&fecha| (*id, fecha)))
+        .collect();
     let pilas = match alcance {
         Alcance::Pila => StackUndo::default(),
         Alcance::Foto => sacar_de_sus_pilas(tx, &changed)?,
@@ -208,7 +231,40 @@ fn mover_tx(
         changed,
         pilas,
         movimiento,
+        fechas,
     })
+}
+
+/// La fecha de envío a la Papelera de las fotos `ids` que están en ella.
+fn fechas_de_envio(tx: &Transaction, ids: &[i64]) -> Result<HashMap<i64, i64>> {
+    let mut stmt =
+        tx.prepare("SELECT trashed_at FROM photos WHERE id = ?1 AND trashed_at IS NOT NULL")?;
+    let mut fechas = HashMap::new();
+    for &id in ids {
+        if let Some(fecha) = stmt.query_row([id], |r| r.get(0)).optional()? {
+            fechas.insert(id, fecha);
+        }
+    }
+    Ok(fechas)
+}
+
+/// Pone a las fotos `vueltas` (las que «Deshacer» acaba de devolver a la
+/// Papelera con la fecha de hoy) la fecha de envío que tenían en `fechas`.
+/// Las demás no se tocan.
+fn devolver_fechas_de_envio(
+    tx: &Transaction,
+    vueltas: &[i64],
+    fechas: &[(i64, i64)],
+) -> Result<()> {
+    let vueltas: HashSet<i64> = vueltas.iter().copied().collect();
+    let mut stmt =
+        tx.prepare("UPDATE photos SET trashed_at = ?2 WHERE id = ?1 AND trashed_at IS NOT NULL")?;
+    for &(id, fecha) in fechas {
+        if vueltas.contains(&id) {
+            stmt.execute((id, fecha))?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
