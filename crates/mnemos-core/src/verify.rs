@@ -930,6 +930,7 @@ mod tests {
     }
 
     /// Fotos sin comprobar de esta vuelta: ni bien ni con problema.
+    #[cfg(unix)]
     fn sin_marcar(lib: &Library, rel: &str) -> bool {
         lib.conn
             .query_row(
