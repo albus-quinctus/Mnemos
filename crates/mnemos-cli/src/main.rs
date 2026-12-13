@@ -7,8 +7,11 @@ use std::borrow::Cow;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+mod vista_previa;
 
 use mnemos_core::duplicates::MAX_GROUPS_PAGE;
 use mnemos_core::similar::{DEFAULT_MAX_DISTANCE, MAX_DISTANCE, MAX_SIMILAR_PAGE};
@@ -44,7 +47,12 @@ const USAGE: &str = "Uso:
                                       ningún archivo)
   mnemos copias <biblioteca>          Lista las copias de la base de datos
   mnemos restaurar <biblioteca> <copia> [--confirmar]
-                                      Restaura la base desde una copia (sin --confirmar solo informa)";
+                                      Restaura la base desde una copia (sin --confirmar solo informa)
+  mnemos vista-previa <raw> <destino.jpg>
+                                      Guarda entera la vista previa JPEG del RAW (no lo
+                                      modifica; no sobrescribe ni escribe en una biblioteca)
+  mnemos vista-previa <carpeta> <carpeta-salida>
+                                      Lo mismo con cada RAW de la carpeta, sin subcarpetas";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -82,6 +90,9 @@ fn main() -> ExitCode {
         ["restaurar", lib, name] => restore(Path::new(lib), name, false),
         ["restaurar", lib, name, "--confirmar"] => restore(Path::new(lib), name, true),
         ["papelera", lib] => abrir(lib).and_then(|lib| print_trash(&lib)),
+        ["vista-previa", origen, destino] => {
+            return vista_previa::orden(Path::new(origen), Path::new(destino));
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -207,7 +218,7 @@ fn print_duplicates(lib: &Library) -> Result<bool> {
                 "{} copias · {} · {}",
                 g.copies.len(),
                 human_bytes(size),
-                mostrar(&g.content_hash[..g.content_hash.len().min(12)])
+                mostrar(huella_corta(&g.content_hash))
             );
             for c in &g.copies {
                 let mut notes = Vec::new();
@@ -234,13 +245,14 @@ fn print_duplicates(lib: &Library) -> Result<bool> {
     }
 }
 
-/// Comprueba los originales (spec 022). Solo lee: no repara nada.
 /// `mnemos parecidas`: calcula las huellas que faltan y lista los grupos.
+/// `Ctrl+C` detiene el cálculo y deja guardadas las huellas hechas.
 fn similar(root: &str, max_distance: u32) -> Result<bool> {
     let lib = abrir(root)?;
     let terminal = io::stderr().is_terminal();
     let mut last: Option<Instant> = None;
-    let report = lib.compute_perceptual_hashes(&AtomicBool::new(false), |p| {
+    let ctrl_c = CtrlC::install();
+    let report = lib.compute_perceptual_hashes(ctrl_c.cancel(), |p| {
         if !terminal
             || p.total == 0
             || last.is_some_and(|t| t.elapsed() < Duration::from_millis(200))
@@ -250,8 +262,13 @@ fn similar(root: &str, max_distance: u32) -> Result<bool> {
         last = Some(Instant::now());
         eprint!("\rPreparando la comparación: {} de {}", p.done, p.total);
     })?;
+    drop(ctrl_c);
     if terminal && last.is_some() {
         eprintln!();
+    }
+    if report.cancelled {
+        eprintln!("Comparación detenida. Vuelve a lanzar la orden para continuar.");
+        return Ok(false);
     }
     if report.failed > 0 {
         eprintln!(
@@ -320,6 +337,7 @@ fn similar(root: &str, max_distance: u32) -> Result<bool> {
     }
 }
 
+/// Comprueba los originales (spec 022). Solo lee: no repara nada.
 fn verify(root: &str, restart: bool) -> Result<bool> {
     let mut lib = abrir(root)?;
     match lib.verify_status()? {
@@ -332,16 +350,14 @@ fn verify(root: &str, restart: bool) -> Result<bool> {
         }
         _ => {}
     }
-    // Sin una señal que lo active (ver nota en la spec), `cancel` queda en
-    // falso; la comprobación guarda lo hecho foto a foto, así que cortarla
-    // por la fuerza tampoco pierde nada.
-    let cancel = AtomicBool::new(false);
+    let ctrl_c = CtrlC::install();
     let mut line = ProgressLine::new();
     let mut total = None;
-    let report = lib.verify(VerifyOptions { restart }, &cancel, |p| {
+    let report = lib.verify(VerifyOptions { restart }, ctrl_c.cancel(), |p| {
         total = Some(p.total);
         line.show(p);
     })?;
+    drop(ctrl_c);
     line.finish();
     let total = match total {
         Some(t) => t,
@@ -358,15 +374,16 @@ fn verify(root: &str, restart: bool) -> Result<bool> {
 /// trabajo falló.
 fn places(root: &str) -> Result<bool> {
     let mut lib = abrir(root)?;
-    let cancel = AtomicBool::new(false);
+    let ctrl_c = CtrlC::install();
     let mut line = ProgressLine::new();
-    let run = lib.run_place_jobs(&cancel, |p: JobProgress| {
+    let run = lib.run_place_jobs(ctrl_c.cancel(), |p: JobProgress| {
         line.show_text(&format!(
             "Lugares: {} de {}",
             group_thousands(p.done),
             group_thousands(p.total)
         ));
     })?;
+    drop(ctrl_c);
     line.finish();
     let conn = lib.connection();
     let with_place: u64 = conn
@@ -394,6 +411,59 @@ fn places(root: &str) -> Result<bool> {
             );
             Ok(false)
         }
+    }
+}
+
+/// Atiende `Ctrl+C` mientras dura una tarea larga que se puede cancelar
+/// (decisión 005).
+///
+/// El primer `Ctrl+C` activa [`CtrlC::cancel`]: la tarea para tras la foto o
+/// el bloque en curso, con lo hecho guardado, y la orden imprime el aviso y
+/// el resumen parcial. Con el indicador ya activo, el siguiente `Ctrl+C` sale
+/// en el acto con código 130, por si la tarea está atascada en una lectura.
+///
+/// Al soltarlo, el indicador queda activo: pasada la tarea, `Ctrl+C` vuelve a
+/// salir en el acto, como sin manejador. Por eso se instala una sola vez por
+/// proceso: la tarea de un segundo `CtrlC` ya no se podría detener limpia.
+struct CtrlC {
+    cancel: Arc<AtomicBool>,
+}
+
+impl CtrlC {
+    /// Código de salida del segundo `Ctrl+C` (128 + `SIGINT`), el habitual
+    /// de un proceso cortado con `Ctrl+C`.
+    const EXIT_CODE: i32 = 130;
+
+    fn install() -> Self {
+        use signal_hook::consts::SIGINT;
+        use signal_hook::flag;
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        // Los manejadores corren en el orden en que se registran: el de salir
+        // va primero para que mire el indicador antes de que el segundo lo
+        // active, y así el primer `Ctrl+C` no sale. El segundo registro solo
+        // añade una entrada a la tabla del primero: no falla si este no falló.
+        let installed =
+            flag::register_conditional_shutdown(SIGINT, Self::EXIT_CODE, Arc::clone(&cancel))
+                .and_then(|_| flag::register(SIGINT, Arc::clone(&cancel)));
+        if let Err(err) = installed {
+            eprintln!(
+                "Aviso: Ctrl+C cortará la orden sin el resumen ({}). Lo hecho queda guardado.",
+                mostrar(&err.to_string())
+            );
+        }
+        Self { cancel }
+    }
+
+    /// Indicador que mira la tarea entre foto y foto.
+    fn cancel(&self) -> &AtomicBool {
+        &self.cancel
+    }
+}
+
+impl Drop for CtrlC {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::SeqCst);
     }
 }
 
@@ -800,17 +870,57 @@ fn print_errors(errors: &[FileError]) -> bool {
     errors.is_empty()
 }
 
+/// Los 12 primeros caracteres de la huella, para mostrarla. La huella viene
+/// de la base, que no es de fiar: se corta por caracteres, no por bytes, para
+/// no partir uno por la mitad.
+fn huella_corta(hash: &str) -> &str {
+    match hash.char_indices().nth(12) {
+        Some((fin, _)) => &hash[..fin],
+        None => hash,
+    }
+}
+
+/// Caracteres invisibles que se escapan además de los de control.
+///
+/// - Formato bidireccional (U+202A–U+202E, U+2066–U+2069) y marcas de
+///   dirección (U+200E, U+200F, U+061C): reordenan lo que se ve, y
+///   `foto<U+202E>gpj.exe` aparece como `fotoexe.jpg`.
+/// - Espacio de anchura cero (U+200B) y BOM (U+FEFF): no se ven y hacen que
+///   dos rutas distintas parezcan la misma. En un nombre de archivo no
+///   cumplen ninguna función.
+///
+/// No se escapan U+200C (ZWNJ) ni U+200D (ZWJ): forman parte del texto en
+/// persa o en las escrituras índicas y de los emoji compuestos (👨‍👩‍👧), y no
+/// reordenan nada.
+fn es_invisible_peligroso(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{61c}'
+            | '\u{200b}'
+            | '\u{feff}'
+    )
+}
+
 /// `s` con los caracteres de control escapados (`\u{1b}`, `\n`, `\t`…), para
 /// que un nombre no pueda mover el cursor, borrar la pantalla ni cambiar el
-/// título de la terminal. Las tildes y los emoji salen tal cual.
+/// título de la terminal, y con los invisibles de [`es_invisible_peligroso`]
+/// escapados igual (`\u{202e}`), para que no pueda disfrazarse. Las tildes y
+/// los emoji, también los compuestos, salen tal cual.
 fn mostrar(s: &str) -> Cow<'_, str> {
-    if !s.contains(char::is_control) {
+    let escapar = |c: char| c.is_control() || es_invisible_peligroso(c);
+    if !s.contains(escapar) {
         return Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len() + 8);
     for c in s.chars() {
         if c.is_control() {
             out.extend(c.escape_debug());
+        } else if es_invisible_peligroso(c) {
+            out.extend(c.escape_unicode());
         } else {
             out.push(c);
         }
@@ -821,6 +931,67 @@ fn mostrar(s: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Las pruebas de `Ctrl+C` mandan `SIGINT` a su propio proceso: corren en
+    /// un proceso hijo (este mismo ejecutable de pruebas) para que el segundo
+    /// `Ctrl+C`, que sale con 130, no corte las demás pruebas. La variable
+    /// dice al hijo qué hacer.
+    #[cfg(unix)]
+    const CTRL_C_HIJO: &str = "MNEMOS_PRUEBA_CTRL_C";
+
+    /// Parte del hijo. Sin la variable no hace nada.
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_hijo() {
+        use signal_hook::consts::SIGINT;
+        use signal_hook::low_level::raise;
+
+        let Some(modo) = std::env::var_os(CTRL_C_HIJO) else {
+            return;
+        };
+        let ctrl_c = CtrlC::install();
+        assert!(!ctrl_c.cancel().load(Ordering::SeqCst));
+        if modo == "tras-la-tarea" {
+            drop(ctrl_c);
+        } else {
+            // `raise` atiende la señal antes de volver.
+            raise(SIGINT).unwrap();
+            assert!(ctrl_c.cancel().load(Ordering::SeqCst));
+            println!("primer Ctrl+C: tarea cancelada");
+            io::stdout().flush().unwrap();
+        }
+        raise(SIGINT).unwrap();
+        panic!("Ctrl+C no ha salido");
+    }
+
+    #[cfg(unix)]
+    fn ctrl_c_en_un_hijo(modo: &str) -> std::process::Output {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::ctrl_c_hijo", "--nocapture"])
+            .env(CTRL_C_HIJO, modo)
+            .output()
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn el_primer_ctrl_c_cancela_y_el_segundo_sale_con_130() {
+        let o = ctrl_c_en_un_hijo("dos-veces");
+        let out = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(out.contains("primer Ctrl+C: tarea cancelada"), "{out}{err}");
+        assert_eq!(o.status.code(), Some(CtrlC::EXIT_CODE), "{out}{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pasada_la_tarea_ctrl_c_sale_con_130() {
+        let o = ctrl_c_en_un_hijo("tras-la-tarea");
+        let out = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!out.contains("primer Ctrl+C"), "{out}{err}");
+        assert_eq!(o.status.code(), Some(CtrlC::EXIT_CODE), "{out}{err}");
+    }
 
     #[test]
     fn los_caracteres_de_control_salen_escapados() {
@@ -837,5 +1008,45 @@ mod tests {
         {
             assert!(matches!(mostrar(s), Cow::Borrowed(b) if b == s), "{s}");
         }
+    }
+
+    #[test]
+    fn los_caracteres_bidireccionales_salen_escapados() {
+        // «foto<U+202E>gpj.exe» se vería como «fotoexe.jpg».
+        assert_eq!(mostrar("foto\u{202e}gpj.exe"), "foto\\u{202e}gpj.exe");
+        for c in [
+            '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}',
+            '\u{2068}', '\u{2069}', '\u{200e}', '\u{200f}', '\u{61c}', '\u{200b}', '\u{feff}',
+        ] {
+            let esperado = format!("a\\u{{{:x}}}b", u32::from(c));
+            assert_eq!(mostrar(&format!("a{c}b")), esperado);
+        }
+    }
+
+    #[test]
+    fn los_unidores_de_emoji_y_de_escrituras_no_cambian() {
+        // ZWJ en emoji compuestos y ZWNJ en persa: forman parte del texto.
+        for s in [
+            "👨\u{200d}👩\u{200d}👧.jpg",
+            "🏳️\u{200d}🌈",
+            "می\u{200c}خواهم.png",
+        ] {
+            assert!(matches!(mostrar(s), Cow::Borrowed(b) if b == s), "{s}");
+        }
+    }
+
+    #[test]
+    fn la_huella_corta_no_corta_un_caracter_por_la_mitad() {
+        // La huella viene de la base, que no es de fiar.
+        // El byte 12 cae en medio de una «ñ».
+        let rara = format!("a{}", "ñ".repeat(20));
+        assert_eq!(huella_corta(&rara), format!("a{}", "ñ".repeat(11)));
+        assert_eq!(
+            huella_corta("👨\u{200d}👩\u{200d}👧"),
+            "👨\u{200d}👩\u{200d}👧"
+        );
+        assert_eq!(huella_corta("0123456789abcdef"), "0123456789ab");
+        assert_eq!(huella_corta("ab"), "ab");
+        assert_eq!(huella_corta(""), "");
     }
 }
