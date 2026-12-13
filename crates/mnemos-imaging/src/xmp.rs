@@ -9,7 +9,6 @@
 //! entidades no puede crecer ni leer otros archivos. Un XMP mal formado se
 //! ignora entero.
 
-use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -247,7 +246,7 @@ fn clean_keywords(raw: Vec<String>) -> Vec<String> {
 
 /// Paquete XMP incrustado, según la firma del archivo.
 pub(crate) fn xmp_packet(path: &Path) -> Option<Vec<u8>> {
-    let file = File::open(path).ok()?;
+    let file = crate::open_regular(path).ok()?;
     let mut reader = BufReader::new(file);
     let mut magic = [0u8; 12];
     reader.read_exact(&mut magic).ok()?;
