@@ -269,23 +269,44 @@ Si hay algo que quieras conservar, no sigas y avisa:
 
 ### Medir
 
-La app no tiene registro de tiempos (`MNEMOS_REGISTRO_VIDEO` solo informa de
-los vídeos): se mide con cronómetro. Lánzala desde una terminal para ver los
-avisos. `WEBKIT_SHOW_FPS=1` pinta los fotogramas por segundo en una esquina, si
-tu WebKitGTK lo admite:
+El registro llega con el PR de `feat/registro-tiempos`; hasta que se fusione, se mide con cronómetro como antes.
+
+Lanza la app desde una terminal con `MNEMOS_REGISTRO_TIEMPOS=1`: escribe en la
+terminal (no en la biblioteca ni en ningún archivo) cuánto tarda cada paso, en
+milisegundos desde que arrancó. `WEBKIT_SHOW_FPS=1` pinta además los fotogramas
+por segundo en una esquina, si tu WebKitGTK lo admite. Para guardar lo que
+salga, añade `2>&1 | tee ~/mnemos-tiempos.txt`:
 
 ```bash
-WEBKIT_SHOW_FPS=1 "$CARGO_TARGET_DIR"/release/bundle/appimage/*.AppImage
+MNEMOS_REGISTRO_TIEMPOS=1 WEBKIT_SHOW_FPS=1 "$CARGO_TARGET_DIR"/release/bundle/appimage/*.AppImage 2>&1 | tee ~/mnemos-tiempos.txt
 ```
 
-Con la caché fría (paso 0), observa:
+Salen líneas como estas:
 
-1. **Primera cuadrícula:** desde que lanzas la app (abre la última biblioteca)
-   o pulsas «Abrir biblioteca…» hasta ver la cuadrícula con miniaturas.
+```text
+MNEMOS tiempos     412 ms · biblioteca abierta (abrirla: 180 ms)
+MNEMOS tiempos     455 ms · primera página de la cuadrícula: 500 fotos en 9 ms (43 ms desde la apertura)
+MNEMOS tiempos     590 ms · relectura del EXIF: 10000 fotos en 95 ms
+MNEMOS tiempos     980 ms · primera cuadrícula con miniaturas pintadas: 24 miniaturas (568 ms desde la apertura)
+MNEMOS tiempos    1203 ms · miniaturas: 3012 por hacer (buscarlas: 760 ms)
+MNEMOS tiempos    7310 ms · visor: Originales/2024/07/IMG_0001.CR2 (RAW) nítida en 850 ms
+```
+
+La línea «relectura del EXIF» solo sale la vez que se hace esa relectura, una
+por biblioteca (ver «Relectura de la orientación con el HDD frío», más abajo);
+«buscarlas» no la cuenta.
+
+Con la caché fría (paso 0), anota:
+
+1. **Primera cuadrícula:** las líneas «biblioteca abierta», «primera página» y
+   «primera cuadrícula con miniaturas pintadas». Si abres la biblioteca con
+   «Abrir biblioteca…», mira los milisegundos «desde la apertura».
 2. **Desplazamiento:** arrastra la barra de arriba abajo y desplázate seguido
    unos segundos. ¿Se traba? ¿Cuánto tardan en llenarse las celdas vacías?
-3. **Visor:** abre una foto de cámara y un RAW. ¿Cuánto tarda en verse nítida?
-   Pasa a la siguiente con las flechas.
+   (esto no sale en el registro).
+3. **Visor:** abre una foto de cámara y un RAW, y apunta sus líneas «visor: …
+   nítida en N ms». La primera que abres es la que mide la carga; al pasar a
+   la siguiente con las flechas ya está precargada y da casi cero.
 4. **Memoria** después de recorrerlo todo (no debe crecer con la biblioteca):
 
 ```bash
@@ -303,10 +324,12 @@ primero las que se ven.
 mv /media/lilith/FOTOS/MNEMOS/.mnemos/miniaturas /media/lilith/FOTOS/MNEMOS/.mnemos/miniaturas-antes
 ```
 
-Cuenta las generadas cada minuto mientras la app trabaja:
+Con `MNEMOS_REGISTRO_TIEMPOS=1`, la terminal dice cuántas hay por hacer al
+abrir, cuántas se hacen cada minuto y, al acabar, el total y la media:
 
-```bash
-watch -n 60 'find /media/lilith/FOTOS/MNEMOS/.mnemos/miniaturas -type f | wc -l'
+```text
+MNEMOS tiempos   61203 ms · miniaturas: 118 en el último minuto (118 hechas, 0 fallidas, 2894 por hacer)
+MNEMOS tiempos 1530000 ms · miniaturas: cola vacía, 3012 en 1529 s (118 por minuto)
 ```
 
 Cuando acabe y todo se vea bien, `miniaturas-antes` se puede borrar.

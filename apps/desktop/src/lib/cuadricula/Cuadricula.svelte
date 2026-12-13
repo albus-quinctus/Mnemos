@@ -15,14 +15,15 @@
     type Mes,
     type PaginaFotos,
     type Vista,
-  } from "#lib/biblioteca.ts";
-  import Icono from "#lib/componentes/Icono.svelte";
-  import { borrarFiltros, busqueda } from "#lib/busqueda/busqueda.svelte.ts";
-  import { sinFiltros } from "#lib/busqueda/filtros.ts";
-  import { nombreTipo, textoFotos } from "#lib/pilas/pilas.ts";
-  import { abrirPila } from "#lib/navegacion.svelte.ts";
-  import { miniaturaUrl } from "#lib/media.ts";
-  import { apuntarMovimiento } from "#lib/movimiento/movimiento.svelte.ts";
+  } from "$lib/biblioteca";
+  import Icono from "$lib/componentes/Icono.svelte";
+  import { borrarFiltros, busqueda } from "$lib/busqueda/busqueda.svelte";
+  import { sinFiltros } from "$lib/busqueda/filtros";
+  import { nombreTipo, textoFotos } from "$lib/pilas/pilas";
+  import { abrirPila } from "$lib/navegacion.svelte";
+  import { miniaturaUrl } from "$lib/media";
+  import { anotarTiempo, pantallaPintada, registroActivo } from "$lib/tiempos/tiempos";
+  import { apuntarMovimiento } from "$lib/movimiento/movimiento.svelte";
   import {
     alternarDia,
     avisarFallo,
@@ -403,6 +404,25 @@
   function alCargar(id: number) {
     if (!cargadas.has(id)) cargadas = new Set(cargadas).add(id);
   }
+
+  // Registro de tiempos (spec 030): avisa una vez, un fotograma después de
+  // que toda la primera pantalla tenga sus miniaturas. Sin el registro activo
+  // no se mira nada.
+  let medirPintado = $state(false);
+  onMount(() => {
+    registroActivo().then((activo) => (medirPintado = activo));
+  });
+  $effect(() => {
+    if (!medirPintado) return;
+    const celdas = visibles(disposicion.bloques, enLienzo, enLienzo + altoVista).flatMap((b) =>
+      b.tipo === "fila" ? b.celdas.map((c) => fotos[c.indice]) : [],
+    );
+    const pintada = (f: FotoCuadricula) =>
+      cargadas.has(f.id) || fallidas.has(f.id) || f.thumbnail_failed || f.verify_problem === "falta";
+    if (!pantallaPintada(celdas, pintada)) return;
+    medirPintado = false;
+    requestAnimationFrame(() => anotarTiempo({ tipo: "cuadricula", miniaturas: celdas.length }));
+  });
 
   let pendienteDeDibujo = false;
   function alDesplazar() {
