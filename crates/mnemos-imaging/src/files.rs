@@ -221,4 +221,74 @@ mod tests {
         assert!(open_regular(&enlace).is_err());
         assert!(open_regular(&normal).is_ok());
     }
+
+    /// Los lectores de originales no se quedan esperando si alguien cambió la
+    /// foto por un FIFO después de indexarla.
+    #[cfg(unix)]
+    #[test]
+    fn los_lectores_de_originales_no_abren_fifos() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut fifos = Vec::new();
+        for nombre in ["foto.jpg", "foto.png", "clip.mov", "clip.mp", "foto.dng"] {
+            let fifo = dir.path().join(nombre);
+            if mkfifo(&fifo).is_none() {
+                eprintln!("sin mkfifo: se salta la prueba");
+                return;
+            }
+            fifos.push(fifo);
+        }
+        sin_bloquearse(move || {
+            for f in &fifos {
+                assert_eq!(crate::dimensions(f), None, "{}", f.display());
+                assert_eq!(crate::orientation(f), None);
+                assert!(crate::capture_time(f).is_none());
+                assert!(crate::camera_info(f).is_none());
+                assert!(crate::video_info(f).is_none());
+                assert!(crate::motion_clip(f).is_none());
+                assert!(crate::video_info_at(f, 0, 1).is_none());
+                assert!(crate::apple_content_id(f).is_none());
+                assert!(crate::read_xmp(f).is_none());
+                assert!(!crate::is_video(f) || crate::has_extension(f, &["mov"]));
+                assert!(crate::edited_copy(f, 1, &Default::default()).is_err());
+                assert!(crate::web_mime(f).is_err() || crate::is_raw(f));
+                assert!(crate::thumbnail(f, 1).is_err());
+                assert!(crate::perceptual_hash_file(f).is_err());
+                assert!(crate::raw_preview(f).is_err());
+            }
+        });
+    }
+
+    /// Ni siguen un enlace simbólico que ocupa el sitio de un original, aunque
+    /// apunte a una foto o a un vídeo de verdad.
+    #[cfg(unix)]
+    #[test]
+    fn los_lectores_de_originales_no_siguen_enlaces() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        let dir = tempfile::tempdir().unwrap();
+        let enlace = |nombre: &str| {
+            let link = dir.path().join(nombre);
+            std::os::unix::fs::symlink(fixtures.join(nombre), &link).unwrap();
+            link
+        };
+        let foto = enlace("orientacion-6.jpg");
+        let fecha = enlace("fecha-exif.jpg");
+        let video = enlace("video-camara.mov");
+        let png = enlace("degradado.png");
+        // Sin el enlace, se leen.
+        assert_eq!(
+            crate::orientation(&fixtures.join("orientacion-6.jpg")),
+            Some(6)
+        );
+        assert!(crate::video_info(&fixtures.join("video-camara.mov")).is_some());
+
+        assert_eq!(crate::dimensions(&foto), None);
+        assert_eq!(crate::orientation(&foto), None);
+        assert!(crate::capture_time(&fecha).is_none());
+        assert!(crate::read_xmp(&fecha).is_none());
+        assert!(crate::camera_info(&video).is_none());
+        assert!(crate::video_info(&video).is_none());
+        assert!(crate::video_info_at(&video, 0, 16).is_none());
+        assert!(crate::edited_copy(&png, 1, &Default::default()).is_err());
+        assert!(crate::thumbnail(&png, 1).is_err());
+    }
 }

@@ -25,6 +25,13 @@ use crate::paths::RelPath;
 
 /// Archivo con la vuelta en curso, dentro de `.mnemos/`.
 const ROUND_FILE: &str = "comprobacion.json";
+/// Mayor `comprobacion.json` que se lee: 64 KiB. Solo guarda la vuelta en
+/// curso, dos fechas que no llegan a 128 bytes ni con los números más largos
+/// (lo comprueba una prueba); lo que falta o está dañado va en la base, no
+/// aquí. El tope deja sitio de sobra para campos nuevos y leerlo entero no
+/// cuesta nada. Uno mayor no lo ha escrito MNEMOS: se trata como si no
+/// existiera.
+const MAX_ROUND_FILE: u64 = 64 * 1024;
 /// Fotos que se piden a la base de una vez.
 const BLOCK: i64 = 200;
 /// Se guarda lo hecho cada tantas fotos o cada tanto tiempo.
@@ -410,7 +417,10 @@ fn check_photo(
         Ok(rel) => rel.to_path(root),
         Err(e) => return Check::Error(e.to_string()),
     };
-    let file = match File::open(&path) {
+    // Solo un archivo normal: un original cambiado por un FIFO dejaría la
+    // comprobación esperando, y un enlace llevaría a otro archivo. Los dos
+    // salen como ilegibles, no como que faltan.
+    let file = match mnemos_imaging::open_regular(&path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return if originals_readable(root) {
@@ -546,9 +556,13 @@ fn cancelled_without_writing() -> VerifyReport {
     }
 }
 
+/// Vuelta guardada. Si el archivo no está, no es un archivo normal (un FIFO
+/// dejaría la comprobación esperando), pasa de [`MAX_ROUND_FILE`] o está
+/// dañado, es como si no hubiera ninguna: la comprobación empieza de cero.
 fn read_round(root: &Path) -> Option<VerifyRound> {
-    let text = fs::read_to_string(root.join(DATA_DIR).join(ROUND_FILE)).ok()?;
-    serde_json::from_str(&text).ok()
+    let path = root.join(DATA_DIR).join(ROUND_FILE);
+    let bytes = mnemos_imaging::read_regular_limited(&path, MAX_ROUND_FILE).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// Escribe la vuelta en un temporal y lo mueve a su sitio, para que nunca
@@ -913,5 +927,151 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"aaaa");
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), antes);
+    }
+
+    /// Fotos sin comprobar de esta vuelta: ni bien ni con problema.
+    #[cfg(unix)]
+    fn sin_marcar(lib: &Library, rel: &str) -> bool {
+        lib.conn
+            .query_row(
+                "SELECT verified_at IS NULL AND verify_problem IS NULL
+                 FROM photos WHERE rel_path = ?1",
+                [rel],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    /// Un original cambiado por un FIFO después de indexarlo no deja la
+    /// comprobación esperando: no se puede leer, pero no falta.
+    #[cfg(unix)]
+    #[test]
+    fn un_original_cambiado_por_un_fifo_no_bloquea_la_comprobacion() {
+        use crate::takeout::tests::{mkfifo, sin_bloquearse};
+        let (dir, mut lib) =
+            biblioteca(&[("Originales/a.jpg", b"aaaa"), ("Originales/b.jpg", b"bbbb")]);
+        let b = dir.path().join("Originales/b.jpg");
+        fs::remove_file(&b).unwrap();
+        if mkfifo(&b).is_none() {
+            eprintln!("sin mkfifo: se salta la prueba");
+            return;
+        }
+        let (r, lib) = sin_bloquearse(move || {
+            let r = lib
+                .verify(VerifyOptions::default(), &nunca(), |_| {})
+                .unwrap();
+            (r, lib)
+        });
+        assert!(!r.cancelled);
+        assert!(r.missing.is_empty() && r.damaged.is_empty());
+        assert_eq!(r.errors.len(), 1);
+        assert!(r.errors[0].path.ends_with("b.jpg"), "{:?}", r.errors);
+        assert!(sin_marcar(&lib, "Originales/b.jpg"));
+        assert!(!sin_marcar(&lib, "Originales/a.jpg"));
+    }
+
+    /// Un enlace simbólico en el sitio de un original no se sigue, aunque
+    /// apunte a un archivo con el mismo contenido: no cuenta como bien.
+    #[cfg(unix)]
+    #[test]
+    fn un_original_cambiado_por_un_enlace_no_se_sigue() {
+        let (dir, mut lib) = biblioteca(&[("Originales/a.jpg", b"aaaa")]);
+        let a = dir.path().join("Originales/a.jpg");
+        let fuera = dir.path().join("fuera.jpg");
+        fs::rename(&a, &fuera).unwrap();
+        std::os::unix::fs::symlink(&fuera, &a).unwrap();
+        let r = lib
+            .verify(VerifyOptions::default(), &nunca(), |_| {})
+            .unwrap();
+        assert!(r.missing.is_empty() && r.damaged.is_empty());
+        assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+        assert!(sin_marcar(&lib, "Originales/a.jpg"));
+    }
+
+    fn vuelta_a_medias(dir: &Path) -> String {
+        let round = VerifyRound {
+            started_at: 5,
+            finished_at: None,
+        };
+        let json = serde_json::to_string(&round).unwrap();
+        // Se lee bien mientras no pase del tope.
+        fs::write(dir.join(DATA_DIR).join(ROUND_FILE), &json).unwrap();
+        assert_eq!(read_round(dir), Some(round));
+        json
+    }
+
+    /// La comprobación empezó de cero: la vuelta guardada es otra.
+    fn empieza_de_cero(lib: &mut Library) {
+        let r = lib
+            .verify(VerifyOptions::default(), &nunca(), |_| {})
+            .unwrap();
+        assert!(!r.cancelled);
+        assert_ne!(r.started_at, 5);
+        assert!(r.finished_at.is_some());
+        assert_eq!(
+            lib.verify_status().unwrap().unwrap().started_at,
+            r.started_at
+        );
+    }
+
+    /// Un `comprobacion.json` de más del tope no se lee, aunque empiece por
+    /// una vuelta válida: la comprobación empieza de cero.
+    #[test]
+    fn una_vuelta_guardada_que_pasa_del_tope_no_se_lee() {
+        let (dir, mut lib) = biblioteca(&[("Originales/a.jpg", b"aaaa")]);
+        let json = vuelta_a_medias(dir.path());
+        let relleno = format!(
+            "{json}{}",
+            " ".repeat(MAX_ROUND_FILE as usize + 1 - json.len())
+        );
+        fs::write(dir.path().join(DATA_DIR).join(ROUND_FILE), relleno).unwrap();
+        assert_eq!(lib.verify_status().unwrap(), None);
+        assert_eq!(lib.verify_overview().unwrap(), None);
+        empieza_de_cero(&mut lib);
+    }
+
+    /// Ni uno enorme y disperso: leerlo agotaría la memoria.
+    #[test]
+    fn una_vuelta_guardada_enorme_no_se_lee() {
+        let (dir, mut lib) = biblioteca(&[("Originales/a.jpg", b"aaaa")]);
+        vuelta_a_medias(dir.path());
+        crate::files::archivo_disperso(
+            &dir.path().join(DATA_DIR).join(ROUND_FILE),
+            64 << 30,
+            MAX_ROUND_FILE,
+        );
+        assert_eq!(lib.verify_status().unwrap(), None);
+        empieza_de_cero(&mut lib);
+    }
+
+    /// Ni un FIFO, que dejaría la comprobación esperando.
+    #[cfg(unix)]
+    #[test]
+    fn una_vuelta_guardada_que_es_un_fifo_no_se_abre() {
+        use crate::takeout::tests::{mkfifo, sin_bloquearse};
+        let (dir, mut lib) = biblioteca(&[("Originales/a.jpg", b"aaaa")]);
+        let ruta = dir.path().join(DATA_DIR).join(ROUND_FILE);
+        if mkfifo(&ruta).is_none() {
+            eprintln!("sin mkfifo: se salta la prueba");
+            return;
+        }
+        sin_bloquearse(move || {
+            assert_eq!(lib.verify_status().unwrap(), None);
+            empieza_de_cero(&mut lib);
+        });
+    }
+
+    /// De dónde sale [`MAX_ROUND_FILE`]: la vuelta guardada son dos fechas y
+    /// mide menos de 128 bytes incluso con los números más largos, así que el
+    /// tope deja sitio para 500 veces lo que se guarda hoy.
+    #[test]
+    fn el_tope_de_la_vuelta_guardada_sobra() {
+        let mayor = VerifyRound {
+            started_at: i64::MIN,
+            finished_at: Some(i64::MIN),
+        };
+        let bytes = serde_json::to_vec(&mayor).unwrap().len() as u64;
+        assert!(bytes < 128, "{bytes}");
+        const { assert!(MAX_ROUND_FILE >= 500 * 128) };
     }
 }
