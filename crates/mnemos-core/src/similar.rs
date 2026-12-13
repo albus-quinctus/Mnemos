@@ -1064,9 +1064,10 @@ pub(crate) mod tests {
     #[test]
     fn no_son_parecidas_quita_el_grupo_y_se_deshace() {
         let (dir, mut lib) = library();
-        foto_con_huella(&lib, 1, "aa", 0xF0F0, 1);
-        foto_con_huella(&lib, 2, "bb", 0xF0F1, 2);
-        foto_con_huella(&lib, 3, "cc", 0xF0F3, 3);
+        // Huellas válidas: la base se vuelve a abrir.
+        foto_con_huella(&lib, 1, &"a".repeat(64), 0xF0F0, 1);
+        foto_con_huella(&lib, 2, &"b".repeat(64), 0xF0F1, 2);
+        foto_con_huella(&lib, 3, &"c".repeat(64), 0xF0F3, 3);
         let undo = lib.dismiss_similar(&[], &[1, 2, 3]).unwrap();
         assert_eq!(undo.pairs.len(), 3);
         assert!(grupos(&lib).is_empty());

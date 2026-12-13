@@ -59,7 +59,10 @@ pub fn perceptual_hash(img: &DynamicImage) -> PerceptualHash {
 
 /// Calcula la huella perceptual de una miniatura guardada en disco.
 pub fn perceptual_hash_file(path: &Path) -> Result<PerceptualHash, ThumbnailError> {
-    perceptual_hash_bytes(std::fs::read(path)?)
+    perceptual_hash_bytes(crate::read_regular_limited(
+        path,
+        crate::MAX_THUMBNAIL_FILE,
+    )?)
 }
 
 /// Calcula la huella perceptual de una imagen codificada en memoria, por
