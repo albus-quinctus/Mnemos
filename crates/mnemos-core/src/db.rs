@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 
 /// Migraciones en orden. La posición `i` lleva el esquema a la versión `i + 1`.
 /// Nunca se edita una migración publicada: se añade una nueva.
-const MIGRATIONS: &[&str] = &[
+pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_inicial.sql"),
     include_str!("migrations/0002_orientacion.sql"),
     include_str!("migrations/0003_orientacion_raw.sql"),
@@ -73,10 +73,11 @@ const HASH_COLUMNS: &[(&str, &str)] = &[
 ///
 /// La base viaja con la biblioteca y no es de fiar (S-08): se abre sin
 /// confiar en su esquema ([`harden`]). Antes de nada la comprueba con
-/// `PRAGMA quick_check` (spec 022) y revisa sus huellas ([`hashes_valid`]):
-/// si está dañada, SQLite no la reconoce como base de datos o tiene una huella
-/// que MNEMOS nunca escribiría, devuelve [`Error::DatabaseDamaged`] sin migrar
-/// ni escribir en ella. Antes de migrar una base que ya tenía datos guarda una
+/// `PRAGMA quick_check` (spec 022), revisa sus objetos ([`schema_valid`]) y
+/// sus huellas ([`hashes_valid`]): si está dañada, SQLite no la reconoce como
+/// base de datos, no tiene exactamente los objetos que dejan las migraciones
+/// o tiene una huella que MNEMOS nunca escribiría, devuelve
+/// [`Error::DatabaseDamaged`] sin migrar ni escribir en ella. Antes de migrar una base que ya tenía datos guarda una
 /// copia en `.mnemos/copias/`; si no puede, no migra.
 pub fn open(path: &Path) -> Result<Connection> {
     let damaged = |e: Error| {
@@ -89,6 +90,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     let mut conn = Connection::open(path).map_err(|e| damaged(e.into()))?;
     configure(&conn).map_err(damaged)?;
     if !crate::backups::quick_check(&conn).map_err(damaged)?
+        || !schema_valid(&conn).map_err(damaged)?
         || !hashes_valid(&conn).map_err(damaged)?
     {
         return Err(Error::DatabaseDamaged(path.to_owned()));
@@ -164,6 +166,108 @@ pub(crate) fn hashes_valid(conn: &Connection) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+/// Sufijos de las tablas internas que FTS5 crea para cada tabla virtual.
+const FTS5_SHADOW: &[&str] = &["_data", "_idx", "_content", "_docsize", "_config"];
+
+/// Un objeto de `sqlite_master`: tipo, nombre, tabla y SQL normalizado
+/// ([`schema_objects`]).
+type SchemaObject = (String, String, String, Option<String>);
+
+/// Los objetos de la base principal de `conn`: tablas (también las virtuales y
+/// las internas de FTS5 y de SQLite), índices, vistas y disparadores.
+///
+/// Se compara el SQL de cada objeto, no solo su nombre y tipo: un disparador,
+/// una vista o una tabla propios con otro cuerpo (otra acción, una columna
+/// generada, otro `DEFAULT`) pasarían por buenos con el mismo nombre. El SQL
+/// es el que escribieron las migraciones, con los cambios que SQLite le hace
+/// al añadir columnas o renombrar tablas; se normalizan los espacios para que
+/// no cuenten los saltos de línea (`\r\n` en Windows). El de las tablas
+/// internas de FTS5 no se compara: lo escribe FTS5, no las migraciones, y
+/// puede cambiar entre versiones de SQLite; el modo defensivo ([`harden`])
+/// las deja en solo lectura para el SQL de la app.
+fn schema_objects(conn: &Connection) -> Result<std::collections::BTreeSet<SchemaObject>> {
+    // Como bytes: una base manipulada puede traer nombres que no son UTF-8.
+    let mut stmt = conn.prepare(
+        "SELECT CAST(type AS BLOB), CAST(name AS BLOB), CAST(tbl_name AS BLOB),
+                CAST(sql AS BLOB)
+         FROM main.sqlite_master",
+    )?;
+    let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
+    let rows: Vec<SchemaObject> = stmt
+        .query_map([], |r| {
+            Ok((
+                text(r.get::<_, Option<Vec<u8>>>(0)?.unwrap_or_default()),
+                text(r.get::<_, Option<Vec<u8>>>(1)?.unwrap_or_default()),
+                text(r.get::<_, Option<Vec<u8>>>(2)?.unwrap_or_default()),
+                r.get::<_, Option<Vec<u8>>>(3)?.map(text),
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let virtual_tables: Vec<&str> = rows
+        .iter()
+        .filter(|(ty, _, _, sql)| {
+            ty == "table"
+                && sql
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("CREATE VIRTUAL TABLE"))
+        })
+        .map(|(_, name, _, _)| name.as_str())
+        .collect();
+    let shadow = |name: &str| {
+        virtual_tables.iter().any(|v| {
+            name.strip_prefix(v)
+                .is_some_and(|suffix| FTS5_SHADOW.contains(&suffix))
+        })
+    };
+    Ok(rows
+        .iter()
+        .map(|(ty, name, table, sql)| {
+            let sql = if ty == "table" && shadow(name) {
+                None
+            } else {
+                sql.as_deref()
+                    .map(|s| s.split_ascii_whitespace().collect::<Vec<_>>().join(" "))
+            };
+            (ty.clone(), name.clone(), table.clone(), sql)
+        })
+        .collect())
+}
+
+/// Los objetos que dejan las migraciones en cada versión del esquema: la
+/// posición `v` es la versión `v` (la 0, una base vacía). Se calculan una vez
+/// aplicando las migraciones, como [`migrate`], a una base en memoria; así
+/// coinciden con lo que dejan de verdad, restos incluidos.
+fn expected_schemas() -> Result<&'static [std::collections::BTreeSet<SchemaObject>]> {
+    static EXPECTED: std::sync::OnceLock<Vec<std::collections::BTreeSet<SchemaObject>>> =
+        std::sync::OnceLock::new();
+    if let Some(all) = EXPECTED.get() {
+        return Ok(all);
+    }
+    let mut conn = Connection::open_in_memory()?;
+    configure(&conn)?;
+    let mut all = vec![schema_objects(&conn)?];
+    for sql in MIGRATIONS {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.commit()?;
+        all.push(schema_objects(&conn)?);
+    }
+    Ok(EXPECTED.get_or_init(|| all))
+}
+
+/// Comprueba que la base de `conn` tiene exactamente los objetos que dejan las
+/// migraciones en su versión de esquema ([`schema_objects`]): ni le falta una
+/// tabla propia ni trae tablas, índices, vistas o disparadores ajenos (S-08).
+/// Una base más nueva que esta versión de MNEMOS no se puede comprobar: da
+/// `true` y se rechaza después por la versión.
+pub(crate) fn schema_valid(conn: &Connection) -> Result<bool> {
+    let version = schema_version(conn)?;
+    if version > SCHEMA_VERSION {
+        return Ok(true);
+    }
+    Ok(schema_objects(conn)? == expected_schemas()?[version as usize])
 }
 
 fn configure(conn: &Connection) -> Result<()> {
@@ -1225,17 +1329,20 @@ mod tests {
             .unwrap();
         assert!(matches!(open(&path), Err(Error::DatabaseDamaged(_))));
 
-        // Ni en mayúsculas en una columna que no distingue mayúsculas.
+        // Ni en mayúsculas en una columna que no distingue mayúsculas. Esa
+        // tabla ya no es la de MNEMOS y `open` la rechaza por el esquema: la
+        // huella se mira aparte.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mnemos.db");
-        Connection::open(&path)
-            .unwrap()
-            .execute_batch(&format!(
-                "CREATE TABLE photos (content_hash TEXT COLLATE NOCASE);
-                 INSERT INTO photos VALUES ('{}');",
-                HUELLA.to_uppercase()
-            ))
-            .unwrap();
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&format!(
+            "CREATE TABLE photos (content_hash TEXT COLLATE NOCASE);
+             INSERT INTO photos VALUES ('{}');",
+            HUELLA.to_uppercase()
+        ))
+        .unwrap();
+        assert!(!hashes_valid(&conn).unwrap());
+        drop(conn);
         assert!(matches!(open(&path), Err(Error::DatabaseDamaged(_))));
     }
 
@@ -1263,7 +1370,11 @@ mod tests {
             assert_eq!(n, 1);
             conn.execute_batch("DELETE FROM robado").unwrap();
         }
-        let conn = open(&path).unwrap();
+        // `open` la trata como dañada (objetos ajenos al esquema); las
+        // protecciones se prueban con la misma configuración que usa `open`.
+        assert!(matches!(open(&path), Err(Error::DatabaseDamaged(_))));
+        let conn = Connection::open(&path).unwrap();
+        configure(&conn).unwrap();
         let trusted: i64 = conn
             .pragma_query_value(None, "trusted_schema", |r| r.get(0))
             .unwrap();
@@ -1294,5 +1405,124 @@ mod tests {
             conn.execute("DELETE FROM sqlite_master WHERE name = 'espia'", [])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn una_base_con_un_disparador_ajeno_es_danada_sin_migrar_ni_escribir() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mnemos.db");
+        {
+            // Biblioteca en la versión 1 con un disparador que fabrica una
+            // huella que sale de la biblioteca (S-02).
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(FIRST_MIGRATION).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute_batch(
+                "CREATE TRIGGER ajeno AFTER INSERT ON photos BEGIN
+                     UPDATE photos SET content_hash = '../../x' WHERE id = NEW.id;
+                 END;",
+            )
+            .unwrap();
+        }
+        let antes = std::fs::read(&path).unwrap();
+        assert!(matches!(open(&path), Err(Error::DatabaseDamaged(p)) if p == path));
+        assert_eq!(std::fs::read(&path).unwrap(), antes);
+        let archivos: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(archivos, ["mnemos.db"], "no copia ni deja temporales");
+    }
+
+    #[test]
+    fn una_base_actual_con_objetos_ajenos_o_sin_los_propios_es_danada() {
+        for sql in [
+            "CREATE VIEW espia AS SELECT file FROM pragma_database_list;",
+            "CREATE TABLE robado (file TEXT);",
+            "CREATE INDEX ajeno ON photos (rel_path);",
+            "DROP TABLE day_titles;",
+            "DROP TRIGGER photos_queue_place;
+             CREATE TRIGGER photos_queue_place AFTER INSERT ON photos BEGIN SELECT 1; END;",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("mnemos.db");
+            drop(open(&path).unwrap());
+            Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+            assert!(
+                matches!(open(&path), Err(Error::DatabaseDamaged(_))),
+                "{sql}"
+            );
+        }
+    }
+
+    /// `sqlite_master` tal cual, sin normalizar.
+    fn esquema_crudo(conn: &Connection) -> Vec<(String, String, String, Option<String>)> {
+        let mut stmt = conn
+            .prepare("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn las_bases_migradas_tienen_los_mismos_objetos_que_una_nueva() {
+        let dir = tempfile::tempdir().unwrap();
+        let nueva = open(&dir.path().join("nueva.db")).unwrap();
+        let esperado = esquema_crudo(&nueva);
+        for version in 0..SCHEMA_VERSION {
+            let path = dir.path().join(format!("v{version}.db"));
+            // Como una biblioteca de entonces: cada migración en su momento,
+            // con la base cerrada entre medias.
+            for v in 1..=version {
+                let mut conn = Connection::open(&path).unwrap();
+                let tx = conn.transaction().unwrap();
+                tx.execute_batch(MIGRATIONS[v as usize - 1]).unwrap();
+                tx.pragma_update(None, "user_version", v).unwrap();
+                tx.commit().unwrap();
+            }
+            {
+                let conn = Connection::open(&path).unwrap();
+                harden(&conn).unwrap();
+                assert!(schema_valid(&conn).unwrap(), "v{version}");
+            }
+            let conn = open(&path).unwrap();
+            assert_eq!(esquema_crudo(&conn), esperado, "desde v{version}");
+        }
+        // Las tablas internas de FTS5 y de SQLite cuentan como propias.
+        let objetos = schema_objects(&nueva).unwrap();
+        for (tipo, nombre) in [
+            ("table", "photo_search_data"),
+            ("table", "photo_search_idx"),
+            ("table", "photo_search_content"),
+            ("table", "photo_search_docsize"),
+            ("table", "photo_search_config"),
+            ("index", "sqlite_autoindex_photos_1"),
+        ] {
+            assert!(
+                objetos.iter().any(|(t, n, _, _)| t == tipo && n == nombre),
+                "{nombre}"
+            );
+        }
+        assert_eq!(
+            objetos,
+            expected_schemas().unwrap()[SCHEMA_VERSION as usize]
+        );
+    }
+
+    #[test]
+    fn los_saltos_de_linea_de_windows_no_cuentan() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mnemos.db");
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(&FIRST_MIGRATION.replace('\n', "\r\n"))
+                .unwrap();
+            tx.pragma_update(None, "user_version", 1).unwrap();
+            tx.commit().unwrap();
+        }
+        drop(open(&path).unwrap());
     }
 }
