@@ -219,7 +219,10 @@ describen en «Casos límite».
   - **Que sobran:** archivos dentro de `Originales/` que no están en la base.
     No cuentan los ocultos ni los del sistema (`.DS_Store`, `Thumbs.db`,
     `desktop.ini`, `._*`).
-- **No borra, mueve, renombra ni repara nada.** Solo lee y apunta.
+- **No borra, mueve, renombra ni repara nada.** Solo lee y apunta. Desde la
+  spec 029, al terminar una vuelta completa, una foto que falta y un archivo
+  que sobra con su huella y su tamaño, sin más candidatos, se reubican: solo
+  cambia la fila.
 - Migración **0017**: `verified_at` (segundos Unix de la última comprobación
   correcta de esa foto) y `verify_problem` (`'danada'`, `'falta'` o `NULL`).
   Las dos se guardan foto a foto, en lotes pequeños, para no perder lo hecho.
@@ -251,7 +254,8 @@ hay dañados o que faltan. `Ctrl+C` cancela y deja lo hecho guardado.
 - Con dañadas o que faltan, «Ver en la cuadrícula» abre esas fotos con una
   cabecera como la de las colecciones de Explorar («Con problemas», «Ajustes»
   con flecha para volver). Ahí se pueden ver, exportar (las que no faltan) o
-  enviar a la Papelera como cualquier otra.
+  enviar a la Papelera como cualquier otra. La spec 029 añade el filtro
+  «Todas · Faltan · Dañadas» y «Olvidar» para las que faltan.
 - Las que sobran se listan en un desplegable con su ruta y un botón
   «Importar» que abre el diálogo de importar de siempre con `Originales/`.
   No se importan solas.
@@ -297,31 +301,36 @@ las colecciones (spec 021).
   enteros en memoria.
 
 ## Criterios de aceptación
-- [ ] Una foto con EXIF `2024-07-14 23:30:00` y desfase `-04:00` sale en el día
+- [x] Una foto con EXIF `2024-07-14 23:30:00` y desfase `-04:00` sale en el día
       14 de julio a las 23:30 con cualquier zona del equipo (prueba con `TZ`
       distintas).
-- [ ] Una foto sin desfase sale con la hora que marcaba la cámara en cualquier
-      zona, también después de reindexar en otra zona.
-- [ ] Cuadrícula, cabeceras, barra de meses, selección por día, búsqueda por
+- [x] Una foto sin desfase sale con la hora que marcaba la cámara en cualquier
+      zona, también después de reindexar en otra zona (prueba
+      `la_hora_de_la_camara_no_depende_de_la_zona_del_equipo` en
+      `crates/mnemos-core/tests/hora_en_cualquier_zona.rs`, con `TZ` = UTC,
+      `America/New_York`, `Asia/Tokyo` y `Pacific/Kiritimati` en un
+      subproceso; solo en Unix, porque en Windows `TZ` no admite nombres
+      IANA).
+- [x] Cuadrícula, cabeceras, barra de meses, selección por día, búsqueda por
       fecha, Recuerdos y rangos usan `taken_local` (pruebas en el núcleo).
-- [ ] Tras la migración 0016, una biblioteca existente se ve igual que antes en
+- [x] Tras la migración 0016, una biblioteca existente se ve igual que antes en
       el mismo equipo; `mnemos index` rellena el desfase sin escribir en los
       originales.
 - [ ] La línea de tiempo sigue a 60 fps y las consultas de meses y páginas no
       empeoran con 10 000 fotos (`docs/rendimiento.md`).
-- [ ] Al abrir se crea como mucho una copia diaria, y siempre una antes de
+- [x] Al abrir se crea como mucho una copia diaria, y siempre una antes de
       migrar; ninguna copia a medias con nombre de copia buena.
-- [ ] Una base dañada a propósito se detecta al abrir y se restaura desde la
+- [x] Una base dañada a propósito se detecta al abrir y se restaura desde la
       app y desde `mnemos restaurar`.
-- [ ] Restaurar guarda antes la base actual y aplica las migraciones que
+- [x] Restaurar guarda antes la base actual y aplica las migraciones que
       falten.
-- [ ] `mnemos verificar` y «Comprobar biblioteca» encuentran un original
+- [x] `mnemos verificar` y «Comprobar biblioteca» encuentran un original
       alterado, uno borrado y uno añadido a mano; se pueden cancelar y
       retomar.
 - [ ] Ajustes enseña copias y comprobación según el diseño aprobado.
-- [ ] Los originales no se modifican (prueba automática ampliada a copias,
+- [x] Los originales no se modifican (prueba automática ampliada a copias,
       restauración y comprobación).
-- [ ] Se guardan las 7 diarias, las 3 de antes de migrar y las 3 de antes de
+- [x] Se guardan las 7 diarias, las 3 de antes de migrar y las 3 de antes de
       restaurar más recientes; la limpieza no toca ningún otro archivo.
 
 ## Fuera de alcance

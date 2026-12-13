@@ -64,7 +64,8 @@ export function registrarFotos(fuente: (id: number) => FotoCuadricula | undefine
   return () => fuentes.delete(fuente);
 }
 
-function conocida(id: number): FotoCuadricula | undefined {
+/** Lo que las cuadrículas montadas saben de la foto `id`, si la tienen cargada. */
+export function conocida(id: number): FotoCuadricula | undefined {
   for (const fuente of fuentes) {
     const foto = fuente(id);
     if (foto) return foto;

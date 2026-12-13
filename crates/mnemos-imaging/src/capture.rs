@@ -1,6 +1,5 @@
 //! Fecha de captura guardada en el EXIF (spec 004).
 
-use std::fs::File;
 use std::io::{BufRead, BufReader, Seek};
 use std::path::Path;
 
@@ -44,14 +43,18 @@ impl CaptureTime {
 /// `DateTimeDigitized`. Devuelve `None` sin EXIF o con una fecha vacía o
 /// imposible.
 pub fn capture_time(path: &Path) -> Option<CaptureTime> {
-    let file = File::open(path).ok()?;
+    let file = crate::open_regular(path).ok()?;
     capture_time_from_container(&mut BufReader::new(file))
 }
 
 pub(crate) fn capture_time_from_container(
     reader: &mut (impl BufRead + Seek),
 ) -> Option<CaptureTime> {
-    let exif = exif::Reader::new().read_from_container(reader).ok()?;
+    capture_time_of_exif(&crate::read_exif(reader)?)
+}
+
+/// Fecha de captura de un EXIF ya leído (ver [`capture_time`]).
+pub(crate) fn capture_time_of_exif(exif: &exif::Exif) -> Option<CaptureTime> {
     let ascii = |tag| match &exif.get_field(tag, exif::In::PRIMARY)?.value {
         exif::Value::Ascii(v) => v.first().cloned(),
         _ => None,

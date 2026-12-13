@@ -9,7 +9,6 @@
 //! entidades no puede crecer ni leer otros archivos. Un XMP mal formado se
 //! ignora entero.
 
-use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -247,7 +246,7 @@ fn clean_keywords(raw: Vec<String>) -> Vec<String> {
 
 /// Paquete XMP incrustado, según la firma del archivo.
 pub(crate) fn xmp_packet(path: &Path) -> Option<Vec<u8>> {
-    let file = File::open(path).ok()?;
+    let file = crate::open_regular(path).ok()?;
     let mut reader = BufReader::new(file);
     let mut magic = [0u8; 12];
     reader.read_exact(&mut magic).ok()?;
@@ -357,7 +356,7 @@ fn webp_packet(reader: &mut (impl BufRead + Seek)) -> Option<Vec<u8>> {
 
 /// Etiqueta 700 del primer IFD de un TIFF, DNG o RAW con cabecera TIFF.
 fn tiff_packet(reader: &mut (impl BufRead + Seek)) -> Option<Vec<u8>> {
-    let exif = exif::Reader::new().read_from_container(reader).ok()?;
+    let exif = crate::read_exif(reader)?;
     let field = exif.get_field(Tag(Context::Tiff, TIFF_XMP_TAG), In::PRIMARY)?;
     match &field.value {
         exif::Value::Byte(b) | exif::Value::Undefined(b, _) => {

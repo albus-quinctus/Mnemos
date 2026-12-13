@@ -219,7 +219,9 @@ número, esta pasa al siguiente libre (se avisa al gestor).
       `grandes_paginan_por_tamano_e_id_sin_repetir_ni_saltar` y
       `grandes_van_por_tramos_de_tamano` en
       `crates/mnemos-core/src/collections.rs`).
-- [ ] `slides` y `folder_tree` tardan menos de 100 ms con 10 000 fotos.
+- [x] `slides` y `folder_tree` tardan menos de 100 ms con 10 000 fotos
+      (medidas `rendimiento_diapositivas` y `rendimiento_carpetas` en
+      `docs/rendimiento.md`).
 - [x] Los originales no se modifican (prueba automática en
       `tests/originales_intactos.rs`: importar, ver carpetas, pase; prueba
       `carpetas_grandes_y_diapositivas_no_tocan_los_originales` en

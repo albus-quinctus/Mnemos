@@ -4,7 +4,11 @@ import {
   agruparPorPais,
   avisoBuscandoLugares,
   coleccionDe,
+  COLECCIONES,
   detalleTarjetaLugar,
+  esConProblemas,
+  FILTROS_PROBLEMAS,
+  vacioProblemas,
   lugarCompleto,
   subtituloLugar,
   textoLugares,
@@ -152,5 +156,25 @@ describe("lugares", () => {
 
   it("reconoce un lugar como vista de Explorar", () => {
     expect(esVistaExplorar({ lugar: 4 })).toBe(true);
+  });
+});
+
+describe("filtros de «Con problemas» (decisión 012)", () => {
+  it("«Todas», «Faltan» y «Dañadas» son la misma colección con filtro", () => {
+    expect(FILTROS_PROBLEMAS.map((f) => f.texto)).toEqual(["Todas", "Faltan", "Dañadas"]);
+    for (const f of FILTROS_PROBLEMAS) {
+      expect(esConProblemas({ coleccion: f.coleccion })).toBe(true);
+      expect(COLECCIONES[f.coleccion].icono).toBe("aviso");
+    }
+    expect(esConProblemas({ coleccion: "videos" })).toBe(false);
+    expect(esConProblemas("fotos")).toBe(false);
+  });
+
+  it("cada filtro dice lo suyo cuando queda vacío", () => {
+    expect(vacioProblemas({ coleccion: "con_problemas" }).titulo).toBe(
+      "No hay archivos con problemas",
+    );
+    expect(vacioProblemas({ coleccion: "faltan" }).titulo).toBe("No falta ningún archivo");
+    expect(vacioProblemas({ coleccion: "danadas" }).titulo).toBe("No hay archivos dañados");
   });
 });

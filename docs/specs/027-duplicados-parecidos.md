@@ -142,9 +142,12 @@ código 0 haya o no parecidas.
   solo maneja ids; la ruta se muestra como texto.
 
 ## Criterios de aceptación
-- [ ] La misma imagen recomprimida en JPEG a calidad 50 y reducida a la
+- [x] La misma imagen recomprimida en JPEG a calidad 50 y reducida a la
       mitad queda a distancia ≤ 2; dos fotos distintas de los fixtures a más
-      de 16 (prueba automática).
+      de 16 (prueba automática, con imágenes generadas en la prueba:
+      `la_recompresion_y_la_reduccion_casi_no_cambian_la_huella` y
+      `fotos_distintas_quedan_lejos` en
+      `crates/mnemos-imaging/src/perceptual.rs`).
 - [x] Una imagen lisa sale como plana y no forma grupo (prueba automática:
       `una_imagen_lisa_es_plana` en `crates/mnemos-imaging/src/perceptual.rs` y
       `planas_fallidas_papelera_y_videos_no_cuentan` en
@@ -158,8 +161,11 @@ código 0 haya o no parecidas.
       `calcula_desde_la_miniatura_y_no_repite` y
       `las_copias_exactas_solas_no_forman_grupo` en
       `crates/mnemos-core/src/similar.rs`).
-- [ ] Recompresión, reducción y recorte leve de un fixture forman un grupo;
-      una foto distinta queda fuera (prueba automática).
+- [x] Recompresión, reducción y recorte leve de un fixture forman un grupo;
+      una foto distinta queda fuera (prueba automática:
+      `recompresion_reduccion_y_recorte_forman_un_grupo` en
+      `crates/mnemos-core/src/similar.rs` y `un_recorte_leve_sigue_cerca` en
+      `crates/mnemos-imaging/src/perceptual.rs`).
 - [x] «No son parecidas» quita el grupo y sobrevive a reabrir la biblioteca;
       deshacer lo devuelve (prueba automática:
       `no_son_parecidas_quita_el_grupo_y_se_deshace` en
@@ -172,8 +178,12 @@ código 0 haya o no parecidas.
       `crates/mnemos-core/src/similar.rs`).
 - [x] Grupos con 10 000 huellas sintéticas en menos de 1 s (medida
       `rendimiento_parecidas` en `docs/rendimiento.md`).
-- [ ] Ni el cálculo ni la búsqueda ni la CLI modifican originales (prueba
-      automática); solo escriben en las tablas nuevas.
+- [x] Ni el cálculo ni la búsqueda ni la CLI modifican originales (prueba
+      automática); solo escriben en las tablas nuevas (pruebas
+      `las_parecidas_no_tocan_los_originales` en
+      `crates/mnemos-core/tests/originales_intactos.rs` y
+      `calcular_buscar_y_la_cli_solo_escriben_en_sus_tablas` en
+      `crates/mnemos-cli/tests/parecidas.rs`).
 - [x] Pestaña «Parecidas» aprobada por Paulo con capturas (8 dic).
 
 ## Fuera de alcance

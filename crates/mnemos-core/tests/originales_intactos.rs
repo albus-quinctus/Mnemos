@@ -52,6 +52,14 @@
 //! importar, indexar y abrir, separar y deshacer, archivar, tirar y restaurar
 //! (el vídeo va con su foto) y exportar con el movimiento no tocan los
 //! originales, y ningún archivo aparece, cambia de sitio ni de nombre.
+//!
+//! Spec 029 (decisión 012): reubicar al indexar y al comprobar una foto movida
+//! a mano, listar las desaparecidas y «Olvidar» (negado con el archivo
+//! presente) solo cambian filas: ningún original cambia y en `.mnemos/` la
+//! receta y las miniaturas siguen igual.
+//!
+//! Decisión 010: la relectura única del EXIF (orientación, fecha, cámara y
+//! coordenadas) de las fotos ya indexadas solo lee los originales.
 
 #![cfg(test)]
 
@@ -1192,6 +1200,50 @@ fn las_parecidas_no_tocan_los_originales() {
     );
 }
 
+#[test]
+fn releer_el_exif_no_toca_los_originales() {
+    let (_origen, raiz, mut lib, _fotos) = biblioteca();
+    // Como una biblioteca indexada antes de la decisión 010: el EXIF roto
+    // dejó la orientación a 1, sin fecha ni cámara, y la pasada no se ha
+    // hecho.
+    lib.connection()
+        .execute_batch(&format!(
+            "UPDATE photos SET orientation = 1, taken_at = NULL, taken_source = 'ninguna',
+                 camera = NULL, lens = NULL;
+             DELETE FROM library_meta WHERE key IN ('{}', '{}');",
+            mnemos_core::exif_reread::ORIENTATION_REREAD_KEY,
+            mnemos_core::exif_reread::FILL_REREAD_KEY
+        ))
+        .unwrap();
+    lib.generate_thumbnails().unwrap();
+    let antes = estado(raiz.path());
+
+    let informe = lib.reread_damaged_exif().unwrap();
+    // `exif-roto.jpg` y `orientacion-6.jpg` vuelven a la 6, y la foto con
+    // fecha en el EXIF la recupera.
+    assert_eq!(informe.corrected, 2, "{informe:?}");
+    assert!(informe.dated > 0, "{informe:?}");
+    let roto: u16 = lib
+        .connection()
+        .query_row(
+            "SELECT orientation FROM photos WHERE rel_path LIKE '%exif-roto.jpg'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(roto, 6);
+    assert_eq!(lib.generate_thumbnails().unwrap().written, 2);
+    assert!(lib.reread_damaged_exif().unwrap().already_done);
+    lib.index().unwrap();
+
+    drop(lib);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "releer el EXIF ha cambiado un original"
+    );
+}
+
 /// Ids de las carpetas con fotos directamente de todo el árbol.
 fn carpetas(nodos: &[FolderNode]) -> Vec<i64> {
     let mut ids = Vec::new();
@@ -1488,4 +1540,94 @@ fn las_fotos_con_movimiento_no_tocan_los_originales() {
     let lib = Library::open(raiz.path()).unwrap();
     comprobar(&lib, "cerrar y abrir");
     assert_eq!(estado(origen.path()), origen_antes, "el origen ha cambiado");
+}
+
+#[test]
+fn reubicar_y_olvidar_no_tocan_los_originales_ni_las_recetas() {
+    let (_origen, raiz, mut lib, fotos) = biblioteca();
+    let ids: Vec<i64> = fotos.iter().map(|f| f.0).collect();
+    // Una edición guardada de verdad (receta en `.mnemos/ediciones/`), para
+    // ver que reubicar y olvidar la conservan.
+    let giro = Geometry {
+        rotate: 90,
+        ..Geometry::default()
+    };
+    assert_eq!(lib.save_edit(ids[0], giro).unwrap(), 1);
+    assert!(
+        fs::read_dir(raiz.path().join(".mnemos/ediciones"))
+            .unwrap()
+            .next()
+            .is_some()
+    );
+    let ruta_de = |lib: &Library, id: i64| -> String {
+        lib.connection()
+            .query_row("SELECT rel_path FROM photos WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+
+    // El usuario mueve a mano la primera foto a otra carpeta (en la prueba,
+    // fuera de MNEMOS) y vuelve a indexar y a comprobar: se reubica.
+    let vieja = ruta_de(&lib, ids[0]);
+    let nueva = format!(
+        "Originales/movida/{}",
+        Path::new(&vieja).file_name().unwrap().to_string_lossy()
+    );
+    fs::create_dir_all(raiz.path().join("Originales/movida")).unwrap();
+    fs::rename(raiz.path().join(&vieja), raiz.path().join(&nueva)).unwrap();
+    let antes = estado(raiz.path());
+    let datos_antes = estado_de_datos(raiz.path());
+    let informe = lib.index().unwrap();
+    assert_eq!(
+        (informe.relocated, informe.added, informe.missing),
+        (1, 0, 0)
+    );
+    assert_eq!(ruta_de(&lib, ids[0]), nueva);
+    lib.verify(VerifyOptions::default(), &AtomicBool::new(false), |_| {})
+        .unwrap();
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "reubicar ha cambiado un original"
+    );
+    // La comprobación apunta su vuelta en `comprobacion.json`; nada más cambia.
+    let mut datos = estado_de_datos(raiz.path());
+    assert!(datos.remove(Path::new("comprobacion.json")).is_some());
+    assert_eq!(
+        datos, datos_antes,
+        "reubicar ha cambiado algo de `.mnemos/` fuera de la base"
+    );
+
+    // Olvidar una foto cuyo archivo está: se niega y no cambia nada.
+    let negado = lib.forget_missing(&ids[..1]).unwrap();
+    assert!(negado.forgotten.is_empty());
+    assert_eq!(negado.kept.len(), 1);
+
+    // Ahora el usuario borra el archivo a mano: olvidarla solo quita la fila.
+    fs::remove_file(raiz.path().join(&nueva)).unwrap();
+    let antes = estado(raiz.path());
+    let datos_antes = estado_de_datos(raiz.path());
+    let faltan = lib.missing_photos().unwrap();
+    assert_eq!(faltan.len(), 1);
+    assert_eq!(faltan[0].id, ids[0]);
+    let olvidadas = lib.forget_missing(&ids).unwrap();
+    assert_eq!(olvidadas.forgotten, [ids[0]]);
+    assert_eq!(olvidadas.kept.len(), ids.len() - 1);
+    drop(lib);
+    assert_eq!(
+        estado(raiz.path()),
+        antes,
+        "olvidar ha cambiado un original"
+    );
+    assert_eq!(
+        estado_de_datos(raiz.path()),
+        datos_antes,
+        "olvidar ha cambiado la receta o las miniaturas"
+    );
+    let lib = Library::open(raiz.path()).unwrap();
+    assert_eq!(
+        lib.view_page(View::Photos, None, 100).unwrap().photos.len(),
+        ids.len() - 1
+    );
 }

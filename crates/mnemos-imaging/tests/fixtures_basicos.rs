@@ -91,14 +91,15 @@ fn el_nombre_con_espacios_tildes_y_emoji_se_lee() {
 }
 
 #[test]
-fn el_exif_roto_se_ignora_sin_romper_nada() {
+fn el_exif_roto_conserva_lo_que_se_leyo_sin_romper_nada() {
     let roto = fixture("exif-roto.jpg");
-    // El IFD0 anuncia tres entradas y el segmento se acaba en la segunda: el
-    // EXIF entero se descarta, también la orientación 6 que sí llegó a leerse.
-    assert_eq!(orientation(&roto), None);
+    // El IFD0 anuncia tres entradas y el segmento se acaba en la segunda: se
+    // conserva la orientación 6, que llegó entera (decisión 010). El puntero
+    // al ExifIFD está en la entrada cortada, así que no hay fecha ni cámara.
+    assert_eq!(orientation(&roto), Some(6));
     assert_eq!(capture_time(&roto), None);
     assert_eq!(camera_info(&roto), None);
-    // La imagen en sí está bien: tamaño y miniatura salen igual.
+    // La imagen en sí está bien: tamaño y miniatura salen igual, ya girada.
     assert_eq!(dimensions(&roto), Some((16, 16)));
     let img = decodificar(&thumbnail(&roto, orientation(&roto).unwrap_or(1)).unwrap());
     assert_eq!(img.dimensions(), (16, 16));

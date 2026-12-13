@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 use mnemos_core::duplicates::MAX_GROUPS_PAGE;
 use mnemos_core::similar::{DEFAULT_MAX_DISTANCE, MAX_DISTANCE, MAX_SIMILAR_PAGE};
 use mnemos_core::{
-    BackupInfo, BackupKind, DeleteReport, FileError, ImportReport, IndexReport, JobProgress,
-    JobStop, Library, LibraryInfo, Result, ThumbnailReport, VerifyOptions, VerifyProgress,
-    VerifyReport, list_backups, restore_backup,
+    BackupInfo, BackupKind, DeleteReport, FileError, ForgetReport, ImportReport, IndexReport,
+    JobProgress, JobStop, Library, LibraryInfo, Result, ThumbnailReport, VerifyOptions,
+    VerifyProgress, VerifyReport, list_backups, restore_backup,
 };
 
 const USAGE: &str = "Uso:
@@ -38,6 +38,10 @@ const USAGE: &str = "Uso:
   mnemos papelera <biblioteca>        Lista la papelera y cuándo se elimina cada foto
   mnemos papelera vaciar <biblioteca> [--confirmar]
                                       Elimina PARA SIEMPRE las fotos de la papelera
+  mnemos olvidar <biblioteca> [--confirmar]
+                                      Quita de la biblioteca las fotos que ya no están en
+                                      el disco, con sus álbumes y etiquetas (no borra
+                                      ningún archivo)
   mnemos copias <biblioteca>          Lista las copias de la base de datos
   mnemos restaurar <biblioteca> <copia> [--confirmar]
                                       Restaura la base desde una copia (sin --confirmar solo informa)";
@@ -72,6 +76,8 @@ fn main() -> ExitCode {
         ["etiquetas", lib] => abrir(lib).and_then(|lib| print_tags(&lib)),
         ["papelera", "vaciar", lib] => empty_trash(Path::new(lib), false),
         ["papelera", "vaciar", lib, "--confirmar"] => empty_trash(Path::new(lib), true),
+        ["olvidar", lib] => forget(Path::new(lib), false),
+        ["olvidar", lib, "--confirmar"] => forget(Path::new(lib), true),
         ["copias", lib] => print_backups(Path::new(lib)),
         ["restaurar", lib, name] => restore(Path::new(lib), name, false),
         ["restaurar", lib, name, "--confirmar"] => restore(Path::new(lib), name, true),
@@ -131,6 +137,9 @@ fn print_index(r: &IndexReport) -> bool {
     println!("Actualizadas:  {}", r.updated);
     println!("Sin cambios:   {}", r.unchanged);
     println!("Desaparecidas: {}", r.missing);
+    if r.relocated > 0 {
+        println!("Reubicadas:    {}", r.relocated);
+    }
     if r.movimiento > 0 || r.live_photos > 0 {
         println!(
             "{} fotos con movimiento, {} Live Photos emparejadas",
@@ -496,6 +505,28 @@ fn print_verify(r: &VerifyReport, total: u64) -> bool {
     if r.cancelled {
         eprintln!("Comprobación detenida. Vuelve a lanzar la orden para continuar.");
     }
+    if !r.relocated.is_empty() {
+        let n = r.relocated.len();
+        println!(
+            "{n} {} en otra ruta y {}:",
+            if n == 1 {
+                "foto estaba"
+            } else {
+                "fotos estaban"
+            },
+            if n == 1 {
+                "se ha reubicado"
+            } else {
+                "se han reubicado"
+            }
+        );
+        for m in r.relocated.iter().take(MAX_LISTED) {
+            println!("  {} -> {}", m.from, m.to);
+        }
+        if n > MAX_LISTED {
+            println!("  y {} más", n - MAX_LISTED);
+        }
+    }
     print_verify_list("Dañados", &r.damaged);
     print_verify_list("Que faltan", &r.missing);
     print_verify_list("Que sobran", &r.extra);
@@ -576,6 +607,60 @@ fn print_delete(r: &DeleteReport) -> bool {
     );
     for f in &r.failed {
         eprintln!("  {}: {}", mostrar(&f.rel_path), mostrar(&f.reason));
+    }
+    false
+}
+
+/// «Olvidar» las fotos desaparecidas (decisión 012): lista las que no están
+/// en el disco y, tras escribir «sí» (o con `--confirmar`), quita sus filas.
+/// No borra ningún archivo ni las recetas.
+fn forget(root: &Path, confirmed: bool) -> Result<bool> {
+    let mut lib = abrir(root)?;
+    let missing = lib.missing_photos()?;
+    if missing.is_empty() {
+        println!("No falta ninguna foto: no hay nada que olvidar.");
+        return Ok(true);
+    }
+    let n = missing.len();
+    let fotos = if n == 1 {
+        "1 foto".to_owned()
+    } else {
+        format!("{} fotos", group_thousands(n as u64))
+    };
+    println!("No están en el disco: {n}");
+    for m in missing.iter().take(MAX_LISTED) {
+        println!("  {}", m.rel_path);
+    }
+    if n > MAX_LISTED {
+        println!("  y {} más", n - MAX_LISTED);
+    }
+    if !confirmed {
+        print!(
+            "¿Olvidar {fotos} que no {} en el disco? Se quitan de la biblioteca con sus álbumes y \
+             etiquetas. No se borra ningún archivo. Escribe «sí» para seguir: ",
+            if n == 1 { "está" } else { "están" }
+        );
+        io::stdout().flush()?;
+        let mut answer = String::new();
+        io::stdin().lock().read_line(&mut answer)?;
+        if !matches!(answer.trim().to_lowercase().as_str(), "sí" | "si") {
+            println!("No se ha olvidado nada.");
+            return Ok(true);
+        }
+    }
+    let ids: Vec<i64> = missing.iter().map(|m| m.id).collect();
+    let report = lib.forget_missing(&ids)?;
+    Ok(print_forget(&report))
+}
+
+fn print_forget(r: &ForgetReport) -> bool {
+    println!("Olvidadas: {}", r.forgotten.len());
+    if r.kept.is_empty() {
+        return true;
+    }
+    println!("No se han olvidado: {}", r.kept.len());
+    for k in &r.kept {
+        eprintln!("  {}: {}", k.rel_path, k.reason);
     }
     false
 }
