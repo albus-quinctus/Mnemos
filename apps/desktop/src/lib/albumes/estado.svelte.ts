@@ -1,7 +1,7 @@
 // Estado de la pantalla Álbumes (spec 014): la lista y el diálogo «Nuevo
 // álbum». Los álbumes solo viven en la base de datos.
-import { albumes as pedirAlbumes, crearAlbum, type Album } from "$lib/biblioteca";
-import { abrirAlbum } from "$lib/navegacion.svelte";
+import { albumes as pedirAlbumes, crearAlbum, type Album } from "#lib/biblioteca.ts";
+import { abrirAlbum } from "#lib/navegacion.svelte.ts";
 
 export const estadoAlbumes = $state({
   lista: [] as Album[],

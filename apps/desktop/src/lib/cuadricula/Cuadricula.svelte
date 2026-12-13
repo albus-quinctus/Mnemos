@@ -1,7 +1,7 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
   import { onMount, tick, type Snippet } from "svelte";
-  import { duracion } from "$lib/visor/formato";
+  import { duracion } from "#lib/visor/formato.ts";
   import {
     buscarFotos,
     buscarMeses,
@@ -15,14 +15,14 @@
     type Mes,
     type PaginaFotos,
     type Vista,
-  } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { borrarFiltros, busqueda } from "$lib/busqueda/busqueda.svelte";
-  import { sinFiltros } from "$lib/busqueda/filtros";
-  import { nombreTipo, textoFotos } from "$lib/pilas/pilas";
-  import { abrirPila } from "$lib/navegacion.svelte";
-  import { miniaturaUrl } from "$lib/media";
-  import { apuntarMovimiento } from "$lib/movimiento/movimiento.svelte";
+  } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { borrarFiltros, busqueda } from "#lib/busqueda/busqueda.svelte.ts";
+  import { sinFiltros } from "#lib/busqueda/filtros.ts";
+  import { nombreTipo, textoFotos } from "#lib/pilas/pilas.ts";
+  import { abrirPila } from "#lib/navegacion.svelte.ts";
+  import { miniaturaUrl } from "#lib/media.ts";
+  import { apuntarMovimiento } from "#lib/movimiento/movimiento.svelte.ts";
   import {
     alternarDia,
     avisarFallo,
@@ -31,8 +31,8 @@
     seleccion,
     teclaSeleccion,
     todasSeleccionadas,
-  } from "$lib/seleccion/seleccion.svelte";
-  import { cambios } from "$lib/cambios.svelte";
+  } from "#lib/seleccion/seleccion.svelte.ts";
+  import { cambios } from "#lib/cambios.svelte.ts";
   import {
     alternarArchivo,
     alternarFavoritos,
@@ -40,18 +40,18 @@
     esTeclaPapelera,
     mostrarAviso,
     registrarFotos,
-  } from "$lib/seleccion/acciones.svelte";
-  import { fechas } from "$lib/visor/fechas.svelte";
-  import Visor from "$lib/visor/Visor.svelte";
-  import { copiarImagen } from "$lib/biblioteca";
-  import { copiaTexto, esTeclaCopiar, esTeclaDescargar, mayuscula } from "$lib/copiar/copiar";
-  import { descargarSeleccion } from "$lib/exportacion/exportacion.svelte";
+  } from "#lib/seleccion/acciones.svelte.ts";
+  import { fechas } from "#lib/visor/fechas.svelte.ts";
+  import Visor from "#lib/visor/Visor.svelte";
+  import { copiarImagen } from "#lib/biblioteca.ts";
+  import { copiaTexto, esTeclaCopiar, esTeclaDescargar, mayuscula } from "#lib/copiar/copiar.ts";
+  import { descargarSeleccion } from "#lib/exportacion/exportacion.svelte.ts";
   import BarraMeses from "./BarraMeses.svelte";
   import { cargarTitulos } from "./titulos.svelte";
   import TituloDia from "./TituloDia.svelte";
   import { diaDe, disponer, nombreDia, visibles, type Opciones } from "./disposicion";
-  import { cuandoSeEliminan, enviadasEl } from "$lib/papelera/fechas";
-  import { borrado, pedirEliminar, pedirVaciar } from "$lib/papelera/papelera.svelte";
+  import { cuandoSeEliminan, enviadasEl } from "#lib/papelera/fechas.ts";
+  import { borrado, pedirEliminar, pedirVaciar } from "#lib/papelera/papelera.svelte.ts";
   import {
     coleccionDe,
     esVistaExplorar,
@@ -59,7 +59,7 @@
     importadasEl,
     nombreTramo,
     textoArchivos,
-  } from "$lib/explorar/explorar";
+  } from "#lib/explorar/explorar.ts";
 
   // Con `texto` o `filtros` (spec 024), la cuadrícula muestra solo los
   // resultados de esa búsqueda.

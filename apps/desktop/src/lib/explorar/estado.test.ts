@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
-import { cambios } from "$lib/cambios.svelte";
+import { cambios } from "#lib/cambios.svelte.ts";
 import { alEventoTrabajos, trabajosLugar } from "./estado.svelte";
 
 describe("avance de la búsqueda de lugares", () => {

@@ -3,10 +3,10 @@
   // nombre y el número de fotos, por orden alfabético. Cada tarjeta tiene un
   // menú ⋮ (o clic derecho) para renombrarla en el sitio o borrarla.
   import { tick } from "svelte";
-  import type { Etiqueta } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { miniaturaUrl } from "$lib/media";
-  import { abrirEtiqueta } from "$lib/navegacion.svelte";
+  import type { Etiqueta } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { miniaturaUrl } from "#lib/media.ts";
+  import { abrirEtiqueta } from "#lib/navegacion.svelte.ts";
   import { MAX_NOMBRE, nombreValido, textoEtiquetas, textoFotos } from "./etiquetas";
   import { cargarEtiquetas, crear, estadoEtiquetas, pedirBorrar, renombrar } from "./estado.svelte";
 

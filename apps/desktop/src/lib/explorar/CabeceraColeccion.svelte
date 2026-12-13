@@ -2,11 +2,11 @@
   // Cabecera de una colección o un recuerdo abierto desde Explorar (spec 021):
   // volver a Explorar, el nombre y «N elementos». No se puede renombrar ni
   // borrar. En «Archivos grandes» (spec 028): «N archivos · 23,4 GB».
-  import { explorar, vistaMeses } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import BotonDiapositivas from "$lib/diapositivas/BotonDiapositivas.svelte";
-  import { abrirAjustes } from "$lib/ajustes/estado.svelte";
-  import { irA, navegacion, type AbiertoEnExplorar } from "$lib/navegacion.svelte";
+  import { explorar, vistaMeses } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import BotonDiapositivas from "#lib/diapositivas/BotonDiapositivas.svelte";
+  import { abrirAjustes } from "#lib/ajustes/estado.svelte.ts";
+  import { irA, navegacion, type AbiertoEnExplorar } from "#lib/navegacion.svelte.ts";
   import { coleccionDe, textoElementos, textoGrandes } from "./explorar";
 
   let { abierto, version = 0 }: { abierto: AbiertoEnExplorar; version?: number } = $props();

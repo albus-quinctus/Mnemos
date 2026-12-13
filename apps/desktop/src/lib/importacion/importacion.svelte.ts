@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { miniaturasVideoTrasImportar } from "$lib/miniaturas-video/generador";
+import { miniaturasVideoTrasImportar } from "#lib/miniaturas-video/generador.ts";
 
 export type EventoImportacion = {
   estado: "en_curso" | "terminada" | "cancelada" | "fallida";

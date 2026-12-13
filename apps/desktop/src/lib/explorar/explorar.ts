@@ -1,7 +1,7 @@
 // Textos de la pantalla Explorar (spec 021), sin estado, para probarlos solos.
-import type { Coleccion, Lugar, TarjetaLugar, Vista } from "$lib/biblioteca";
-import type { NombreIcono } from "$lib/componentes/Icono.svelte";
-import { tamano } from "$lib/visor/formato";
+import type { Coleccion, Lugar, TarjetaLugar, Vista } from "#lib/biblioteca.ts";
+import type { NombreIcono } from "#lib/componentes/Icono.svelte";
+import { tamano } from "#lib/visor/formato.ts";
 
 // «always»: en español los números de cuatro cifras no se agrupan por defecto.
 const numero = (n: number) => n.toLocaleString("es", { useGrouping: "always" });

@@ -4,8 +4,8 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { SvelteSet } from "svelte/reactivity";
-import type { DatosMovimiento, FotoCuadricula, InsigniaMovimiento } from "$lib/biblioteca";
-import { avisarCambio } from "$lib/cambios.svelte";
+import type { DatosMovimiento, FotoCuadricula, InsigniaMovimiento } from "#lib/biblioteca.ts";
+import { avisarCambio } from "#lib/cambios.svelte.ts";
 
 /**
  * Qué se reproduce para la foto `id`: su clip incrustado

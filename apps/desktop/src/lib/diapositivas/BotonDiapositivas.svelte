@@ -2,9 +2,9 @@
   // Botón «Diapositivas» de las cabeceras (spec 028): álbum, etiqueta,
   // recuerdo y carpeta. Empieza el pase por la primera foto de `vista`, con el
   // botón o con F5. Sin fotos (solo vídeos o vacía) sale desactivado.
-  import type { Vista } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { mostrarAviso } from "$lib/seleccion/acciones.svelte";
+  import type { Vista } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { mostrarAviso } from "#lib/seleccion/acciones.svelte.ts";
   import { cabeceraAtiendeF5, empezarPase, pedirLista, SIN_FOTOS } from "./abrir.svelte";
 
   let {

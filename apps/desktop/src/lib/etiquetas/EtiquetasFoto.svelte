@@ -10,9 +10,9 @@
     ponerEtiqueta,
     quitarEtiqueta,
     type Etiqueta,
-  } from "$lib/biblioteca";
-  import { avisarCambio } from "$lib/cambios.svelte";
-  import Icono from "$lib/componentes/Icono.svelte";
+  } from "#lib/biblioteca.ts";
+  import { avisarCambio } from "#lib/cambios.svelte.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
   import {
     existeNombre,
     filtrarEtiquetas,

@@ -2,7 +2,7 @@
   // Título de un día en su cabecera (spec 006): «Añadir título» al pasar el
   // ratón, se escribe en el sitio; Intro o salir del campo guarda, Esc
   // cancela y vacío lo borra. Svelte escapa el texto: nunca se lee como HTML.
-  import { avisarFallo } from "$lib/seleccion/seleccion.svelte";
+  import { avisarFallo } from "#lib/seleccion/seleccion.svelte.ts";
   import { guardarTitulo, MAX_TITULO, titulos } from "./titulos.svelte";
 
   let { dia }: { dia: string } = $props();

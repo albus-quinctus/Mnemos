@@ -3,9 +3,9 @@
   // arriba y debajo los álbumes, en el orden de la pantalla Álbumes, con
   // buscador si hay más de 8.
   import { tick } from "svelte";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { miniaturaUrl } from "$lib/media";
-  import { anadirSeleccionAAlbum, avisos, crearAlbumConSeleccion } from "$lib/seleccion/acciones.svelte";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { miniaturaUrl } from "#lib/media.ts";
+  import { anadirSeleccionAAlbum, avisos, crearAlbumConSeleccion } from "#lib/seleccion/acciones.svelte.ts";
   import { ALBUMES_SIN_BUSCADOR, filtrarAlbumes, textoFotos } from "./albumes";
   import { cargarAlbumes, estadoAlbumes } from "./estado.svelte";
   import NuevoAlbum from "./NuevoAlbum.svelte";

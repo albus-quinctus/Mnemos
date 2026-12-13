@@ -2,7 +2,7 @@
 // `texto` y `filtros` es lo que hay escrito o elegido; `consulta` y
 // `aplicados`, lo que se está buscando: llegan 200 ms después del último cambio.
 
-import { opcionesFiltros, type Filtros, type OpcionesFiltros } from "$lib/biblioteca";
+import { opcionesFiltros, type Filtros, type OpcionesFiltros } from "#lib/biblioteca.ts";
 import { normalizar, sinFiltros } from "./filtros";
 
 const ESPERA = 200;

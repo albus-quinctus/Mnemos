@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Lugar, TarjetaLugar } from "$lib/biblioteca";
+import type { Lugar, TarjetaLugar } from "#lib/biblioteca.ts";
 import {
   agruparPorPais,
   avisoBuscandoLugares,

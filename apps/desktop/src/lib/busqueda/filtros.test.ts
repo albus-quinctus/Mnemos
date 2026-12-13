@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { OpcionesFiltros } from "$lib/biblioteca";
+import type { OpcionesFiltros } from "#lib/biblioteca.ts";
 import {
   conCamara,
   contarFiltros,

@@ -2,11 +2,11 @@
   // Cabecera de una pila abierta (spec 023): volver, «Pila», cuántas fotos y
   // de dónde salió, y «Desapilar». Dentro de la pila cada acción afecta solo a
   // las fotos que se eligen.
-  import { desapilar, deshacerPila, type TipoPila } from "$lib/biblioteca";
-  import { avisarCambio } from "$lib/cambios.svelte";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { cerrarPila } from "$lib/navegacion.svelte";
-  import { mostrarAviso } from "$lib/seleccion/acciones.svelte";
+  import { desapilar, deshacerPila, type TipoPila } from "#lib/biblioteca.ts";
+  import { avisarCambio } from "#lib/cambios.svelte.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { cerrarPila } from "#lib/navegacion.svelte.ts";
+  import { mostrarAviso } from "#lib/seleccion/acciones.svelte.ts";
   import { cargarMiembros } from "./miembros";
   import { nombreTipo, textoFotos } from "./pilas";
 

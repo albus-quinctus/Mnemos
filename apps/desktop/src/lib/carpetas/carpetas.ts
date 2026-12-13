@@ -1,7 +1,7 @@
 // Lógica de la vista Carpetas (spec 028), sin estado, para probarla sola.
 // El árbol llega entero de `arbolCarpetas(tipo)`; navegar es buscar en él.
-import type { CarpetaOrigen, NodoCarpeta, TipoCarpeta, Vista } from "$lib/biblioteca";
-import { textoFotos } from "$lib/albumes/albumes";
+import type { CarpetaOrigen, NodoCarpeta, TipoCarpeta, Vista } from "#lib/biblioteca.ts";
+import { textoFotos } from "#lib/albumes/albumes.ts";
 
 /** Dónde se está en la vista Carpetas. */
 export interface Posicion {

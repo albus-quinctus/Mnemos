@@ -5,9 +5,9 @@
     cargarOpciones,
     escribir,
     limpiarBusqueda,
-  } from "$lib/busqueda/busqueda.svelte";
-  import { contarFiltros } from "$lib/busqueda/filtros";
-  import { importacion, importarCarpeta } from "$lib/importacion/importacion.svelte";
+  } from "#lib/busqueda/busqueda.svelte.ts";
+  import { contarFiltros } from "#lib/busqueda/filtros.ts";
+  import { importacion, importarCarpeta } from "#lib/importacion/importacion.svelte.ts";
   import Icono from "./Icono.svelte";
 
   let campo = $state<HTMLInputElement>();

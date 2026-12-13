@@ -8,8 +8,8 @@ vi.mock("@tauri-apps/api/event", () => ({
   }),
 }));
 
-import { cambios } from "$lib/cambios.svelte";
-import type { DatosMovimiento, FotoCuadricula } from "$lib/biblioteca";
+import { cambios } from "#lib/cambios.svelte.ts";
+import type { DatosMovimiento, FotoCuadricula } from "#lib/biblioteca.ts";
 import {
   alEvento,
   algunaConMovimiento,

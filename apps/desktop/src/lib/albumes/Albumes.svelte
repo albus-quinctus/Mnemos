@@ -1,9 +1,9 @@
 <script lang="ts">
   // Pantalla Álbumes (spec 014): tarjetas con portada, nombre y número de
   // fotos, del álbum modificado más recientemente al más antiguo.
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { miniaturaUrl } from "$lib/media";
-  import { abrirAlbum } from "$lib/navegacion.svelte";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { miniaturaUrl } from "#lib/media.ts";
+  import { abrirAlbum } from "#lib/navegacion.svelte.ts";
   import { textoAlbumes, textoFotos } from "./albumes";
   import {
     cancelarNuevoAlbum,

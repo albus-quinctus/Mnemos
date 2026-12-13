@@ -9,10 +9,10 @@ import {
   renombrarEtiqueta,
   unirEtiquetas,
   type Etiqueta,
-} from "$lib/biblioteca";
-import { avisarCambio } from "$lib/cambios.svelte";
-import { abrirEtiqueta, irA, navegacion } from "$lib/navegacion.svelte";
-import { mostrarAviso } from "$lib/seleccion/acciones.svelte";
+} from "#lib/biblioteca.ts";
+import { avisarCambio } from "#lib/cambios.svelte.ts";
+import { abrirEtiqueta, irA, navegacion } from "#lib/navegacion.svelte.ts";
+import { mostrarAviso } from "#lib/seleccion/acciones.svelte.ts";
 import { ordenarEtiquetas } from "./etiquetas";
 
 export type Confirmacion =

@@ -1,9 +1,9 @@
 <script lang="ts">
   // Tira de la pila en el visor (spec 023): las miniaturas de todas sus fotos,
   // la portada marcada y la que se ve, resaltada. Pulsar una la enseña.
-  import type { FotoCuadricula, TipoPila } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { miniaturaUrl } from "$lib/media";
+  import type { FotoCuadricula, TipoPila } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { miniaturaUrl } from "#lib/media.ts";
   import { nombreTipo } from "./pilas";
 
   let {

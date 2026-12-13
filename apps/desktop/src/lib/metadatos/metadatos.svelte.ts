@@ -6,8 +6,8 @@
 // que se recarguen sin perder su posición.
 
 import { listen } from "@tauri-apps/api/event";
-import type { EventoMetadatos } from "$lib/biblioteca";
-import { avisarCambio } from "$lib/cambios.svelte";
+import type { EventoMetadatos } from "#lib/biblioteca.ts";
+import { avisarCambio } from "#lib/cambios.svelte.ts";
 
 let escuchando = false;
 

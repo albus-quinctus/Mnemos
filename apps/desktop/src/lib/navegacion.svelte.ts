@@ -1,9 +1,9 @@
 // Sección que se ve en el panel principal. El menú lateral la cambia.
-import type { Lugar, Vista } from "$lib/biblioteca";
-import type { Posicion } from "$lib/carpetas/carpetas";
-import { limpiarBusqueda } from "$lib/busqueda/busqueda.svelte";
-import { subtituloLugar } from "$lib/explorar/explorar";
-import { limpiarSeleccion } from "$lib/seleccion/seleccion.svelte";
+import type { Lugar, Vista } from "#lib/biblioteca.ts";
+import type { Posicion } from "#lib/carpetas/carpetas.ts";
+import { limpiarBusqueda } from "#lib/busqueda/busqueda.svelte.ts";
+import { subtituloLugar } from "#lib/explorar/explorar.ts";
+import { limpiarSeleccion } from "#lib/seleccion/seleccion.svelte.ts";
 
 export type Seccion =
   | "fotos"

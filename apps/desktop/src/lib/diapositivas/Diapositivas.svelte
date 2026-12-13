@@ -5,16 +5,16 @@
   import { onDestroy, onMount } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { fade } from "svelte/transition";
-  import { detalles, type Diapositiva } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { nombreDe } from "$lib/copiar/copiar";
-  import { fotoUrl } from "$lib/media";
-  import { mostrarAviso } from "$lib/seleccion/acciones.svelte";
+  import { detalles, type Diapositiva } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { nombreDe } from "#lib/copiar/copiar.ts";
+  import { fotoUrl } from "#lib/media.ts";
+  import { mostrarAviso } from "#lib/seleccion/acciones.svelte.ts";
   import {
     entrarEnPantallaCompleta,
     esTeclaPantallaCompleta,
     salirDePantallaCompleta,
-  } from "$lib/ajustes/pantalla";
+  } from "#lib/ajustes/pantalla.ts";
   import { leerAjustes, Pase, VELOCIDADES } from "./estado.svelte";
 
   let {

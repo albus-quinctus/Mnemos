@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icono from "$lib/componentes/Icono.svelte";
+  import Icono from "#lib/componentes/Icono.svelte";
   import { borrarFiltros, busqueda, cargarOpciones, ponerFiltros } from "./busqueda.svelte";
   import { pastillas, quitar } from "./filtros";
 

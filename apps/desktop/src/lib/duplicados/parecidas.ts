@@ -1,9 +1,9 @@
 // Pestaña «Parecidas» de Duplicados (spec 027): tipos, comandos de Tauri y
 // textos. Reflejan los comandos `parecidas_*` del núcleo.
 import { invoke } from "@tauri-apps/api/core";
-import type { FotoCuadricula } from "$lib/biblioteca";
-import { textoFotos } from "$lib/pilas/pilas";
-import { tamano } from "$lib/visor/formato";
+import type { FotoCuadricula } from "#lib/biblioteca.ts";
+import { textoFotos } from "#lib/pilas/pilas.ts";
+import { tamano } from "#lib/visor/formato.ts";
 import { separarRuta } from "./duplicados";
 
 export interface EventoParecidas {

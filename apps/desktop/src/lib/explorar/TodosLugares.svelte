@@ -1,9 +1,9 @@
 <script lang="ts">
   // «Todos los lugares» (spec 026): los lugares agrupados por país, con la
   // cabecera «Explorar» para volver, como una colección abierta.
-  import { lugares, type TarjetaLugar } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { abrirLugar, irA } from "$lib/navegacion.svelte";
+  import { lugares, type TarjetaLugar } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { abrirLugar, irA } from "#lib/navegacion.svelte.ts";
   import { agruparPorPais, textoLugares } from "./explorar";
   import TarjetaLugarVista from "./TarjetaLugar.svelte";
 

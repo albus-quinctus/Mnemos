@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icono from "$lib/componentes/Icono.svelte";
+  import Icono from "#lib/componentes/Icono.svelte";
 
   // Lista desplegable del panel de filtros: «Cualquiera» y las opciones con su
   // número de fotos; con más de 10, un buscador.

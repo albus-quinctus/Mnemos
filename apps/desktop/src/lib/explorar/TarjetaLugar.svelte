@@ -1,10 +1,10 @@
 <script lang="ts">
   // Tarjeta cuadrada de un lugar (spec 026), igual que las de Colecciones:
   // portada, nombre de la ciudad y «Asturias, España · 128» en gris.
-  import type { TarjetaLugar } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { miniaturaUrl } from "$lib/media";
-  import { duracion } from "$lib/visor/formato";
+  import type { TarjetaLugar } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { miniaturaUrl } from "#lib/media.ts";
+  import { duracion } from "#lib/visor/formato.ts";
   import { detalleTarjetaLugar } from "./explorar";
 
   let { tarjeta, onAbrir }: { tarjeta: TarjetaLugar; onAbrir: (t: TarjetaLugar) => void } = $props();

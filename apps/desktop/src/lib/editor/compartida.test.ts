@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { CopiaDuplicada } from "$lib/biblioteca";
+import type { CopiaDuplicada } from "#lib/biblioteca.ts";
 import { botonAplicar, lineaCompartida, rutasAviso, tituloAviso } from "./compartida";
 
 function copia(id: number, rel_path: string, exists = true): CopiaDuplicada {

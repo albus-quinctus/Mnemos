@@ -4,13 +4,13 @@
   // decidir a ojo. No borra nada sola: la papelera y las pilas son las de
   // siempre, con su aviso y «Deshacer».
   import { listen } from "@tauri-apps/api/event";
-  import { apilar, deshacerPila, enviarAPapelera, deshacerMovidas } from "$lib/biblioteca";
-  import { cambios } from "$lib/cambios.svelte";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { miniaturaUrl } from "$lib/media";
-  import { fotosTexto, terminar } from "$lib/seleccion/acciones.svelte";
-  import { nombreDia } from "$lib/cuadricula/disposicion";
-  import Visor from "$lib/visor/Visor.svelte";
+  import { apilar, deshacerPila, enviarAPapelera, deshacerMovidas } from "#lib/biblioteca.ts";
+  import { cambios } from "#lib/cambios.svelte.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { miniaturaUrl } from "#lib/media.ts";
+  import { fotosTexto, terminar } from "#lib/seleccion/acciones.svelte.ts";
+  import { nombreDia } from "#lib/cuadricula/disposicion.ts";
+  import Visor from "#lib/visor/Visor.svelte";
   import { separarRuta } from "./duplicados";
   import {
     type CursorParecidas,

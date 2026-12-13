@@ -2,12 +2,12 @@
   // Vista Carpetas (spec 028): pestañas Biblioteca y Origen, migas, las
   // subcarpetas como tarjetas y debajo la cuadrícula de las fotos que están
   // directamente en la carpeta abierta. Solo lee: no crea ni mueve carpetas.
-  import type { NodoCarpeta, TipoCarpeta } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import Cuadricula from "$lib/cuadricula/Cuadricula.svelte";
-  import BotonDiapositivas from "$lib/diapositivas/BotonDiapositivas.svelte";
-  import { miniaturaUrl } from "$lib/media";
-  import { abrirCarpeta, navegacion } from "$lib/navegacion.svelte";
+  import type { NodoCarpeta, TipoCarpeta } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import Cuadricula from "#lib/cuadricula/Cuadricula.svelte";
+  import BotonDiapositivas from "#lib/diapositivas/BotonDiapositivas.svelte";
+  import { miniaturaUrl } from "#lib/media.ts";
+  import { abrirCarpeta, navegacion } from "#lib/navegacion.svelte.ts";
   import {
     cadena,
     detalleTarjeta,

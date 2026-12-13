@@ -1,13 +1,13 @@
 <script lang="ts">
   // Sustituye a la barra superior mientras hay selección (spec 006).
-  import Icono from "$lib/componentes/Icono.svelte";
-  import MenuAnadirAlbum from "$lib/albumes/MenuAnadirAlbum.svelte";
-  import MenuEtiquetar from "$lib/etiquetas/MenuEtiquetar.svelte";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import MenuAnadirAlbum from "#lib/albumes/MenuAnadirAlbum.svelte";
+  import MenuEtiquetar from "#lib/etiquetas/MenuEtiquetar.svelte";
   import {
     etiquetaAbierta,
     nombreEtiquetaAbierta,
     quitarSeleccionDeEtiqueta,
-  } from "$lib/etiquetas/acciones.svelte";
+  } from "#lib/etiquetas/acciones.svelte.ts";
   import { limpiarSeleccion, seleccion } from "./seleccion.svelte";
   import {
     albumAbierto,
@@ -26,16 +26,16 @@
     restaurarSeleccion,
     todasFavoritas,
   } from "./acciones.svelte";
-  import { borrado, pedirEliminar } from "$lib/papelera/papelera.svelte";
-  import { usarSeleccionComoPortada } from "$lib/pilas/acciones.svelte";
-  import { pilaDeLaSeleccion } from "$lib/pilas/alcance";
-  import type { TamanoExportacion } from "$lib/biblioteca";
+  import { borrado, pedirEliminar } from "#lib/papelera/papelera.svelte.ts";
+  import { usarSeleccionComoPortada } from "#lib/pilas/acciones.svelte.ts";
+  import { pilaDeLaSeleccion } from "#lib/pilas/alcance.ts";
+  import type { TamanoExportacion } from "#lib/biblioteca.ts";
   import {
     descargarSeleccion,
     enCurso,
     exportarVarias,
-  } from "$lib/exportacion/exportacion.svelte";
-  import { algunaConMovimiento, exportarMovimiento } from "$lib/movimiento/movimiento.svelte";
+  } from "#lib/exportacion/exportacion.svelte.ts";
+  import { algunaConMovimiento, exportarMovimiento } from "#lib/movimiento/movimiento.svelte.ts";
 
   const cuantas = $derived(seleccion.ids.size);
   // Pilas (spec 023): cuántas fotos hay de verdad tras las tarjetas elegidas.

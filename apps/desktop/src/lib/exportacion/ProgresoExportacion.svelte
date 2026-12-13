@@ -1,6 +1,6 @@
 <script lang="ts">
   // Progreso y resumen de una exportación de varias fotos (spec 017).
-  import { mostrarEnCarpeta } from "$lib/biblioteca";
+  import { mostrarEnCarpeta } from "#lib/biblioteca.ts";
   import { cancelarExportacion, cerrarExportacion, exportacion } from "./exportacion.svelte";
 
   const evento = $derived(exportacion.actual);
