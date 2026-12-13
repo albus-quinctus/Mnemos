@@ -10,7 +10,7 @@ Biblioteca fotográfica personal, portátil y multiplataforma. Organiza, busca y
 
 ## Desarrollo
 
-Requisitos: Rust estable, Node 22, pnpm 10 y las [dependencias de sistema de Tauri](https://v2.tauri.app/start/prerequisites/).
+Requisitos: Rust estable (1.94 o posterior), Node 22, pnpm 10 y las [dependencias de sistema de Tauri](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
 cd apps/desktop
