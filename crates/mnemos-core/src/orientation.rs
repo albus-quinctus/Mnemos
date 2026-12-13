@@ -349,15 +349,30 @@ mod tests {
     #[test]
     fn sin_la_biblioteca_no_se_marca_como_hecha() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("Biblioteca");
+        let carpeta = dir.path().join("Biblioteca");
+        fs::create_dir(&carpeta).unwrap();
+        // En Windows no se puede mover una carpeta con la base abierta. Allí
+        // la biblioteca se abre por un enlace simbólico y el disco se
+        // «desconecta» quitando el enlace.
+        #[cfg(windows)]
+        let root = {
+            let root = dir.path().join("enlace");
+            std::os::windows::fs::symlink_dir(&carpeta, &root)
+                .expect("crear un enlace simbólico (modo de desarrollador o administrador)");
+            root
+        };
+        #[cfg(not(windows))]
+        let root = carpeta;
         let mut lib = Library::create(&root).unwrap();
         write_damaged_jpeg(&root.join("Originales/roto.jpg"), 10);
         lib.index().unwrap();
         as_before(&lib);
         // Como un disco que se desconecta: la conexión sigue abierta, pero
         // los archivos ya no están.
-        let moved = dir.path().join("otra");
-        fs::rename(&root, &moved).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(&root).unwrap();
+        #[cfg(not(windows))]
+        fs::rename(&root, dir.path().join("otra")).unwrap();
 
         assert!(lib.reread_orientations().is_err());
         assert!(!lib.orientation_reread_done().unwrap());
