@@ -91,11 +91,12 @@ pub fn export(
     match size {
         ExportSize::Original => {
             // Por trozos, sin cargar el archivo en memoria: un vídeo puede
-            // ocupar varios GB (spec 019).
+            // ocupar varios GB (spec 019). Solo un archivo normal: un original
+            // cambiado por un FIFO o un enlace da un error de lectura.
             let hash = hash_file(&src)?;
             let modified = fs::metadata(&src)?.modified()?;
             write_new(dest_dir, name, |out| {
-                io::copy(&mut File::open(&src)?, out)?;
+                io::copy(&mut mnemos_imaging::open_regular(&src)?, out)?;
                 out.set_modified(modified)?;
                 Ok(())
             })
@@ -151,7 +152,7 @@ pub fn export_motion(
             if !src.is_file() {
                 return Err(Error::OriginalMissing(media.rel_path.to_string()));
             }
-            let mut file = File::open(&src)?;
+            let mut file = mnemos_imaging::open_regular(&src)?;
             let len = file.metadata()?.len();
             if offset.checked_add(length).is_none_or(|end| end > len) {
                 return Err(Error::CopyMismatch(src));
@@ -244,7 +245,7 @@ pub fn export_to_file(root: &Path, media: &PhotoMedia, dest_file: &Path) -> Resu
     };
     let hash = hash_file(&src)?;
     let fill = |out: &mut File| {
-        io::copy(&mut File::open(&src)?, out)?;
+        io::copy(&mut mnemos_imaging::open_regular(&src)?, out)?;
         out.set_modified(modified)?;
         Ok(())
     };

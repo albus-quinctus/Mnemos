@@ -230,8 +230,12 @@ fn guardar_diapositivas(
 }
 
 /// Arranca la cola de miniaturas y le pasa en segundo plano las que faltan:
-/// buscarlas obliga a mirar el disco foto a foto. Con el registro de tiempos
-/// (spec 030), el mismo hilo se queda después contando las que se hacen.
+/// buscarlas obliga a mirar el disco foto a foto. Antes, una sola vez por
+/// biblioteca, se relee el EXIF de las fotos con un EXIF dañado (decisión
+/// 010); si alguna recibe coordenadas, se procesa la cola de lugares. Con el
+/// registro de tiempos (spec 030), el mismo hilo se queda después contando las
+/// que se hacen; el tiempo de buscarlas incluye esa relectura la vez que se
+/// hace.
 fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Result<(), String> {
     let emitter = app.clone();
     let recuento = tiempos::Recuento::nuevo().map(Arc::new);
@@ -246,12 +250,20 @@ fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Re
     .map_err(|e| e.to_string())?;
     *lock(&miniaturas.0) = Some(Arc::clone(&queue));
     let root = root.to_owned();
+    let app = app.clone();
     std::thread::spawn(move || {
         let reloj = tiempos::empezar();
-        match Library::open(&root).and_then(|lib| lib.pending_thumbnails()) {
-            Ok(jobs) => {
+        match metadatos::exif_y_miniaturas(&root) {
+            Ok((informe, jobs)) => {
                 tiempos::por_hacer(reloj, jobs.len());
                 queue.push(jobs);
+                metadatos::avisar(&app, informe.updated);
+                let abierta = lock(&app.state::<OpenLibrary>().0)
+                    .as_ref()
+                    .is_some_and(|lib| lib.root() == root);
+                if informe.located > 0 && abierta {
+                    lugares::procesar_lugares(&app, &root);
+                }
             }
             Err(e) => eprintln!("no se pudieron buscar las miniaturas que faltan: {e}"),
         }

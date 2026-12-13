@@ -255,6 +255,21 @@ fn write_thumbnail(root: &Path, dest: &Path, content_hash: &str, jpeg: &[u8]) ->
     Ok(())
 }
 
+/// Borra la miniatura del original de esta huella (caché de `.mnemos/`), por
+/// ejemplo porque se hizo con otra orientación. No hacer nada si no está o si
+/// la huella no es válida; la cola la vuelve a generar como cualquier otra
+/// que falte.
+pub(crate) fn remove_thumbnail(root: &Path, content_hash: &str) -> io::Result<()> {
+    let Some(rel) = thumbnail_rel_path(content_hash) else {
+        return Ok(());
+    };
+    let thumb = root.join(rel);
+    match fs::remove_file(&thumb) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
+}
+
 /// Mayor miniatura de vídeo que se acepta, en bytes.
 const MAX_VIDEO_THUMBNAIL: usize = 2 << 20;
 
@@ -957,5 +972,23 @@ mod tests {
         assert!(!dir.path().join(THUMBNAILS_DIR).exists());
         let tmp = dir.path().join(".mnemos/tmp");
         assert_eq!(fs::read_dir(tmp).map(|d| d.count()).unwrap_or(0), 0);
+    }
+
+    /// Un original cambiado por un FIFO tras indexarlo no deja la miniatura
+    /// esperando: falla como un archivo ilegible.
+    #[cfg(unix)]
+    #[test]
+    fn un_original_cambiado_por_un_fifo_no_bloquea_la_miniatura() {
+        use crate::takeout::tests::{mkfifo, sin_bloquearse};
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("Originales/x.png");
+        fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+        if mkfifo(&fifo).is_none() {
+            eprintln!("sin mkfifo: se salta la prueba");
+            return;
+        }
+        let root = dir.path().to_owned();
+        let hecho = sin_bloquearse(move || make_thumbnail(&root, &job(1, &"ab".repeat(32))));
+        assert!(hecho.is_err());
     }
 }
