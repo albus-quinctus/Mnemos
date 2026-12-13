@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CarpetaOrigen, NodoCarpeta } from "$lib/biblioteca";
+import type { CarpetaOrigen, NodoCarpeta } from "#lib/biblioteca.ts";
 import {
   cadena,
   detalleTarjeta,

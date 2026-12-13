@@ -2,12 +2,12 @@
   // Pantalla Explorar (spec 021): Recuerdos de esta semana en otros años,
   // colecciones automáticas y las etiquetas con más fotos. Cada tarjeta abre
   // sus fotos en la cuadrícula de siempre.
-  import type { Recuerdo, TarjetaColeccion } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { miniaturaUrl } from "$lib/media";
-  import { abrirEnExplorar, abrirEtiqueta, abrirLugar, abrirTodosLosLugares, irA } from "$lib/navegacion.svelte";
-  import { textoEtiquetas, textoFotos } from "$lib/etiquetas/etiquetas";
-  import { duracion } from "$lib/visor/formato";
+  import type { Recuerdo, TarjetaColeccion } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { miniaturaUrl } from "#lib/media.ts";
+  import { abrirEnExplorar, abrirEtiqueta, abrirLugar, abrirTodosLosLugares, irA } from "#lib/navegacion.svelte.ts";
+  import { textoEtiquetas, textoFotos } from "#lib/etiquetas/etiquetas.ts";
+  import { duracion } from "#lib/visor/formato.ts";
   import {
     COLECCIONES,
     avisoBuscandoLugares,

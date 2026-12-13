@@ -9,7 +9,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import { listen } from "@tauri-apps/api/event";
-import { cambios } from "$lib/cambios.svelte";
+import { cambios } from "#lib/cambios.svelte.ts";
 import { alEvento, escucharMetadatos } from "./metadatos.svelte";
 
 describe("metadatos leídos en segundo plano", () => {

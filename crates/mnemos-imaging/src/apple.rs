@@ -41,9 +41,7 @@ pub fn apple_content_id(path: &Path) -> Option<String> {
         return None;
     }
     let file = crate::open_regular(path).ok()?;
-    let exif = exif::Reader::new()
-        .read_from_container(&mut BufReader::new(file))
-        .ok()?;
+    let exif = crate::read_exif(&mut BufReader::new(file))?;
     let field = exif.get_field(exif::Tag::MakerNote, exif::In::PRIMARY)?;
     let exif::Value::Undefined(note, _) = &field.value else {
         return None;

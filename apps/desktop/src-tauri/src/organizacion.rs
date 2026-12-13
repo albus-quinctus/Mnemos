@@ -10,7 +10,7 @@ use mnemos_core::{
 use serde::Deserialize;
 use tauri::State;
 
-use crate::{OpenLibrary, with_library, with_library_mut};
+use crate::{OpenLibrary, tiempos, with_library, with_library_mut};
 
 /// Consulta de una búsqueda: solo el texto (`"playa"`) o el texto con los
 /// filtros del panel (`{"texto": "playa", "filtros": {...}}`).
@@ -72,7 +72,10 @@ pub fn vista_fotos(
     limite: u32,
     estado: State<'_, OpenLibrary>,
 ) -> Result<TimelinePage, String> {
-    with_library(&estado, |lib| lib.view_page(vista, despues, limite))
+    let reloj = tiempos::empezar();
+    let pagina = with_library(&estado, |lib| lib.view_page(vista, despues, limite))?;
+    tiempos::pagina_servida(reloj, pagina.photos.len());
+    Ok(pagina)
 }
 
 /// Añade a Favoritos (`favorito = true`) o quita. Devuelve los ids que han

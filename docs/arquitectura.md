@@ -9,7 +9,7 @@
 | Puente | `apps/desktop/src-tauri` | Comandos Tauri, permisos mínimos |
 | Núcleo | `crates/mnemos-core` | Biblioteca, base de datos, indexado, búsqueda |
 | Imagen | `crates/mnemos-imaging` | Miniaturas, EXIF, aplicación de recetas de edición |
-| CLI | `crates/mnemos-cli` | Reindexar, verificar integridad, exportar |
+| CLI | `crates/mnemos-cli` | Reindexar, verificar integridad, exportar, guardar la vista previa de un RAW (`mnemos vista-previa`) |
 
 ## Formato de la biblioteca en el disco
 ```

@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Núcleo simulado con el estado de 6 fotos: devuelve los ids que cambian.
-const estado = new Map<number, { favorite: boolean; archived: boolean; trashed?: boolean }>();
+// `archivedAt` es la fecha de archivo; `HOY`, la que pone archivar.
+const estado = new Map<
+  number,
+  { favorite: boolean; archived: boolean; archivedAt?: number | null; trashed?: boolean }
+>();
 let fallar = false;
+const HOY = 9_999;
 
 vi.mock("../biblioteca", () => ({
   marcarFavoritos: vi.fn(async (ids: number[], favorito: boolean) => {
@@ -14,11 +19,17 @@ vi.mock("../biblioteca", () => ({
   archivar: vi.fn(async (ids: number[], archivar: boolean) => {
     if (fallar) throw new Error("disco desconectado");
     const cambian = ids.filter((id) => estado.get(id)!.archived !== archivar);
-    for (const id of cambian) estado.get(id)!.archived = archivar;
+    // Como el núcleo: al desarchivar apunta la fecha que se pierde.
+    const fechas = archivar ? [] : cambian.map((id) => [id, estado.get(id)!.archivedAt]);
+    for (const id of cambian) {
+      estado.get(id)!.archived = archivar;
+      estado.get(id)!.archivedAt = archivar ? HOY : null;
+    }
     return {
       changed: cambian,
       pilas: null,
       movimiento: archivar ? "archivar" : "desarchivar",
+      fechas,
     };
   }),
   enviarAPapelera: vi.fn(async (ids: number[]) => {
@@ -32,13 +43,21 @@ vi.mock("../biblioteca", () => ({
     for (const id of cambian) estado.get(id)!.trashed = false;
     return { changed: cambian, pilas: null, movimiento: "restaurar" };
   }),
-  // Aplica el movimiento contrario a las fotos que cambiaron.
+  // Aplica el movimiento contrario a las fotos que cambiaron y, como el
+  // núcleo, devuelve las fechas de `fechas`.
   deshacerMovidas: vi.fn(
-    async (m: { changed: number[]; movimiento: string }) => {
+    async (m: { changed: number[]; movimiento: string; fechas?: [number, number][] }) => {
+      const fechas = new Map(m.fechas ?? []);
       for (const id of m.changed) {
         const e = estado.get(id)!;
-        if (m.movimiento === "archivar") e.archived = false;
-        if (m.movimiento === "desarchivar") e.archived = true;
+        if (m.movimiento === "archivar") {
+          e.archived = false;
+          e.archivedAt = null;
+        }
+        if (m.movimiento === "desarchivar") {
+          e.archived = true;
+          e.archivedAt = fechas.get(id) ?? HOY;
+        }
         if (m.movimiento === "papelera") e.trashed = false;
         if (m.movimiento === "restaurar") e.trashed = true;
       }
@@ -49,7 +68,7 @@ vi.mock("../biblioteca", () => ({
   seleccionarRango: vi.fn(),
 }));
 
-import type { FotoCuadricula } from "../biblioteca";
+import { deshacerMovidas, type FotoCuadricula } from "../biblioteca";
 import { cambios } from "../cambios.svelte";
 import {
   archivarFoto,
@@ -140,6 +159,29 @@ describe("acciones de la selección", () => {
     expect(avisos.actual?.texto).toBe("1 foto desarchivada");
   });
 
+  it("deshacer «Desarchivar» pasa al núcleo la fecha de archivo que tenía", async () => {
+    estado.set(3, { favorite: false, archived: true, archivedAt: 100 });
+    cambiarAmbito({ vista: "archivo" });
+    marcar(3);
+    await alternarArchivo();
+    expect(estado.get(3)!.archivedAt).toBeNull();
+    await deshacer();
+    expect(vi.mocked(deshacerMovidas)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ movimiento: "desarchivar", fechas: [[3, 100]] }),
+    );
+    expect(archivadas()).toEqual([3]);
+    expect(estado.get(3)!.archivedAt).toBe(100);
+  });
+
+  it("deshacer «Archivar» deja la foto sin fecha de archivo", async () => {
+    marcar(2);
+    await alternarArchivo();
+    expect(estado.get(2)!.archivedAt).toBe(HOY);
+    await deshacer();
+    expect(archivadas()).toEqual([]);
+    expect(estado.get(2)!.archivedAt).toBeNull();
+  });
+
   it("las cuadrículas recargan tras cada acción y tras deshacer", async () => {
     const antes = cambios.version;
     marcar(1);
@@ -180,6 +222,17 @@ describe("acciones de la selección", () => {
     expect(avisos.actual?.texto).toBe("1 foto archivada");
     await deshacer();
     expect(archivadas()).toEqual([]);
+  });
+
+  it("visor: deshacer «Desarchivar» devuelve la fecha de archivo que tenía", async () => {
+    estado.set(3, { favorite: false, archived: true, archivedAt: 100 });
+    expect(await archivarFoto(3, false)).toBe(true);
+    expect(avisos.actual?.texto).toBe("1 foto desarchivada");
+    await deshacer();
+    expect(vi.mocked(deshacerMovidas)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ movimiento: "desarchivar", fechas: [[3, 100]] }),
+    );
+    expect(estado.get(3)!.archivedAt).toBe(100);
   });
 
   it("visor: si el núcleo falla, no cambia nada y sale el error", async () => {

@@ -1,7 +1,7 @@
 // Textos del aviso de ediciones compartidas entre copias idénticas
 // (spec 018). Las fotos con la misma huella comparten la receta: lo que se
 // guarda como original se ve en todas.
-import type { CopiaDuplicada } from "$lib/biblioteca";
+import type { CopiaDuplicada } from "#lib/biblioteca.ts";
 
 /** Cuántas rutas enseña el diálogo antes de «y N más». */
 export const MAX_RUTAS = 3;

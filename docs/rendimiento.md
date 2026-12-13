@@ -136,6 +136,7 @@ Imagen del visor (lado mayor de 2560 px) y miniatura de una foto sintética de 2
 ## Pendiente
 - Repetir el indexado y las miniaturas desde un HDD externo con fotos reales de cámara de 12 a 24 MP. Las sintéticas son pequeñas y el disco del contenedor es rápido, así que las miniaturas reales tardarán más por foto.
 - Medir el visor dentro de la aplicación Tauri (WebView2, WKWebView, WebKitGTK) y no solo en Chromium.
+- Medir la relectura única del EXIF (orientación, fecha y cámara; decisión 010) en un HDD externo frío.
 
 ## Duplicados exactos (spec 010, 2026-11-03)
 `cargo test --release -p mnemos-core --test rendimiento duplicados -- --ignored --nocapture`. Filas insertadas directamente en la base de datos, una de cada diez con la huella repetida (1000 grupos). Mismo contenedor.
@@ -273,3 +274,67 @@ El objetivo es menos de 100 ms.
 | `search_slides` de la búsqueda «img» (8 000) | 6,2–6,4 ms |
 
 Cumple: lo más lento, el árbol de la biblioteca, se queda en 12 ms. Con carga de 2 a 2,9 las cifras fueron las mismas salvo la búsqueda, que llegó a 12,5 ms una vez.
+
+### Álbum de 10 000 fotos (spec 014, 2026-12-12)
+Prueba `anade_y_quita_10000_fotos_en_menos_de_un_segundo` de `crates/mnemos-core/src/albums.rs`: 10 000 filas en la base, sin archivos, que se añaden a la vez a un álbum vacío, se abren (meses y primera página de 500, como la interfaz) y se quitan. Contenedor de desarrollo, 4 núcleos, en modo release, tres pasadas con carga media de 0,9: `cargo test --release -p mnemos-core --lib albums::tests::anade_y_quita_10000 -- --nocapture`. El objetivo de la spec es menos de 1 s.
+
+| Paso | Tiempo |
+|---|---|
+| Añadir las 10 000 fotos (`add_to_album`, una transacción) | 47–48 ms |
+| Abrir el álbum: meses y primera página de 500 | 10–10,5 ms |
+| Quitar las 10 000 fotos (`remove_from_album`) | 40–41 ms |
+
+Cumple, con mucho margen. La prueba corre también en `cargo test` normal (en depuración) con el mismo límite de 1 s para los tres pasos.
+
+### Fotos desaparecidas: reubicar y olvidar, 10 000 fotos (spec 029, 2026-12-12)
+`rendimiento_reubicar`: 10 000 PNG pequeños de verdad en disco, indexados. Se mueven a mano 1 000 a otra carpeta y se reindexa; se mueven otras 1 000 y se comprueba desde cero; se borran 100 y se listan y olvidan. Contenedor de desarrollo (4 núcleos), en modo release y con los archivos en la caché del sistema, tres pasadas:
+
+```text
+cargo test --release -p mnemos-core --test rendimiento_reubicar -- --ignored --nocapture
+```
+
+| Paso | Tiempo |
+|---|---|
+| Indexar las 10 000 por primera vez (referencia) | 2,07–2,12 s |
+| Indexar sin cambios (referencia) | 32–37 ms |
+| Indexar con 1 000 movidas: 1 000 reubicadas, ninguna fila nueva | 111–142 ms |
+| Comprobar desde cero con 1 000 movidas: leer las 10 000 y reubicar 1 000 | 532–600 ms |
+| `missing_photos` (mira en el disco las 10 000 rutas) | 14–21 ms |
+| `forget_missing` de 100 (vuelve a mirar cada una y borra las filas) | 14–25 ms |
+
+Cumple: reubicar al indexar solo cuesta leer la huella de los archivos nuevos, igual que antes al registrarlos como fotos nuevas, y emparejar por huella es un mapa en memoria más una consulta por el índice `photos_content_hash` por pareja. Al comprobar, solo se lee la huella de los que sobran con el tamaño de alguna que falta; la vuelta entera sigue dominada por leer las 10 000 (0,83 s en la medida de la spec 022). Listar y olvidar no leen ningún archivo, solo miran si existe.
+
+### Relectura de la orientación, 10 000 fotos (decisión 010, 2026-12-12)
+`rendimiento_orientacion`: 10 000 fotos JPEG con orientación 1 en la base, en carpetas de 200, cada una con un archivo pequeño de verdad y una miniatura en `.mnemos/miniaturas/`. Una de cada 20 es copia de `tests/fixtures/exif-roto.jpg` (se corrige a 6 y se borra su miniatura), otra de cada 20 de `fecha-exif.jpg` y el resto de `foto de año 🌅.jpg` (sin EXIF). Los archivos están recién escritos y en la caché del sistema: la medida no cuenta la lectura del disco.
+
+Mismo contenedor de 4 núcleos, en modo release, tres pasadas con carga de 1,2 a 3,6:
+
+```text
+cargo test --release -p mnemos-core --test rendimiento_orientacion -- --ignored --nocapture
+```
+
+| Paso | Tiempo |
+|---|---|
+| `reread_orientations`: 10 000 leídas, 500 corregidas | 68–79 ms |
+| `reread_orientations` otra vez (ya hecha) | 0,1 ms |
+
+Ahora es la parte de la orientación de `reread_damaged_exif`; la prueba da por hecho el relleno de la fecha y la cámara (abajo) y sigue en 57–63 ms.
+
+Se hace una sola vez por biblioteca, en segundo plano al abrirla y antes de buscar las miniaturas que faltan. Abre todas las fotos con orientación 1 y lee solo su cabecera: en un HDD externo frío lo que cuenta es abrir cada archivo, así que puede tardar bastante más (sin medir; va a la lista de «Pendiente»), y mientras tanto la cola de miniaturas espera.
+
+### Relleno de la fecha y la cámara, 10 000 fotos (decisión 010, 2026-12-12)
+`rendimiento_fecha_camara`: 10 000 fotos JPEG en la base como las dejó el lector estricto (metadatos leídos, orientación 1, sin cámara), en carpetas de 200, cada una con un archivo pequeño de verdad. Una de cada 20 es un JPEG con un EXIF dañado generado en la prueba (orientación 6, fecha, cámara y GPS) y sin fecha en la base: recibe fecha, cámara y coordenadas y vuelve a la cola de lugares. Otra de cada 20 es copia de `tests/fixtures/fecha-exif.jpg` con su fecha ya en la base, y el resto de `foto de año 🌅.jpg` (sin EXIF), sin fecha. Todas se leen porque les falta la cámara. Los archivos están recién escritos y en la caché del sistema: la medida no cuenta la lectura del disco.
+
+Mismo contenedor de 4 núcleos, en modo release, seis pasadas con carga de 1,5 a 4:
+
+```text
+cargo test --release -p mnemos-core --test rendimiento_fecha_camara -- --ignored --nocapture
+```
+
+| Paso | Tiempo |
+|---|---|
+| `reread_damaged_exif`, solo el relleno (orientación ya hecha): 10 000 leídas, 500 con fecha, cámara y GPS | 86–95 ms |
+| `reread_damaged_exif`, orientación y relleno a la vez: 10 000 leídas, 500 corregidas y rellenadas | 96–102 ms |
+| `reread_damaged_exif` otra vez (ya hecha) | 0,1 ms |
+
+Las dos partes juntas cuestan casi lo mismo que una sola: cada archivo se abre y su EXIF se interpreta una vez para la orientación, la fecha y la cámara (`mnemos_imaging::exif_summary`). En un HDD externo frío lo que cuenta es abrir cada archivo, así que tardará bastante más (sin medir; está en «Pendiente»). En una biblioteca real solo se abren las fotos sin fecha, sin cámara o (si falta esa parte) con orientación 1.

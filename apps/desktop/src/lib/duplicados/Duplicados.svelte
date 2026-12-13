@@ -7,12 +7,12 @@
     type CursorDuplicados,
     type GrupoDuplicado,
     type ResumenDuplicados,
-  } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { miniaturaUrl } from "$lib/media";
-  import { fechas } from "$lib/visor/fechas.svelte";
-  import { tamano } from "$lib/visor/formato";
-  import Visor from "$lib/visor/Visor.svelte";
+  } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { miniaturaUrl } from "#lib/media.ts";
+  import { fechas } from "#lib/visor/fechas.svelte.ts";
+  import { tamano } from "#lib/visor/formato.ts";
+  import Visor from "#lib/visor/Visor.svelte";
   import Parecidas from "./Parecidas.svelte";
   import { fechaCopia, fotosDelGrupo, separarRuta, textoResumen } from "./duplicados";
 

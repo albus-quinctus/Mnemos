@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GrupoDuplicado } from "$lib/biblioteca";
+import type { GrupoDuplicado } from "#lib/biblioteca.ts";
 import { fechaCopia, fotosDelGrupo, separarRuta, textoResumen } from "./duplicados";
 
 const mediodia = (a: number, m: number, d: number) => new Date(a, m - 1, d, 12).getTime() / 1000;

@@ -1,8 +1,8 @@
 // Textos y conversiones de la vista Duplicados (spec 010).
-import type { FotoCuadricula } from "$lib/biblioteca";
-import type { CopiaDuplicada, GrupoDuplicado, ResumenDuplicados } from "$lib/biblioteca";
-import { nombreDia } from "$lib/cuadricula/disposicion";
-import { tamano } from "$lib/visor/formato";
+import type { FotoCuadricula } from "#lib/biblioteca.ts";
+import type { CopiaDuplicada, GrupoDuplicado, ResumenDuplicados } from "#lib/biblioteca.ts";
+import { nombreDia } from "#lib/cuadricula/disposicion.ts";
+import { tamano } from "#lib/visor/formato.ts";
 
 /** "Originales/2024/08/IMG.jpg" → carpeta "Originales/2024/08/" y nombre "IMG.jpg". */
 export function separarRuta(ruta: string): { carpeta: string; nombre: string } {

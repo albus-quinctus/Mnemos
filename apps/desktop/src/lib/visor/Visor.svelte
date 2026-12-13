@@ -3,7 +3,7 @@
   // instante la miniatura ampliada y la cambia por la foto completa en cuanto
   // carga. La anterior y la siguiente se precargan en memoria.
   import { open, save } from "@tauri-apps/plugin-dialog";
-  import { destino } from "$lib/exportacion/exportacion.svelte";
+  import { destino } from "#lib/exportacion/exportacion.svelte.ts";
   import { onDestroy, onMount } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import {
@@ -37,13 +37,13 @@
     type FotoCuadricula,
     type Geometria,
     type TamanoExportacion,
-  } from "$lib/biblioteca";
-  import { cargarMiembros, vecinoEnPila } from "$lib/pilas/miembros";
-  import { nombreTipo } from "$lib/pilas/pilas";
-  import { alternarTiraPila, tiraPila } from "$lib/pilas/tira.svelte";
-  import TiraPila from "$lib/pilas/TiraPila.svelte";
-  import { usarFotoComoPortada } from "$lib/pilas/acciones.svelte";
-  import Icono from "$lib/componentes/Icono.svelte";
+  } from "#lib/biblioteca.ts";
+  import { cargarMiembros, vecinoEnPila } from "#lib/pilas/miembros.ts";
+  import { nombreTipo } from "#lib/pilas/pilas.ts";
+  import { alternarTiraPila, tiraPila } from "#lib/pilas/tira.svelte.ts";
+  import TiraPila from "#lib/pilas/TiraPila.svelte";
+  import { usarFotoComoPortada } from "#lib/pilas/acciones.svelte.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
   import {
     carpetaDe,
     copiaTexto,
@@ -53,21 +53,22 @@
     mayuscula,
     nombreDe,
     unir,
-  } from "$lib/copiar/copiar";
-  import { avisarCambio } from "$lib/cambios.svelte";
-  import { lineaCompartida } from "$lib/editor/compartida";
-  import Editor from "$lib/editor/Editor.svelte";
-  import EtiquetasFoto from "$lib/etiquetas/EtiquetasFoto.svelte";
-  import { importadaEl, posicionDeOrigen, rutaOrigen } from "$lib/carpetas/carpetas";
-  import { abrirCarpeta, abrirEtiqueta, abrirLugar, abrirPila } from "$lib/navegacion.svelte";
-  import { lugarCompleto } from "$lib/explorar/explorar";
-  import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "$lib/media";
+  } from "#lib/copiar/copiar.ts";
+  import { avisarCambio } from "#lib/cambios.svelte.ts";
+  import { lineaCompartida } from "#lib/editor/compartida.ts";
+  import Editor from "#lib/editor/Editor.svelte";
+  import EtiquetasFoto from "#lib/etiquetas/EtiquetasFoto.svelte";
+  import { importadaEl, posicionDeOrigen, rutaOrigen } from "#lib/carpetas/carpetas.ts";
+  import { abrirCarpeta, abrirEtiqueta, abrirLugar, abrirPila } from "#lib/navegacion.svelte.ts";
+  import { lugarCompleto } from "#lib/explorar/explorar.ts";
+  import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "#lib/media.ts";
+  import { anotarTiempo } from "#lib/tiempos/tiempos.ts";
   import {
     exportarMovimiento,
     fuenteMovimiento,
     lineaMovimiento,
-  } from "$lib/movimiento/movimiento.svelte";
-  import { describirErrorVideo } from "$lib/miniaturas-video/generador";
+  } from "#lib/movimiento/movimiento.svelte.ts";
+  import { describirErrorVideo } from "#lib/miniaturas-video/generador.ts";
   import { accionVideo, aplicarAccion, sonido } from "./reproductor";
   import {
     archivarFoto,
@@ -76,9 +77,9 @@
     marcarFavorita,
     mostrarAviso,
     restaurarFoto,
-  } from "$lib/seleccion/acciones.svelte";
-  import { seEliminaraEl } from "$lib/papelera/fechas";
-  import { borrado } from "$lib/papelera/papelera.svelte";
+  } from "#lib/seleccion/acciones.svelte.ts";
+  import { seEliminaraEl } from "#lib/papelera/fechas.ts";
+  import { borrado } from "#lib/papelera/papelera.svelte.ts";
   import { CacheImagenes, vecinas } from "./cache";
   import {
     abrirPase,
@@ -88,7 +89,7 @@
     pedirLista,
     SIN_FOTOS,
     type OrigenPase,
-  } from "$lib/diapositivas/abrir.svelte";
+  } from "#lib/diapositivas/abrir.svelte.ts";
   import { fechas } from "./fechas.svelte";
   import {
     apertura,
@@ -396,6 +397,22 @@
     const { img, estado, aviso } = cache.obtener(foto.id);
     return { src: img.src, estado, aviso };
   });
+
+  // Registro de tiempos (spec 030): desde que se enseña una foto (al abrir el
+  // visor o al pasar a otra) hasta que se ve la imagen completa. La marca solo
+  // llega al núcleo si el registro está activo.
+  let mostrada: { id: number; desde: number } | null = null;
+  $effect.pre(() => {
+    const id = foto?.id;
+    if (id !== undefined && !esVideo && mostrada?.id !== id)
+      mostrada = { id, desde: performance.now() };
+  });
+  function alVerseNitida(id: number) {
+    if (mostrada?.id !== id) return;
+    const ms = Math.round(performance.now() - mostrada.desde);
+    mostrada = null;
+    anotarTiempo({ tipo: "visor", id, ms });
+  }
 
   // Precarga de las vecinas y, cerca del final de lo cargado, más páginas.
   $effect(() => {
@@ -1281,6 +1298,7 @@
             src={completa.src}
             alt={foto.name}
             draggable="false"
+            onload={() => alVerseNitida(foto.id)}
             onpointerdown={alApretarFoto}
             onpointerup={alSoltarFoto}
             onpointerleave={alSoltarFoto}

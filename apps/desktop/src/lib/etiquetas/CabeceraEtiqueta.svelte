@@ -3,9 +3,9 @@
   // nombre editable en el sitio, número de fotos y el menú ⋮ con «Renombrar»
   // y «Borrar». Borrar nunca borra fotos.
   import { tick } from "svelte";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import BotonDiapositivas from "$lib/diapositivas/BotonDiapositivas.svelte";
-  import { irA, navegacion } from "$lib/navegacion.svelte";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import BotonDiapositivas from "#lib/diapositivas/BotonDiapositivas.svelte";
+  import { irA, navegacion } from "#lib/navegacion.svelte.ts";
   import { MAX_NOMBRE, nombreValido, textoFotos } from "./etiquetas";
   import { buscarEtiqueta, cargarEtiquetas, pedirBorrar, renombrar } from "./estado.svelte";
 

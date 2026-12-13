@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { videoUrl } from "$lib/media";
+import { videoUrl } from "#lib/media.ts";
 
 // Miniaturas de vídeo (spec 019). El núcleo no descodifica vídeo: la interfaz
 // carga cada vídeo en un `<video>` oculto, va a un fotograma, lo pinta en un

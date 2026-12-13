@@ -15,16 +15,13 @@ export default defineConfig(() => ({
     // Its output goes to `build/`, the `frontendDist` of `src-tauri/tauri.conf.json`.
     // See: https://svelte.dev/docs/kit/single-page-apps
     // See: https://v2.tauri.app/start/frontend/sveltekit/ for more info
+    // `src/lib` is imported as `#lib/...`: a subpath import declared in the
+    // `imports` field of `package.json` (SvelteKit 3 removed `$lib`).
     sveltekit({
       preprocess: vitePreprocess(),
       adapter: adapter({
         fallback: "index.html",
       }),
-      // Keeps `$lib` (SvelteKit 3 replaces it with `#lib`); moving the imports
-      // is left for a separate change (decision 009).
-      alias: {
-        $lib: "src/lib",
-      },
     }),
   ],
 

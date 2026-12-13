@@ -11,7 +11,7 @@ Casos a cubrir: JPEG, PNG, HEIC, un RAW pequeño, EXIF roto, orientación rotada
 - `degradado.png`: PNG RGB de 16 × 16 (86 bytes), un degradado generado, solo con los trozos `IHDR`, `IDAT` e `IEND`. Comprueba tamaño, miniatura e indexado de un PNG.
 - `orientacion-6.jpg`: JPEG de 32 × 16 (680 bytes), mitad izquierda roja y derecha azul, con solo `Orientation = 6` (girar 90° a la derecha) en el EXIF. Comprueba que la orientación se lee, que se guarda el tamaño sin girar y que miniatura y visor salen en vertical con el rojo arriba.
 - `foto de año 🌅.jpg`: JPEG verde liso de 16 × 16 (633 bytes), sin EXIF. Comprueba que un nombre con espacios, tildes y emoji se lee, se indexa y se importa sin perderse y con la ruta relativa guardada tal cual en UTF-8.
-- `exif-roto.jpg`: JPEG gris de 16 × 16 (666 bytes) con un segmento APP1 `Exif` cuyo TIFF está cortado: el IFD0 anuncia tres entradas y solo trae una (`Orientation = 6`) y media. Comprueba que el EXIF dañado se descarta sin pánico (sin fecha, cámara ni orientación) y que tamaño y miniatura salen igual.
+- `exif-roto.jpg`: JPEG gris de 16 × 16 (666 bytes) con un segmento APP1 `Exif` cuyo TIFF está cortado: el IFD0 anuncia tres entradas y solo trae una (`Orientation = 6`) y media. Comprueba que de un EXIF dañado se conserva lo que llegó entero, sin pánico (decisión 010): la orientación 6, pero no la fecha ni la cámara, porque el puntero al ExifIFD está en la entrada cortada. Tamaño y miniatura salen igual, ya girada. Al exportar, la copia sale sin EXIF.
 
 Los cuatro últimos se generaron con Python y Pillow (sin metadatos aparte del JFIF que escribe Pillow y el EXIF indicado; comprobado con `exiftool -a -G1`):
 

@@ -8,9 +8,9 @@
     guardarEdicion,
     type CopiaDuplicada,
     type Geometria,
-  } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { originalUrl } from "$lib/media";
+  } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { originalUrl } from "#lib/media.ts";
   import {
     PROPORCIONES,
     alternarVertical,

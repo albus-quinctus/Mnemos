@@ -3,6 +3,11 @@
 [advisories]
 version = 2
 yanked = "deny"
+# Crates sin mantener: se miran todas, también las indirectas (decisión 006).
+# Desde cargo-deny 0.22 el valor por defecto es "workspace", que solo mira las
+# dependencias directas; se fija "all" para no depender de la versión.
+# Una excepción en `ignore` debe llevar su motivo y qué crate la arrastra.
+unmaintained = "all"
 ignore = []
 
 [licenses]

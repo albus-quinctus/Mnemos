@@ -93,6 +93,8 @@ export type Coleccion =
   | "raw"
   | "recientes"
   | "con_problemas" // dañadas o que faltan según la última comprobación (spec 022)
+  | "faltan" // filtro «Faltan» de «Con problemas» (decisión 012)
+  | "danadas" // filtro «Dañadas» de «Con problemas» (decisión 012)
   | "grandes"; // archivos de 10 MB o más, por tamaño y sin pilas (spec 028)
 
 // Filtros del panel de la búsqueda (`mnemos_core::SearchFilters`); todos son
@@ -146,8 +148,9 @@ export type Alcance = "pila" | "foto";
 
 // Lo que devuelven archivar, enviar a la Papelera y restaurar: la interfaz lo
 // guarda y lo entrega a `deshacerMovidas`. Solo `changed` es legible; `pilas`
-// y `fechas` son opacos. `fechas` solo viene al restaurar: la fecha de envío a
-// la Papelera de cada foto, para que «Deshacer» no reinicie los 30 días.
+// y `fechas` son opacos. `fechas` solo viene al restaurar o desarchivar: la
+// fecha de envío a la Papelera o de archivo de cada foto, para que «Deshacer»
+// la devuelva tal cual (y no reinicie los 30 días de la Papelera).
 export type Movimiento = "archivar" | "desarchivar" | "papelera" | "restaurar";
 
 export interface Movidas {
@@ -634,6 +637,19 @@ export interface EventoPapelera {
   fallidas: { ruta: string; motivo: string }[]; // siguen en la Papelera
   caducadas: number; // con `reloj_adelantado`
   mensaje: string | null; // con `fallido`
+}
+
+// Fotos desaparecidas (decisión 012): «Olvidar» quita sus filas de la base,
+// con sus álbumes y etiquetas, sin tocar ningún archivo. La interfaz pide
+// confirmación antes; el núcleo vuelve a mirar el disco y no olvida las que
+// tienen archivo (`kept`).
+export interface InformeOlvido {
+  forgotten: number[];
+  kept: { id: number; rel_path: string; reason: string }[];
+}
+
+export function olvidarDesaparecidas(ids: number[]): Promise<InformeOlvido> {
+  return invoke("olvidar_desaparecidas", { ids });
 }
 
 // Ajustes (spec 013): tema de la interfaz. La página lo aplica con

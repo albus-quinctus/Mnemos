@@ -1,11 +1,11 @@
 // Etiquetas sobre la selección (spec 016): el desplegable «Etiquetar» de la
 // barra y «Quitar de «X»» dentro de una etiqueta. Cada cambio va al núcleo en
 // una transacción y el aviso permite deshacerlo.
-import { ponerEtiqueta, quitarEtiqueta } from "$lib/biblioteca";
-import { avisarCambio } from "$lib/cambios.svelte";
-import { alcanceDeLaSeleccion } from "$lib/pilas/alcance";
-import { ejecutar, fotosTexto, mostrarAviso, terminar } from "$lib/seleccion/acciones.svelte";
-import { limpiarSeleccion, seleccion } from "$lib/seleccion/seleccion.svelte";
+import { ponerEtiqueta, quitarEtiqueta } from "#lib/biblioteca.ts";
+import { avisarCambio } from "#lib/cambios.svelte.ts";
+import { alcanceDeLaSeleccion } from "#lib/pilas/alcance.ts";
+import { ejecutar, fotosTexto, mostrarAviso, terminar } from "#lib/seleccion/acciones.svelte.ts";
+import { limpiarSeleccion, seleccion } from "#lib/seleccion/seleccion.svelte.ts";
 import { resumenCambios, type CambioEtiqueta } from "./etiquetas";
 import { buscarEtiqueta, cargarEtiquetas } from "./estado.svelte";
 

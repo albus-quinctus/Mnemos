@@ -339,13 +339,21 @@ mod tests {
         let inicio = std::time::Instant::now();
         assert_eq!(lib.add_to_album(a, &todas).unwrap().len(), 10_000);
         let anadir = inicio.elapsed();
+        // Abrir el álbum: meses y primera página de 500, como la interfaz.
+        let inicio = std::time::Instant::now();
+        let meses = lib.view_months(View::Album(a)).unwrap();
+        let pagina = lib.view_page(View::Album(a), None, 500).unwrap();
+        let abrir = inicio.elapsed();
+        assert_eq!(meses.iter().map(|m| m.photos).sum::<u64>(), 10_000);
+        assert_eq!(pagina.photos.len(), 500);
         let inicio = std::time::Instant::now();
         assert_eq!(lib.remove_from_album(a, &todas).unwrap().len(), 10_000);
         let quitar = inicio.elapsed();
+        eprintln!("álbum de 10 000 fotos: añadir {anadir:?}, abrir {abrir:?}, quitar {quitar:?}");
         // Holgado para el modo de depuración; en release es mucho menos.
         assert!(
-            anadir.max(quitar) < std::time::Duration::from_secs(1),
-            "{anadir:?} {quitar:?}"
+            anadir.max(abrir).max(quitar) < std::time::Duration::from_secs(1),
+            "{anadir:?} {abrir:?} {quitar:?}"
         );
     }
 

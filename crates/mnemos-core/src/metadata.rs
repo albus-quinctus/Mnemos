@@ -428,4 +428,152 @@ pub(crate) mod tests {
             .collect();
         assert!(copied.is_empty());
     }
+
+    /// Lo que escribe Lightroom Classic al guardar los metadatos en un JPEG:
+    /// la valoración como atributo y todo en un solo `rdf:Description`.
+    const LIGHTROOM: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0-c000 1.000000, 0000/00/00-00:00:00">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:lr="http://ns.adobe.com/lightroom/1.0/"
+   xmp:Rating="4">
+   <dc:subject>
+    <rdf:Bag>
+     <rdf:li>Montaña</rdf:li>
+     <rdf:li>Picos de Europa</rdf:li>
+    </rdf:Bag>
+   </dc:subject>
+   <lr:hierarchicalSubject>
+    <rdf:Bag>
+     <rdf:li>Lugares|Picos de Europa</rdf:li>
+    </rdf:Bag>
+   </lr:hierarchicalSubject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"#;
+
+    /// Lo que escribe darktable en una exportación o en su `.xmp`: otros
+    /// prefijos y la valoración como elemento.
+    const DARKTABLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 4.4.0-Exiv2">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:darktable="http://darktable.sf.net/"
+    xmlns:d="http://purl.org/dc/elements/1.1/"
+   darktable:xmp_version="5">
+   <xmp:Rating>4</xmp:Rating>
+   <d:subject>
+    <rdf:Seq>
+     <rdf:li>Gatos</rdf:li>
+     <rdf:li>Nieve</rdf:li>
+    </rdf:Seq>
+   </d:subject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+
+    /// Lo que escriben el Explorador y Fotos de Windows al poner estrellas y
+    /// etiquetas: un `rdf:Description` por espacio de nombres con el mismo
+    /// `rdf:about`, la valoración también en porcentaje
+    /// (`MicrosoftPhoto:Rating`), las etiquetas repetidas en
+    /// `MicrosoftPhoto:LastKeywordXMP`, `xmlns:rdf` declarado otra vez en cada
+    /// `rdf:Bag`, comillas simples en `xpacket` con el BOM dentro y relleno de
+    /// espacios al final.
+    fn windows() -> String {
+        const ABOUT: &str = "uuid:faf5bdd5-ba3d-11da-ad31-d33d75182f1b";
+        const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+        format!(
+            "<?xpacket begin='\u{FEFF}' id='W5M0MpCehiHzreSzNTczkc9d'?>\
+<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\">\
+<rdf:Description rdf:about=\"{ABOUT}\" xmlns:MicrosoftPhoto=\"http://ns.microsoft.com/photo/1.0/\">\
+<MicrosoftPhoto:Rating>75</MicrosoftPhoto:Rating></rdf:Description>\
+<rdf:Description rdf:about=\"{ABOUT}\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">\
+<xmp:Rating>4</xmp:Rating></rdf:Description>\
+<rdf:Description rdf:about=\"{ABOUT}\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+<dc:subject><rdf:Bag xmlns:rdf=\"{RDF}\"><rdf:li>Vacaciones</rdf:li><rdf:li>Playa</rdf:li></rdf:Bag></dc:subject>\
+<dc:title><rdf:Alt xmlns:rdf=\"{RDF}\"><rdf:li xml:lang=\"x-default\">Título de Windows</rdf:li></rdf:Alt></dc:title>\
+</rdf:Description>\
+<rdf:Description rdf:about=\"{ABOUT}\" xmlns:MicrosoftPhoto=\"http://ns.microsoft.com/photo/1.0/\">\
+<MicrosoftPhoto:LastKeywordXMP><rdf:Bag xmlns:rdf=\"{RDF}\"><rdf:li>Vacaciones</rdf:li><rdf:li>Playa</rdf:li></rdf:Bag></MicrosoftPhoto:LastKeywordXMP>\
+</rdf:Description></rdf:RDF></x:xmpmeta>{relleno}<?xpacket end='w'?>",
+            relleno = " ".repeat(2048)
+        )
+    }
+
+    /// JPEG de 8 × 8 de un color, con `paquete` en un APP1 de XMP justo
+    /// después del SOI.
+    fn write_jpeg_with_xmp(path: &Path, color: u8, paquete: Option<&str>) {
+        let mut jpeg = Vec::new();
+        image::RgbImage::from_pixel(8, 8, image::Rgb([color, 90, 200]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut jpeg),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        if let Some(paquete) = paquete {
+            let mut seg = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+            seg.extend(paquete.as_bytes());
+            let mut app1 = vec![0xFF, 0xE1];
+            app1.extend(((seg.len() + 2) as u16).to_be_bytes());
+            app1.extend(seg);
+            jpeg.splice(2..2, app1);
+        }
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, jpeg).unwrap();
+    }
+
+    /// Etiquetas de la foto importada cuyo `rel_path` acaba en `name`.
+    fn tags_of(lib: &Library, name: &str) -> Vec<String> {
+        let id: i64 = lib
+            .conn
+            .query_row(
+                "SELECT id FROM photos WHERE rel_path LIKE '%/' || ?1",
+                [name],
+                |r| r.get(0),
+            )
+            .unwrap_or_else(|_| panic!("falta {name}"));
+        let mut names = tag_names(lib, id);
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn importar_lee_las_palabras_clave_de_lightroom_darktable_y_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::create(&dir.path().join("Biblioteca")).unwrap();
+        let src = dir.path().join("Camara");
+        write_jpeg_with_xmp(&src.join("lightroom.jpg"), 10, Some(LIGHTROOM));
+        write_jpeg_with_xmp(&src.join("darktable.jpg"), 60, Some(DARKTABLE));
+        // darktable deja además su `.xmp` junto al original sin tocarlo.
+        write_jpeg_with_xmp(&src.join("suelto.jpg"), 110, None);
+        fs::write(src.join("suelto.jpg.xmp"), DARKTABLE).unwrap();
+        write_jpeg_with_xmp(&src.join("windows.jpg"), 160, Some(&windows()));
+        let report = lib.import_from(&src).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.copied, 4);
+
+        assert_eq!(
+            tags_of(&lib, "lightroom.jpg"),
+            ["Montaña", "Picos de Europa"]
+        );
+        assert_eq!(tags_of(&lib, "darktable.jpg"), ["Gatos", "Nieve"]);
+        assert_eq!(tags_of(&lib, "suelto.jpg"), ["Gatos", "Nieve"]);
+        // Ni repetidas por `LastKeywordXMP` ni el título como etiqueta.
+        assert_eq!(tags_of(&lib, "windows.jpg"), ["Playa", "Vacaciones"]);
+        assert_eq!(description_of(&lib, "windows.jpg"), "");
+        assert_eq!(found(&lib, "vacaciones").len(), 1);
+        // Las estrellas se quitaron (nota del 6 dic en la spec 024): la
+        // valoración del XMP no se guarda.
+        let rated: i64 = lib
+            .conn
+            .query_row("SELECT count(*) FROM photos WHERE rating <> 0", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(rated, 0);
+    }
 }

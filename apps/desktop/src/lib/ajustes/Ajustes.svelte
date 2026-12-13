@@ -37,6 +37,7 @@
     textoAvance,
     textoLeido,
     textoRestante,
+    textoReubicadas,
   } from "./comprobar";
   import { numero } from "./copias";
   import { CREDITO_LUGARES } from "../explorar/explorar";
@@ -287,6 +288,10 @@
               <Icono nombre="marca" tamano={18} />
               Todo bien · {numero(ultima.total)} fotos y vídeos · {momento(ultima.fin ?? 0)}
             </p>
+          {/if}
+          {#if textoReubicadas(comprobacion.reubicadas)}
+            <!-- Decisión 012: las que faltaban y estaban en otra ruta. -->
+            <p class="pista">{textoReubicadas(comprobacion.reubicadas)}</p>
           {/if}
           {#if ultima.sobran.length > 0}
             <details class="sobran">

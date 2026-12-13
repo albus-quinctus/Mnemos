@@ -6,8 +6,8 @@ import {
   explorar as pedirExplorar,
   type Explorar,
   type EventoTrabajos,
-} from "$lib/biblioteca";
-import { avisarCambio } from "$lib/cambios.svelte";
+} from "#lib/biblioteca.ts";
+import { avisarCambio } from "#lib/cambios.svelte.ts";
 
 export const estadoExplorar = $state({
   datos: null as Explorar | null,

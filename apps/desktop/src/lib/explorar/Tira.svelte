@@ -2,7 +2,7 @@
   // Fila de Explorar: tarjetas en horizontal que se desplazan con la rueda,
   // el panel táctil o las flechas de los lados (spec 021).
   import type { Snippet } from "svelte";
-  import Icono from "$lib/componentes/Icono.svelte";
+  import Icono from "#lib/componentes/Icono.svelte";
 
   let {
     titulo,

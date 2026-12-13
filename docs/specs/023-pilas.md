@@ -282,25 +282,25 @@ CREATE INDEX photos_stack ON photos (stack_id) WHERE stack_id IS NOT NULL;
   UTF-8 (regla 2); la interfaz solo maneja ids.
 
 ## Criterios de aceptación
-- [ ] Importar `IMG_0001.CR2` + `IMG_0001.JPG`, una foto de Takeout con su
+- [x] Importar `IMG_0001.CR2` + `IMG_0001.JPG`, una foto de Takeout con su
       `-editado`, una ráfaga `BURST…_COVER` y 3 fotos seguidas de la misma
       cámara en el mismo segundo crea cuatro pilas con la portada correcta
       (pruebas en el núcleo con `tests/fixtures/`).
-- [ ] Dos `IMG_0001` de cámaras distintas con fechas lejanas no se apilan.
-- [ ] Desapilar y volver a importar o reindexar no vuelve a apilar.
-- [ ] Una biblioteca existente se agrupa al abrirla o con `mnemos index`, y
+- [x] Dos `IMG_0001` de cámaras distintas con fechas lejanas no se apilan.
+- [x] Desapilar y volver a importar o reindexar no vuelve a apilar.
+- [x] Una biblioteca existente se agrupa al abrirla o con `mnemos index`, y
       una segunda vez no cambia nada.
-- [ ] Fotos, Archivo y Papelera enseñan una tarjeta por pila; Favoritos,
+- [x] Fotos, Archivo y Papelera enseñan una tarjeta por pila; Favoritos,
       álbumes, etiquetas, Explorar y la búsqueda enseñan la pila si alguna
       foto cumple (pruebas en el núcleo).
-- [ ] Cada acción de la tabla, fuera y dentro de la pila, hace lo que dice, y
+- [x] Cada acción de la tabla, fuera y dentro de la pila, hace lo que dice, y
       «Deshacer» deja fotos y pilas como estaban (pruebas en el núcleo).
-- [ ] Las invariantes (`stack_hidden`, portada dentro de la pila, ninguna
+- [x] Las invariantes (`stack_hidden`, portada dentro de la pila, ninguna
       pila de una foto, mismo sitio para todas las fotos) se cumplen tras
       cada operación (prueba automática).
-- [ ] Rendimiento con 10 000 fotos en `docs/rendimiento.md`.
+- [x] Rendimiento con 10 000 fotos en `docs/rendimiento.md`.
 - [ ] Paulo aprueba las capturas del diseño antes de programar la interfaz.
-- [ ] Los originales no se modifican, mueven ni renombran al apilar,
+- [x] Los originales no se modifican, mueven ni renombran al apilar,
       desapilar, cambiar la portada ni con la agrupación automática (prueba
       automática en `crates/mnemos-core/tests/originales_intactos.rs`).
 

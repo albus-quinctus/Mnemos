@@ -1,7 +1,7 @@
 // Estado de la vista Carpetas (spec 028): el árbol de cada pestaña. Se pide
 // entero al abrir la pestaña y otra vez cuando cambian las fotos.
-import { arbolCarpetas, type NodoCarpeta, type TipoCarpeta, type Vista } from "$lib/biblioteca";
-import { navegacion } from "$lib/navegacion.svelte";
+import { arbolCarpetas, type NodoCarpeta, type TipoCarpeta, type Vista } from "#lib/biblioteca.ts";
+import { navegacion } from "#lib/navegacion.svelte.ts";
 import { cadena, vistaCarpeta } from "./carpetas";
 
 export const estadoCarpetas = $state({

@@ -22,6 +22,8 @@ export interface EventoComprobacion {
   bytes_total: number;
   segundos_restantes: number | null;
   resumen: Resumen | null;
+  /** Con `terminada`: las que faltaban y se han reubicado (decisión 012). */
+  reubicadas: number;
   mensaje: string | null;
 }
 
@@ -69,6 +71,17 @@ export function textoProblemas(r: Pick<Resumen, "danadas" | "faltan" | "sobran">
     partes.push(r.sobran.length === 1 ? "1 sobra" : `${numero(r.sobran.length)} sobran`);
   }
   return partes.length > 0 ? partes.join(" · ") : null;
+}
+
+/**
+ * Tras una vuelta que ha reubicado fotos que faltaban: «2 fotos reubicadas:
+ * estaban en otra carpeta de Originales/», o `null` si no hay ninguna.
+ */
+export function textoReubicadas(n: number): string | null {
+  if (n <= 0) return null;
+  return n === 1
+    ? "1 foto reubicada: estaba en otra carpeta de Originales/"
+    : `${numero(n)} fotos reubicadas: estaban en otra carpeta de Originales/`;
 }
 
 /** Hay algo que ver en la cuadrícula: dañadas o que faltan (las que sobran no están en ella). */

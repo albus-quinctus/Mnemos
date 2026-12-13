@@ -1,6 +1,6 @@
 // Funciones puras del panel de filtros (spec 024): sin estado ni interfaz.
 
-import type { Filtros, OpcionesFiltros } from "$lib/biblioteca";
+import type { Filtros, OpcionesFiltros } from "#lib/biblioteca.ts";
 
 export const TIPOS = [
   { valor: null, texto: "Todo" },

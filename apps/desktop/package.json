@@ -3,6 +3,9 @@
   "version": "0.0.1",
   "description": "Aplicación de escritorio de MNEMOS",
   "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",

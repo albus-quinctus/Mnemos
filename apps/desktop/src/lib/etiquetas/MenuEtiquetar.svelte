@@ -4,11 +4,11 @@
   // seleccionadas la tienen, con guion si solo algunas. Cada clic se guarda al
   // momento; al cerrar sale el aviso con «Deshacer».
   import { tick } from "svelte";
-  import { crearEtiqueta, ponerEtiqueta, quitarEtiqueta, usoEtiquetas } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import { alcanceDeLaSeleccion } from "$lib/pilas/alcance";
-  import { avisos, mostrarAviso } from "$lib/seleccion/acciones.svelte";
-  import { seleccion } from "$lib/seleccion/seleccion.svelte";
+  import { crearEtiqueta, ponerEtiqueta, quitarEtiqueta, usoEtiquetas } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import { alcanceDeLaSeleccion } from "#lib/pilas/alcance.ts";
+  import { avisos, mostrarAviso } from "#lib/seleccion/acciones.svelte.ts";
+  import { seleccion } from "#lib/seleccion/seleccion.svelte.ts";
   import { terminarEtiquetado } from "./acciones.svelte";
   import {
     casilla,

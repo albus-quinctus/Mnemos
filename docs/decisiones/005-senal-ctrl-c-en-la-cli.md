@@ -1,7 +1,7 @@
 # 005 · Atender `Ctrl+C` en la línea de órdenes
 
 - Fecha: 2026-12-08
-- Estado: propuesta
+- Estado: aceptada (9 dic 2026)
 
 ## Contexto
 La spec 022 dice que en `mnemos verificar` «`Ctrl+C` cancela y deja lo hecho guardado». Hoy la CLI no instala ningún manejador: el `cancel` (`AtomicBool`) que recibe `Library::verify` nunca se activa, y `Ctrl+C` mata el proceso. No se pierde nada, porque la vuelta se guarda foto a foto y se retoma al relanzar, pero la salida no es limpia: no se ve el resumen parcial ni el aviso «Comprobación detenida. Vuelve a lanzar la orden para continuar.», y la línea de progreso queda a medias.
@@ -39,4 +39,11 @@ Se propone **`signal-hook`** (0.4, `default-features = false`) solo en `crates/m
 - Dos crates nuevas en la CLI (`signal-hook`, `signal-hook-registry`), ninguna en el núcleo ni en la aplicación. El `unsafe` de manejo de señales queda en código ajeno revisado, no en MNEMOS.
 - `mnemos verificar` cumple la spec: el primer `Ctrl+C` para limpio con el aviso, el resumen parcial y código 1; el segundo sale en el acto con código 130.
 - La misma pieza servirá para `mnemos lugares` y otras órdenes largas que ya reciben un `cancel`.
-- Siguiente paso (otra tarea): añadir la dependencia, instalar el manejador en `verificar`, probar la lógica de cancelación con el `AtomicBool` y, si no resulta frágil, una prueba de integración en Unix que mande `SIGINT` al binario sobre una biblioteca temporal; `cargo deny check` en verde y esta decisión pasa a «aceptada».
+
+### Al implementarla
+- Revisión confirmada leyendo el código de las dos crates: `flag::register` y `flag::register_conditional_shutdown` son seguras; los manejadores de una señal corren en el orden en que se registran (por eso el de salir va primero) y el segundo registro solo añade una entrada, sin volver a llamar a `sigaction`. En Unix se instala con `SA_RESTART`: una lectura atascada no se interrumpe con el primer `Ctrl+C`, de ahí el segundo. La salida de 130 es `_exit`: no vacía búferes ni cierra la base.
+- `Cargo.lock`: entran solo `signal-hook` 0.4.6 y `signal-hook-registry` 1.4.9; `errno` (0.3.14) y `libc` ya estaban. `cargo deny check` en verde.
+- También atienden `Ctrl+C` `mnemos lugares` y el cálculo de huellas de `mnemos parecidas` («Comparación detenida…», código 1, sin listar los grupos), que ya recibían un `cancel`.
+- Pasada la tarea, el indicador queda activo y `Ctrl+C` sale en el acto con 130 (al imprimir el resumen o la lista de parecidas). Quitar los manejadores no vale: `signal-hook` no devuelve la señal a su comportamiento por defecto, así que `Ctrl+C` quedaría sin efecto. Por eso se instala una sola vez por orden.
+- Con el segundo `Ctrl+C` de `verificar` se puede perder el último lote de marcas sin guardar (como mucho 50 fotos o 2 s): esas fotos se vuelven a leer al relanzar. Los originales no se tocan.
+- Pruebas: en Unix, la lógica en un proceso hijo (el primer `SIGINT` activa el indicador sin salir, el segundo sale con 130; pasada la tarea, sale con 130) y una prueba de integración que manda `SIGINT` con `kill -INT` a `mnemos verificar` sobre una biblioteca temporal de 1 500 fotos y comprueba el aviso, el código 1 y que la vuelta siguiente continúa. En Windows no hay prueba automática.

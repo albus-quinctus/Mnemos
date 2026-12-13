@@ -12,7 +12,7 @@
     "strict": true,
     "moduleResolution": "bundler"
   }
-  // SvelteKit 3 generates the parent config in node_modules/$app/tsconfig.json
-  // (paths for the `alias` option in vite.config.js, including $lib). It no
-  // longer sets "include", so it is set here.
+  // SvelteKit 3 generates the parent config in node_modules/$app/tsconfig.json.
+  // It no longer sets "include", so it is set here. `#lib/...` resolves through
+  // the `imports` field of package.json ("moduleResolution": "bundler").
 }

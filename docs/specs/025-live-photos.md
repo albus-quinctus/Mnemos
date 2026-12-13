@@ -313,10 +313,12 @@ CREATE INDEX photos_live_content ON photos (live_content_id)
       `exportar_una_foto_con_movimiento_saca_el_clip_aparte` y
       `exportar_varias_con_y_sin_el_movimiento` en
       `crates/mnemos-core/src/live.rs`).
-- [ ] Rendimiento con 10 000 fotos en `docs/rendimiento.md`.
+- [x] Rendimiento con 10 000 fotos en `docs/rendimiento.md` (medida
+      `rendimiento_movimiento`).
 - [ ] Paulo aprueba las capturas del diseño antes de programar la interfaz.
-- [ ] Los originales no se modifican, mueven ni renombran al detectar,
-      emparejar, separar, reproducir ni exportar (prueba automática en
+- [x] Los originales no se modifican, mueven ni renombran al detectar,
+      emparejar, separar, reproducir ni exportar (prueba automática
+      `las_fotos_con_movimiento_no_tocan_los_originales` en
       `crates/mnemos-core/tests/originales_intactos.rs`).
 
 ## Fuera de alcance

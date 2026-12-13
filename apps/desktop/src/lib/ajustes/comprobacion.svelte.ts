@@ -24,6 +24,8 @@ export const comprobacion = $state({
   ultima: null as Resumen | null,
   raiz: "",
   error: "",
+  /** Fotos reubicadas por la última vuelta terminada en esta sesión. */
+  reubicadas: 0,
 });
 
 export const enMarcha = () => comprobacion.evento?.estado === "en_curso";
@@ -37,6 +39,7 @@ function alEvento(e: EventoComprobacion) {
   }
   comprobacion.evento = null;
   if (e.resumen) comprobacion.ultima = e.resumen;
+  if (e.estado === "terminada") comprobacion.reubicadas = e.reubicadas;
   if (e.estado === "fallida")
     comprobacion.error = e.mensaje ?? "No se pudo comprobar la biblioteca.";
   // Las fotos marcadas cambian: las cuadrículas abiertas se recargan.
@@ -68,6 +71,7 @@ export async function cargarComprobacion(): Promise<void> {
 /** «Comprobar», «Continuar» (`reiniciar` falso) o «Empezar de nuevo». */
 export async function empezarComprobacion(reiniciar: boolean): Promise<void> {
   comprobacion.error = "";
+  comprobacion.reubicadas = 0;
   try {
     await comprobar(reiniciar);
     comprobacion.evento ??= {
@@ -78,6 +82,7 @@ export async function empezarComprobacion(reiniciar: boolean): Promise<void> {
       bytes_total: 0,
       segundos_restantes: null,
       resumen: null,
+      reubicadas: 0,
       mensaje: null,
     };
   } catch (e) {

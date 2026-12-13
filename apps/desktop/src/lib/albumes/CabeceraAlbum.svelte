@@ -3,10 +3,10 @@
   // editable en el sitio, número de fotos y fechas, y el menú ⋮ con «Cambiar
   // nombre» y «Eliminar álbum». Eliminar nunca borra fotos.
   import { tick } from "svelte";
-  import { album as pedirAlbum, eliminarAlbum, renombrarAlbum, type Album } from "$lib/biblioteca";
-  import Icono from "$lib/componentes/Icono.svelte";
-  import BotonDiapositivas from "$lib/diapositivas/BotonDiapositivas.svelte";
-  import { irA, navegacion } from "$lib/navegacion.svelte";
+  import { album as pedirAlbum, eliminarAlbum, renombrarAlbum, type Album } from "#lib/biblioteca.ts";
+  import Icono from "#lib/componentes/Icono.svelte";
+  import BotonDiapositivas from "#lib/diapositivas/BotonDiapositivas.svelte";
+  import { irA, navegacion } from "#lib/navegacion.svelte.ts";
   import { MAX_NOMBRE, nombreValido, subtituloAlbum } from "./albumes";
   import { cargarAlbumes } from "./estado.svelte";
 
