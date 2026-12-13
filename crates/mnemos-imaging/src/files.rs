@@ -78,6 +78,51 @@ fn too_large(max: u64) -> io::Error {
     )
 }
 
+/// Pruebas: hace que `path` mida `len` bytes sin ocupar disco, como archivo
+/// disperso. Lo crea si no existe y conserva lo que ya tenga.
+///
+/// En Unix basta con alargarlo: lo que no se escribe no ocupa disco. En
+/// Windows, NTFS reserva de verdad todo el tamaño (64 GiB llenan el disco de
+/// la CI) salvo que antes se marque el archivo como disperso con
+/// `fsutil sparse setflag`. Si `fsutil` falla o no existe, el archivo mide
+/// `tope + 1`: lo justo para pasar del tope, que es lo que se comprueba (por
+/// los metadatos, sin leerlo).
+#[cfg(test)]
+pub(crate) fn archivo_disperso(path: &Path, len: u64, tope: u64) {
+    // Se crea y se cierra antes de llamar a `fsutil`, que lo abre por su cuenta.
+    drop(
+        fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .unwrap(),
+    );
+    let len = if cfg!(windows) && !marca_dispersa(path) {
+        tope + 1
+    } else {
+        len
+    };
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_len(len)
+        .unwrap();
+}
+
+/// Marca `path` como disperso en NTFS. Indica si se ha podido.
+#[cfg(test)]
+fn marca_dispersa(path: &Path) -> bool {
+    std::process::Command::new("fsutil")
+        .args(["sparse", "setflag"])
+        .arg(path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,7 +152,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("enorme.jpg");
         // Disperso: mide 64 GiB sin ocupar disco. Leerlo agotaría la memoria.
-        File::create(&path).unwrap().set_len(64 << 30).unwrap();
+        archivo_disperso(&path, 64 << 30, MAX_IMAGE_FILE);
         assert!(is_too_large(
             &read_regular_limited(&path, MAX_IMAGE_FILE).unwrap_err()
         ));

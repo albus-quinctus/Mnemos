@@ -448,6 +448,49 @@ mod tests {
         assert!(again.body().is_empty());
     }
 
+    /// Hace que `path` mida `len` bytes sin ocupar disco, como archivo
+    /// disperso. Lo crea si no existe y conserva lo que ya tenga.
+    ///
+    /// En Unix basta con alargarlo: lo que no se escribe no ocupa disco. En
+    /// Windows, NTFS reserva de verdad todo el tamaño (64 GiB llenan el disco de
+    /// la CI) salvo que antes se marque el archivo como disperso con
+    /// `fsutil sparse setflag`. Si `fsutil` falla o no existe, el archivo mide
+    /// `tope + 1`: lo justo para pasar del tope, que es lo que se comprueba (por
+    /// los metadatos, sin leerlo).
+    fn archivo_disperso(path: &Path, len: u64, tope: u64) {
+        // Se crea y se cierra antes de llamar a `fsutil`, que lo abre por su cuenta.
+        drop(
+            fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path)
+                .unwrap(),
+        );
+        let len = if cfg!(windows) && !marca_dispersa(path) {
+            tope + 1
+        } else {
+            len
+        };
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(len)
+            .unwrap();
+    }
+
+    /// Marca `path` como disperso en NTFS. Indica si se ha podido.
+    fn marca_dispersa(path: &Path) -> bool {
+        std::process::Command::new("fsutil")
+            .args(["sparse", "setflag"])
+            .arg(path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
     /// S-05: un original de más de 512 MiB no se carga en memoria para
     /// servirlo, ni tal cual ni convertido.
     #[test]
@@ -458,12 +501,11 @@ mod tests {
         ] {
             let (dir, lib, id) = library_with(nombre, formato);
             // Disperso: crece sin escribir datos ni ocupar disco.
-            fs::OpenOptions::new()
-                .write(true)
-                .open(dir.path().join("Originales").join(nombre))
-                .unwrap()
-                .set_len(mnemos_imaging::MAX_IMAGE_FILE + 1)
-                .unwrap();
+            archivo_disperso(
+                &dir.path().join("Originales").join(nombre),
+                mnemos_imaging::MAX_IMAGE_FILE + 1,
+                mnemos_imaging::MAX_IMAGE_FILE,
+            );
             let media = lib.photo_media(id).unwrap().unwrap();
             for kind in [Kind::Photo, Kind::Original] {
                 let response = respond(dir.path(), kind, &media, None);
