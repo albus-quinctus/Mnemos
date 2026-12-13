@@ -74,8 +74,12 @@ const LISTAS_DE_RUTAS: &[&str] = &["PATH", "XDG_DATA_DIRS"];
 /// Si MNEMOS corre desde una AppImage (`APPDIR`), deja al programa externo sin
 /// el entorno de la AppImage: quita sus variables y, de las listas de rutas,
 /// solo las entradas que cuelgan de ella. Fuera de una AppImage no toca nada.
+/// También lo usa «Mostrar en la carpeta» (`copiar.rs`).
 #[cfg_attr(windows, allow(dead_code))]
-fn sin_entorno_de_la_appimage(orden: &mut Command, var: impl Fn(&str) -> Option<OsString>) {
+pub(crate) fn sin_entorno_de_la_appimage(
+    orden: &mut Command,
+    var: impl Fn(&str) -> Option<OsString>,
+) {
     let Some(appdir) = var("APPDIR").filter(|v| !v.is_empty()) else {
         return;
     };
