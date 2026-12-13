@@ -25,12 +25,13 @@ serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
+# Carpeta temporal propia para los clips de movimiento (S-06).
+tempfile.workspace = true
 
 [dev-dependencies]
 image.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true
