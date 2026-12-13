@@ -1034,12 +1034,11 @@ mod tests {
     fn una_vuelta_guardada_enorme_no_se_lee() {
         let (dir, mut lib) = biblioteca(&[("Originales/a.jpg", b"aaaa")]);
         vuelta_a_medias(dir.path());
-        File::options()
-            .write(true)
-            .open(dir.path().join(DATA_DIR).join(ROUND_FILE))
-            .unwrap()
-            .set_len(64 << 30)
-            .unwrap();
+        crate::files::archivo_disperso(
+            &dir.path().join(DATA_DIR).join(ROUND_FILE),
+            64 << 30,
+            MAX_ROUND_FILE,
+        );
         assert_eq!(lib.verify_status().unwrap(), None);
         empieza_de_cero(&mut lib);
     }
