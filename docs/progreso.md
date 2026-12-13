@@ -2,11 +2,11 @@
 
 > Lo primero que se lee en cada sesión. Mantener corto: estado, siguiente paso y pendientes. El detalle de cada funcionalidad está en su spec (`docs/specs/`).
 
-## Estado (9 dic 2026)
+## Estado (13 dic 2026)
 - **F0** cerrada el 2026-10-25. **F1** (0.1 alfa): specs 001–005 fusionadas; falta su criterio de salida (10 000 fotos reales fluidas desde el HDD, `docs/rendimiento.md`) y publicar la 0.1 alfa (`docs/guias/publicar-una-version.md`).
-- **F2 y F3**: specs 006–021 fusionadas. **022–028** implementadas en `develop`; faltan las pruebas de Paulo.
-- `develop` en `45ceaf7` (CI en verde) va 909 commits por delante de `main` (`gh api repos/albus-quinctus/mnemos/compare/main...develop --jq .ahead_by`; `main` = commit inicial). Sin etiquetas; versión 0.0.1.
-- Seguridad: S-01 y S-02 fusionadas; S-03 a S-10 en los PR del 9 dic; S-07 queda como informativo (sin uso real). Ver `docs/seguridad/2026-12-revision-0.5.md`, «Estado».
+- **F2 y F3**: specs 006–021 fusionadas. **022–028** implementadas en `develop`; faltan las pruebas de Paulo. **029** (fotos desaparecidas) y **030** (registro de tiempos) van en los PR de esta tanda.
+- `develop` en `376f6f0` va 961 commits por delante de `main` (`gh api repos/albus-quinctus/mnemos/compare/main...develop --jq .ahead_by`; `main` = commit inicial). Sin etiquetas; versión 0.0.1. CI: rust, frontend, cargo-deny y build en ubuntu-22.04 y macos-latest en verde; **build (windows-latest) falla**: `edits::tests::una_receta_de_mas_de_1_mib_no_se_lee`, sin espacio en el disco del ejecutor (error 112).
+- Seguridad: S-01 a S-10 fusionadas (S-07, informativo). Los restos de la revisión van en PR nuevos: lecturas restantes, restaurar exige el esquema, `raw_arg` en «Mostrar en la carpeta», carpeta del clip, bidi y huella en la CLI. Ver `docs/seguridad/2026-12-revision-0.5.md`, «Estado».
 
 ## Cimientos y funciones inspiradas en Immich
 Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 0018, 0017, 0021, 0020, 0022, 0023.
@@ -21,12 +21,13 @@ Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 00
 | 027 | Duplicados parecidos | 0022 | Hecha salvo la prueba de Paulo |
 | 028 | Diapositivas, carpetas y archivos grandes | 0023 | Tareas 1–12 hechas (12 en #227); falta la prueba de Paulo (13) |
 
-## Sesión del 9 dic
-- Sesión del 8 dic: #232–#238 fusionados.
-- PR abiertos, en orden de fusión (cada uno después del anterior): #239 `fix/seguridad-base-de-fiar` (S-08), #240 `fix/seguridad-limites-de-lectura` (S-03, S-05), #241 `fix/seguridad-guardar-como` (S-04), #242 `fix/seguridad-temporal-movimiento` (S-06), #243 `fix/seguridad-nombres-y-cabeceras` (S-09, S-10), #244 `ci/pruebas-escritorio-windows`, #245 `docs/seguridad-estado`, #246 `docs/decisiones-dependencias` (006–009), #247 `docs/decisiones-producto` (010–012), #248 `docs/guia-medir-equipo-real`, #249 `fix/visor-casilla-tema-claro`, #250 `docs/estado-027` y #251 (este progreso).
-- Las 12 ramas fusionadas juntas pasan en local fmt, clippy, 819 pruebas de Rust y 341 de la interfaz, `pnpm check` y build. No faltaba ninguna medida sintética: todas las cifras de las specs tienen su prueba.
+## Sesión del 12–13 dic
+- #239–#252 fusionados el 12 dic (#252: `serde` retirado de crates.io y `rustix`).
+- Decisiones 005–012 aceptadas el 9 dic; cada una entra en un PR de esta tanda: 005 Ctrl+C (13), 006 deny (16), 007 Rust 1.94 con Tauri 2.13 (15), 008 abrir en Windows (17; «Abrir» ya cumplía desde S-01), 009 SvelteKit 3 (20 y 21), 010 EXIF tolerante (2), 011 Papelera por pila (10), 012 fotos desaparecidas (4). La 004 sigue aplazada.
+- PR en orden de fusión: 1 `fix/seguridad-lecturas-restantes`, 2 `feat/exif-tolerante`, 3 `feat/exif-rellena-vacios`, 4 `feat/fotos-desaparecidas` (029), 5 `docs/casillas-rendimiento`, 6 `test/criterios-sin-prueba`, 7 `feat/registro-tiempos` (030), 8 `docs/guia-registro-tiempos`, 9 `fix/seguridad-restaurar-esquema`, 10 `fix/papelera-plazo-por-pila`, 11 `fix/deshacer-desarchivar-fecha`.
+- Siguen: 12 `fix/cli-bidi-y-huellas`, 13 `feat/cli-ctrl-c`, 14 `feat/cli-vista-previa-raw`, 15 `chore/actualiza-tauri-2-13`, 16 `chore/deny-sin-mantener`, 17 `fix/windows-mostrar-en-carpeta`, 18 `fix/movimiento-carpeta-borrada`, 19 `refactor/tokens-editor-etiquetas`, 20 `chore/sveltekit-3`, 21 `refactor/alias-lib` y 22 `docs/progreso-13-dic` (este). Varias van encadenadas: cada PR dice tras cuál se fusiona. La 21 es la última de código: con ella `$lib` deja de compilar; lo que entre después con `$lib` hay que pasarlo a `#lib/…` con extensión.
 
-**Siguiente paso:** que Paulo revise y fusione #239–#251 en orden (la primera CI de #244 es la primera ejecución real de las pruebas en Windows), responda a las decisiones 005 (propuesta) y 006–012, apruebe las capturas de la 025 y haga las pruebas en el equipo real con la guía `docs/guias/medir-en-el-equipo-real.md` (#248; incluye las 10 000 fotos del cierre de la F1). Después, publicar la 0.1 alfa.
+**Siguiente paso:** que Paulo fusione en ese orden y haga las pruebas en el equipo real con la guía `docs/guias/medir-en-el-equipo-real.md` (ahora con `MNEMOS_REGISTRO_TIEMPOS=1`, `mnemos vista-previa` y la copia de prueba). Después, publicar la 0.1 alfa.
 
 Decisiones de Paulo: 7 copias diarias de la base (23 nov); las acciones sobre una pila afectan a toda la pila (salvo dentro de ella); «Guardar como copia» apila la copia con su original; las palabras clave del XMP se importan como etiquetas; sin valoración con estrellas (6 dic).
 
@@ -35,13 +36,14 @@ Decisiones de Paulo: 7 copias diarias de la base (23 nov); las acciones sobre un
 - 10 000 fotos reales (cierre de F1); Explorar (021, tarea 9); 022 (15), 023 (13), 024 (11), 025 (11), 026, 027 y 028 (13) con la biblioteca del disco, comparando con `capturas/`.
 - Miniatura de vídeo en Linux, macOS y Windows tras #243 (cabecera `Origin`; se ve con `MNEMOS_REGISTRO_VIDEO=1`) y las medidas de la guía (#248).
 - F11 y tema oscuro (013), exportar varias (017), editor (009), ediciones compartidas (018), papelera (015), etiquetas y álbumes (016, 014), acceso directo (012), Takeout (007), portátil en Windows y macOS (005), AppImage en Sway.
+- Registro de tiempos (030); «Mostrar en la carpeta» en Windows real (también en la raíz de una unidad); fotos desaparecidas (029: filtro «Faltan / Dañadas», `mnemos olvidar`); relectura del EXIF con el HDD en frío.
 
 ## Pendientes / ideas aparcadas
-- `mnemos verificar` no atiende `Ctrl+C` (retoma al relanzar): ver la decisión 005 (propuesta).
-- Seguridad: lo de la revisión 0.5 está en los PR (`docs/seguridad/2026-12-revision-0.5.md`, «Estado»). Resto: `orden_mostrar` (`copiar.rs`) pasa `explorer /select,` con `.arg()`, no con `raw_arg`; `verify.rs` lee `.mnemos/comprobacion.json` sin tope; al restaurar no se exigen las tablas propias ni se rechazan disparadores o vistas ajenos; la CLI no escapa U+202E y corta la huella por bytes en `print_duplicates`; `rustix` 1.1.5 tiene RUSTSEC-2026-0486 (unsound; `cargo update -p rustix`).
-- Decisiones 006–012 (propuestas, #246, #247): deny.toml, rust-version 1.94, abrir en Windows, SvelteKit 3, EXIF tolerante, Papelera por pila, fotos desaparecidas.
-- Papelera: deshacer un «Restaurar» reinicia el plazo de 30 días. Specs: casillas de rendimiento sin marcar en 022–028 (ya medidas); la 014 no tiene fila en `docs/rendimiento.md`; la 027 tiene tres criterios sin marcar.
-- Interfaz: `Editor.svelte` y `EtiquetasFoto.svelte` usan colores escritos a mano en lugar de los tokens `--visor-*`. Herramientas: falta una orden que guarde la vista previa RAW entera y un registro de tiempos en la app; el clip de movimiento falla si un limpiador de `/tmp` borra su carpeta con la app abierta.
+- Interfaz: ~60 colores fijos de sombras, velos y blanco sobre foto. Unificarlos en tokens (`--sombra-menu`, `--sombra-dialogo`, `--velo`, `--sobre-foto`) cambia un poco el aspecto: decisión de diseño. Importaciones relativas sin extensión tras `#lib`.
+- Pruebas de componentes (028: empezar el pase desde cada sitio, `Esc`, volver a la última foto; 026: fila Lugares): necesitan un DOM en vitest (`happy-dom` o `jsdom` + `@testing-library/svelte`), dependencias nuevas a decidir. Sigue pendiente la decisión de producto sobre los rendimientos sin marcar (capturas, 60 fps).
+- Base y archivos: una base con `sqlite_stat1` (por un `ANALYZE` a mano) se trata como dañada; `open_current` no comprueba el esquema; `comprobacion.json.part` se escribe con `fs::write` (un FIFO ahí bloquearía); ventana entre comprobar y crear la carpeta del clip (sin `openat` en std).
+- Windows y CI: Ctrl+C sin prueba automática en Windows; la prueba de la cola necesita permiso de enlaces simbólicos; el trabajo de Windows tarda ~22 min (alternativa: solo `-p mnemos-desktop`, o el núcleo solo en `develop`).
+- Biblioteca: TIFF multicapa (haría falta decodificar por partes); las recetas y miniaturas de fotos olvidadas se conservan a propósito; las filas duplicadas antiguas no se fusionan. La rama `docs/guia-medir-equipo-real` quedó recreada en GitHub y se puede borrar.
 - Revelado de RAW (F3; hoy, vista previa incrustada). HEIC y AVIF (spec 002, tarea 14; decisión 004, aplazada). Caché en disco de vistas grandes si la precarga se queda corta.
 - Revisar e instalar las skills de `docs/skills.md`.
 - Después de la 1.0: mapa sin conexión, panorámicas 360°, solo lectura, etiquetas jerárquicas, aprendizaje automático local, Android.
