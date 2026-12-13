@@ -50,7 +50,6 @@ pub use thumbnail::{
 pub use video::{VIDEO_EXTENSIONS, VideoInfo, is_video, video_info};
 pub use xmp::{XMP_MAX_BYTES, XmpData, parse_xmp, read_xmp, read_xmp_sidecar};
 
-use std::fs::File;
 use std::io::{BufRead, BufReader, Seek};
 use std::path::Path;
 
@@ -89,7 +88,10 @@ fn has_extension(path: &Path, list: &[&str]) -> bool {
 ///
 /// Devuelve `None` si la cabecera no se reconoce o está dañada.
 pub fn dimensions(path: &Path) -> Option<(u32, u32)> {
-    let size = imagesize::size(path).ok()?;
+    // `imagesize::size` abriría con `File::open`, que se queda esperando
+    // en un FIFO y sigue enlaces.
+    let file = open_regular(path).ok()?;
+    let size = imagesize::reader_size(BufReader::new(file)).ok()?;
     Some((
         u32::try_from(size.width).ok()?,
         u32::try_from(size.height).ok()?,
@@ -118,7 +120,7 @@ pub fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
 /// con contenedor propio (CR3, RAF, ORF y RW2) se leen con el extractor de
 /// vistas previas de la decisión 004.
 pub fn orientation(path: &Path) -> Option<u16> {
-    let file = File::open(path).ok()?;
+    let file = open_regular(path).ok()?;
     orientation_from_container(&mut BufReader::new(file))
         .or_else(|| is_raw(path).then(|| raw::raw_orientation(path)).flatten())
 }

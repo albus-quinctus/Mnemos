@@ -1,6 +1,5 @@
 //! Datos de cámara del EXIF para el panel de información (spec 011).
 
-use std::fs::File;
 use std::io::{BufRead, BufReader, Seek};
 use std::path::Path;
 
@@ -47,7 +46,7 @@ pub fn camera_info(path: &Path) -> Option<CameraInfo> {
         };
         return (!info.is_empty()).then_some(info);
     }
-    let file = File::open(path).ok()?;
+    let file = crate::open_regular(path).ok()?;
     camera_info_from_container(&mut BufReader::new(file))
 }
 
