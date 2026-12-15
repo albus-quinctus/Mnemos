@@ -134,10 +134,9 @@ export interface Fotograma {
 const INTENTOS_POR_MOMENTO = 3;
 
 /**
- * Deja en el lienzo un fotograma que no sea todo negro. Algunos WebKit de
- * Linux dibujan negro (o nada) un vídeo recién saltado aunque se vea bien: se
- * espera al fotograma, se reintenta, se prueba en otros momentos y, al final,
- * reproduciendo un instante. Si todo sale negro, falla: una miniatura negra
+ * Deja en el lienzo un fotograma que no sea todo negro. Si el motor web lo
+ * dibuja negro (o no lo dibuja), se espera al fotograma, se reintenta, se
+ * prueba en otros momentos y, al final, reproduciendo un instante. Si todo sale negro, falla: una miniatura negra
  * no se guarda, para que se vuelva a intentar en la siguiente sesión.
  */
 export async function buscarFotogramaConImagen(
@@ -180,6 +179,20 @@ export async function sacarFotograma(id: number): Promise<Uint8Array> {
   video.preload = "auto";
   // Sin esto el `<canvas>` queda bloqueado y no se puede leer.
   video.crossOrigin = "anonymous";
+  // WebKitGTK no descodifica fotogramas de un `<video>` que no está en la
+  // página, y el lienzo sale negro: se pone en ella, de 1 px y casi
+  // transparente, solo mientras se saca el fotograma.
+  video.setAttribute("aria-hidden", "true");
+  Object.assign(video.style, {
+    position: "fixed",
+    left: "0",
+    top: "0",
+    width: "1px",
+    height: "1px",
+    opacity: "0.01",
+    pointerEvents: "none",
+  });
+  document.body.append(video);
   try {
     const cargado = esperar(video, "loadeddata");
     video.src = videoUrl(id);
@@ -223,6 +236,7 @@ export async function sacarFotograma(id: number): Promise<Uint8Array> {
   } finally {
     video.removeAttribute("src");
     video.load();
+    video.remove();
   }
 }
 
