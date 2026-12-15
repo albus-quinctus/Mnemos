@@ -17,9 +17,16 @@ const ESPERA_MS = 15_000;
 const LOTE = 20;
 
 /** Tamaño de la miniatura: 360 px de alto (o menos si el vídeo es más bajo). */
-export function medidasMiniatura(ancho: number, alto: number): { ancho: number; alto: number } {
+export function medidasMiniatura(
+  ancho: number,
+  alto: number,
+): { ancho: number; alto: number } {
   if (!(ancho > 0 && alto > 0)) return { ancho: 0, alto: 0 };
-  const escala = Math.min(1, ALTO_MINIATURA / alto, ANCHO_MAX_MINIATURA / ancho);
+  const escala = Math.min(
+    1,
+    ALTO_MINIATURA / alto,
+    ANCHO_MAX_MINIATURA / ancho,
+  );
   return {
     ancho: Math.max(1, Math.round(ancho * escala)),
     alto: Math.max(1, Math.round(alto * escala)),
@@ -35,7 +42,9 @@ const CODIGOS_ERROR_VIDEO: Record<number, string> = {
 };
 
 /** Por qué el motor web no puede leer un vídeo, con el código y su mensaje. */
-export function describirErrorVideo(error: Pick<MediaError, "code" | "message"> | null): string {
+export function describirErrorVideo(
+  error: Pick<MediaError, "code" | "message"> | null,
+): string {
   if (!error) return "el motor web no puede leer este vídeo";
   const codigo = CODIGOS_ERROR_VIDEO[error.code] ?? `código ${error.code}`;
   return error.message ? `${codigo}: ${error.message}` : codigo;
@@ -71,6 +80,98 @@ function esperar(video: HTMLVideoElement, evento: string): Promise<void> {
   });
 }
 
+/**
+ * Brillo (0–255) por debajo del cual un píxel cuenta como negro. Deja pasar el
+ * ruido de compresión de un fotograma oscuro, pero no un fotograma con imagen.
+ */
+const UMBRAL_NEGRO = 8;
+
+/**
+ * Si un dibujo RGBA (como el de `getImageData`) está todo negro o vacío. Un
+ * lienzo en el que el motor web no ha llegado a pintar nada queda transparente,
+ * y en JPEG sale negro: para la miniatura es lo mismo.
+ */
+export function esTodoNegro(
+  rgba: ArrayLike<number>,
+  umbral = UMBRAL_NEGRO,
+): boolean {
+  for (let i = 0; i + 3 < rgba.length; i += 4) {
+    if (rgba[i + 3] === 0) continue;
+    if (rgba[i] > umbral || rgba[i + 1] > umbral || rgba[i + 2] > umbral)
+      return false;
+  }
+  return true;
+}
+
+/**
+ * Segundos que se prueban, en orden, si el fotograma sale negro: el habitual
+ * y, si el vídeo dura, el 25 % y la mitad (por si empieza en negro de verdad).
+ */
+export function momentosFotograma(duracion: number): number[] {
+  const momentos = [momentoFotograma(duracion)];
+  if (Number.isFinite(duracion) && duracion > 0) {
+    for (const parte of [0.25, 0.5]) {
+      const s = duracion * parte;
+      if (momentos.every((m) => Math.abs(m - s) > 0.2)) momentos.push(s);
+    }
+  }
+  return momentos;
+}
+
+/** Lo que necesita `buscarFotogramaConImagen` del `<video>` y del lienzo. */
+export interface Fotograma {
+  /** Salta al segundo dado. */
+  ir: (segundo: number) => Promise<void>;
+  /** Espera a que el motor web tenga el fotograma listo para dibujar. */
+  esperarImagen: () => Promise<void>;
+  /** Reproduce un instante y vuelve a pausar. */
+  reproducirUnMomento: () => Promise<void>;
+  /** Dibuja el fotograma actual en el lienzo; `true` si tiene imagen. */
+  pintar: () => boolean;
+}
+
+/** Veces que se vuelve a dibujar el mismo momento antes de pasar a otro. */
+const INTENTOS_POR_MOMENTO = 3;
+
+/**
+ * Deja en el lienzo un fotograma que no sea todo negro. Algunos WebKit de
+ * Linux dibujan negro (o nada) un vídeo recién saltado aunque se vea bien: se
+ * espera al fotograma, se reintenta, se prueba en otros momentos y, al final,
+ * reproduciendo un instante. Si todo sale negro, falla: una miniatura negra
+ * no se guarda, para que se vuelva a intentar en la siguiente sesión.
+ */
+export async function buscarFotogramaConImagen(
+  momentos: number[],
+  f: Fotograma,
+): Promise<void> {
+  for (const momento of momentos) {
+    await f.ir(momento);
+    for (let intento = 0; intento < INTENTOS_POR_MOMENTO; intento++) {
+      if (intento > 0) await f.esperarImagen();
+      if (f.pintar()) return;
+    }
+  }
+  await f.reproducirUnMomento();
+  if (f.pintar()) return;
+  throw new Error(
+    `el fotograma sale negro (probados ${momentos.map((m) => m.toFixed(1)).join(", ")} s y reproduciendo)`,
+  );
+}
+
+/** Espera al siguiente fotograma que pinte el motor web, o un rato si no avisa. */
+function siguienteFotograma(video: HTMLVideoElement): Promise<void> {
+  return new Promise((resolve) => {
+    const reloj = setTimeout(resolve, 250);
+    const listo = () => {
+      clearTimeout(reloj);
+      resolve();
+    };
+    if ("requestVideoFrameCallback" in video)
+      video.requestVideoFrameCallback(listo);
+    else requestAnimationFrame(() => requestAnimationFrame(listo));
+  });
+}
+
 /** Saca el fotograma del vídeo `id` como JPEG. Falla si no se puede leer. */
 export async function sacarFotograma(id: number): Promise<Uint8Array> {
   const video = document.createElement("video");
@@ -83,19 +184,40 @@ export async function sacarFotograma(id: number): Promise<Uint8Array> {
     const cargado = esperar(video, "loadeddata");
     video.src = videoUrl(id);
     await cargado;
-    const saltado = esperar(video, "seeked");
-    video.currentTime = momentoFotograma(video.duration);
-    await saltado;
     // El motor web ya aplica el giro del vídeo a `videoWidth` y al dibujo.
-    const { ancho, alto } = medidasMiniatura(video.videoWidth, video.videoHeight);
+    const { ancho, alto } = medidasMiniatura(
+      video.videoWidth,
+      video.videoHeight,
+    );
     if (!ancho) throw new Error("el vídeo no tiene imagen");
     const lienzo = document.createElement("canvas");
     lienzo.width = ancho;
     lienzo.height = alto;
-    const ctx = lienzo.getContext("2d");
+    const ctx = lienzo.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("no se puede pintar el fotograma");
-    ctx.drawImage(video, 0, 0, ancho, alto);
-    const jpeg = await new Promise<Blob | null>((r) => lienzo.toBlob(r, "image/jpeg", CALIDAD));
+    await buscarFotogramaConImagen(momentosFotograma(video.duration), {
+      ir: async (segundo) => {
+        if (video.currentTime === segundo && video.readyState >= 2) return;
+        const saltado = esperar(video, "seeked");
+        video.currentTime = segundo;
+        await saltado;
+      },
+      esperarImagen: () => siguienteFotograma(video),
+      reproducirUnMomento: async () => {
+        await video.play().catch(() => {});
+        await siguienteFotograma(video);
+        await siguienteFotograma(video);
+        video.pause();
+      },
+      pintar: () => {
+        ctx.clearRect(0, 0, ancho, alto);
+        ctx.drawImage(video, 0, 0, ancho, alto);
+        return !esTodoNegro(ctx.getImageData(0, 0, ancho, alto).data);
+      },
+    });
+    const jpeg = await new Promise<Blob | null>((r) =>
+      lienzo.toBlob(r, "image/jpeg", CALIDAD),
+    );
     if (!jpeg) throw new Error("no se puede guardar el fotograma");
     return new Uint8Array(await jpeg.arrayBuffer());
   } finally {
@@ -125,7 +247,9 @@ export function crearGenerador(deps: Dependencias) {
 
   async function vuelta(): Promise<void> {
     for (;;) {
-      const ids = (await deps.pendientes(LOTE + fallidas.size)).filter((id) => !fallidas.has(id));
+      const ids = (await deps.pendientes(LOTE + fallidas.size)).filter(
+        (id) => !fallidas.has(id),
+      );
       if (ids.length === 0 || parado) return;
       for (const id of ids) {
         if (parado) return;
@@ -133,7 +257,9 @@ export function crearGenerador(deps: Dependencias) {
           await deps.guardar(id, await deps.sacar(id));
         } catch (e) {
           fallidas.add(id);
-          await deps.fallida(id, e instanceof Error ? e.message : String(e)).catch(() => {});
+          await deps
+            .fallida(id, e instanceof Error ? e.message : String(e))
+            .catch(() => {});
         }
       }
     }
@@ -168,7 +294,8 @@ export function crearGenerador(deps: Dependencias) {
 const deTauri: Dependencias = {
   pendientes: (limite) => invoke("miniaturas_video_pendientes", { limite }),
   sacar: sacarFotograma,
-  guardar: (id, jpeg) => invoke("guardar_miniatura_video", jpeg, { headers: { id: String(id) } }),
+  guardar: (id, jpeg) =>
+    invoke("guardar_miniatura_video", jpeg, { headers: { id: String(id) } }),
   fallida: (id, motivo) => invoke("miniatura_video_fallida", { id, motivo }),
 };
 

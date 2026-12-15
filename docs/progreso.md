@@ -34,6 +34,7 @@ Decisiones de Paulo: 7 copias diarias de la base (23 nov); las acciones sobre un
 ## Pruebas de Paulo pendientes (app real, HDD)
 - Vídeos en Sway (019, tarea 13: #135 y #136, sin probar) y copiar y descargar en Sway (020, tarea 8). Decide si hace falta una spec de `ffmpeg`.
 - 10 000 fotos reales (cierre de F1); Explorar (021, tarea 9); 022 (15), 023 (13), 024 (11), 025 (11), 026, 027 y 028 (13) con la biblioteca del disco, comparando con `capturas/`.
+- Miniaturas negras de vídeo en Linux: un fotograma todo negro ya no se guarda; se reintenta en otros momentos y reproduciendo, y si sigue negro cuenta como fallo («el fotograma sale negro» en `MNEMOS_REGISTRO_VIDEO=1`). Mover las negras de `.mnemos/miniaturas` para que se regeneren y probar con y sin `WEBKIT_GST_DMABUF_SINK_DISABLED=1`.
 - Miniatura de vídeo en Linux, macOS y Windows tras #243 (cabecera `Origin`; se ve con `MNEMOS_REGISTRO_VIDEO=1`) y las medidas de la guía (#248).
 - F11 y tema oscuro (013), exportar varias (017), editor (009), ediciones compartidas (018), papelera (015), etiquetas y álbumes (016, 014), acceso directo (012), Takeout (007), portátil en Windows y macOS (005), AppImage en Sway.
 - Registro de tiempos (030); «Mostrar en la carpeta» en Windows real (también en la raíz de una unidad); fotos desaparecidas (029: filtro «Faltan / Dañadas», `mnemos olvidar`); relectura del EXIF con el HDD en frío.
