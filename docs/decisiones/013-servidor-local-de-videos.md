@@ -18,7 +18,8 @@ Los vídeos y los clips se sirven desde un **servidor HTTP mínimo dentro de la 
 - Cada arranque genera una **clave de 128 bits** con el generador del sistema (`getrandom`, que ya estaba en el árbol por `tempfile` y `uuid`) que va en la ruta: `http://127.0.0.1:<puerto>/<clave>/video/<id>` y `…/movimiento/<id>`. Sin la clave, 404. Se compara sin cortar en el primer byte distinto.
 - La cabecera `Host` tiene que ser exactamente `127.0.0.1:<puerto>` (421 si no), contra el *DNS rebinding*.
 - Solo `GET`, `HEAD` y `OPTIONS`; cualquier otro método, 405. Una petición con cuerpo, 400. Cabecera de más de 8 KiB, 431. Como mucho 64 conexiones a la vez y 60 s sin actividad.
-- Solo ids, nunca rutas: el archivo lo localiza la biblioteca, igual que en `mnemos://`. Las respuestas (trozos de 4 MiB, 206, 416, origen permitido para el `<canvas>`) son las mismas de `media.rs`, sin copiar código.
+- Solo ids, nunca rutas: el archivo lo localiza la biblioteca, igual que en `mnemos://`. La lectura de rangos, el 416 y el origen permitido para el `<canvas>` son los de `media.rs`, sin copiar código.
+- **Sin el tope de 4 MiB de `mnemos://`.** GStreamer pide el vídeo sin `Range`, o con `bytes=N-` al saltar, y espera recibirlo hasta el final. Sin `Range` se responde 200 con el vídeo entero; con un rango, 206 con exactamente ese rango. El archivo se copia a la conexión por partes, sin tenerlo entero en memoria. (La primera versión cortaba en 4 MiB como `mnemos://`: en la prueba real del 15 dic los vídeos grandes se quedaban en el primer segundo.)
 - La base `http://127.0.0.1:<puerto>/<clave>` llega a la interfaz con un guion inicial de la ventana (`window.__MNEMOS_MEDIOS__`); `media.ts` la usa en `videoUrl` y `movimientoUrl`. Si el servidor no arranca, se sigue pidiendo por `mnemos://`.
 - CSP: `media-src` admite `http://127.0.0.1:*`. Nada más se abre: ni `img-src` ni `connect-src`.
 

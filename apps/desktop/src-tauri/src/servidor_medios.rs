@@ -20,7 +20,7 @@
 //! - Limita el tamaño de la cabecera, el tiempo de espera y las conexiones
 //!   abiertas a la vez.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -51,8 +51,25 @@ pub struct Peticion {
     pub origin: Option<String>,
 }
 
+/// La respuesta a una petición válida: la cabecera y, si hay vídeo que
+/// enviar, de dónde sale. `Content-Length` es el de `flujo` si lo hay, y si
+/// no, el del cuerpo de `respuesta`.
+pub struct Salida {
+    pub respuesta: Response<Vec<u8>>,
+    pub flujo: Option<media::Stream>,
+}
+
+impl From<Response<Vec<u8>>> for Salida {
+    fn from(respuesta: Response<Vec<u8>>) -> Self {
+        Self {
+            respuesta,
+            flujo: None,
+        }
+    }
+}
+
 /// Quien responde a una petición válida.
-pub type Atender = dyn Fn(&Peticion) -> Response<Vec<u8>> + Send + Sync;
+pub type Atender = dyn Fn(&Peticion) -> Salida + Send + Sync;
 
 /// El servidor ya en marcha. Vive hasta que se cierra la app.
 #[derive(Debug, Clone)]
@@ -153,7 +170,7 @@ fn atender_conexion(conexion: TcpStream, config: &Config) -> io::Result<()> {
             Lectura::Grande => {
                 escribir(
                     &mut escritor,
-                    &media::status(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE),
+                    media::status(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE).into(),
                     true,
                     false,
                 )?;
@@ -161,8 +178,8 @@ fn atender_conexion(conexion: TcpStream, config: &Config) -> io::Result<()> {
             }
             Lectura::Lista(cabecera) => cabecera,
         };
-        let (respuesta, cuerpo, seguir) = responder(&cabecera, config);
-        escribir(&mut escritor, &respuesta, !seguir, cuerpo)?;
+        let (salida, cuerpo, seguir) = responder(&cabecera, config);
+        escribir(&mut escritor, salida, !seguir, cuerpo)?;
         if !seguir {
             return Ok(());
         }
@@ -209,8 +226,8 @@ fn leer_cabecera<R: BufRead>(lector: &mut R) -> io::Result<Lectura> {
 
 /// Decide la respuesta a una cabecera. Devuelve también si se envía el
 /// cuerpo (no en `HEAD`) y si la conexión sigue abierta.
-fn responder(cabecera: &str, config: &Config) -> (Response<Vec<u8>>, bool, bool) {
-    let cerrar = |code| (media::status(code), true, false);
+fn responder(cabecera: &str, config: &Config) -> (Salida, bool, bool) {
+    let cerrar = |code| (media::status(code).into(), true, false);
     let mut lineas = cabecera.lines();
     let Some(primera) = lineas.next() else {
         return cerrar(StatusCode::BAD_REQUEST);
@@ -304,7 +321,7 @@ fn responder(cabecera: &str, config: &Config) -> (Response<Vec<u8>>, bool, bool)
                     header::HeaderValue::from_static("range"),
                 );
             }
-            (respuesta, false, seguir)
+            (respuesta.into(), false, seguir)
         }
         _ => {
             let mut respuesta = media::status(StatusCode::METHOD_NOT_ALLOWED);
@@ -312,7 +329,7 @@ fn responder(cabecera: &str, config: &Config) -> (Response<Vec<u8>>, bool, bool)
                 header::ALLOW,
                 header::HeaderValue::from_static("GET, HEAD, OPTIONS"),
             );
-            (respuesta, false, false)
+            (respuesta.into(), false, false)
         }
     }
 }
@@ -346,15 +363,19 @@ fn misma_clave(dada: &str, clave: &str) -> bool {
             == 0
 }
 
-/// Escribe `respuesta` en HTTP/1.1. `Content-Length` siempre va, también en
-/// `HEAD` y en las respuestas vacías, para que el cliente sepa dónde acaba.
+/// Escribe la respuesta en HTTP/1.1. `Content-Length` siempre va, también
+/// en `HEAD` y en las respuestas vacías, para que el cliente sepa dónde
+/// acaba. El vídeo se copia del archivo a la conexión por partes.
 fn escribir(
     salida: &mut impl Write,
-    respuesta: &Response<Vec<u8>>,
+    Salida { respuesta, flujo }: Salida,
     cerrar: bool,
     con_cuerpo: bool,
 ) -> io::Result<()> {
     let status = respuesta.status();
+    let longitud = flujo
+        .as_ref()
+        .map_or(respuesta.body().len() as u64, |f| f.len);
     let mut texto = format!(
         "HTTP/1.1 {} {}\r\n",
         status.as_u16(),
@@ -368,13 +389,27 @@ fn escribir(
         texto.push_str(&format!("{nombre}: {valor}\r\n"));
     }
     texto.push_str(&format!(
-        "content-length: {}\r\nconnection: {}\r\n\r\n",
-        respuesta.body().len(),
+        "content-length: {longitud}\r\nconnection: {}\r\n\r\n",
         if cerrar { "close" } else { "keep-alive" }
     ));
     salida.write_all(texto.as_bytes())?;
     if con_cuerpo {
-        salida.write_all(respuesta.body())?;
+        match flujo {
+            Some(media::Stream {
+                mut file,
+                from,
+                len,
+            }) => {
+                file.seek(SeekFrom::Start(from))?;
+                let copiados = io::copy(&mut file.take(len), salida)?;
+                // El disco se ha quitado o el archivo ha encogido: ya se ha
+                // prometido la longitud, así que solo queda cortar.
+                if copiados < len {
+                    return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+                }
+            }
+            None => salida.write_all(respuesta.body())?,
+        }
     }
     salida.flush()
 }
@@ -399,7 +434,7 @@ mod tests {
                 .body(b"video".to_vec())
                 .unwrap();
             media::allow_origin(&mut r, p.origin.as_deref(), None);
-            r
+            r.into()
         });
         (Servidor::iniciar(atender, None).unwrap(), ultima)
     }
@@ -691,31 +726,128 @@ mod tests {
         }
     }
 
-    /// De punta a punta con un vídeo de verdad en el disco: los trozos que
-    /// llegan por la red son los bytes del archivo.
-    #[test]
-    fn sirve_los_bytes_del_archivo_por_trozos() {
+    /// Un servidor que sirve el archivo `path` como el vídeo de cualquier id,
+    /// igual que la app.
+    fn servidor_de_archivo(path: std::path::PathBuf) -> Servidor {
+        let atender: Arc<Atender> =
+            Arc::new(move |p: &Peticion| match media::video_window(&path) {
+                Ok(w) => {
+                    let (respuesta, flujo) = media::stream_window(w, p.range.as_deref());
+                    Salida { respuesta, flujo }
+                }
+                Err(code) => media::status(code).into(),
+            });
+        Servidor::iniciar(atender, None).unwrap()
+    }
+
+    /// Un vídeo de más de un trozo de `mnemos://`, en letras para poder leer
+    /// la respuesta como texto.
+    fn video_grande() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("VID_0001.mp4");
-        // Letras, para poder leer la respuesta como texto.
-        let data: Vec<u8> = (0..20_000).map(|i| b'a' + (i % 26) as u8).collect();
+        let len = media::VIDEO_CHUNK as usize + 300_000;
+        let data: Vec<u8> = (0..len).map(|i| b'a' + (i % 26) as u8).collect();
         std::fs::write(&path, &data).unwrap();
-        let atender: Arc<Atender> =
-            Arc::new(move |p: &Peticion| media::respond_video(&path, p.range.as_deref()));
-        let s = Servidor::iniciar(atender, None).unwrap();
+        (dir, path, data)
+    }
+
+    fn cuerpo(r: &str) -> &[u8] {
+        r.split_once("\r\n\r\n").unwrap().1.as_bytes()
+    }
+
+    /// De punta a punta con un vídeo de verdad en el disco: un rango cerrado
+    /// llega tal cual.
+    #[test]
+    fn sirve_un_rango_cerrado_del_archivo() {
+        let (_dir, path, data) = video_grande();
+        let s = servidor_de_archivo(path);
         let r = get(
             &s,
             &format!("/{}/video/1", clave(&s)),
             "Range: bytes=1000-1999\r\n",
         );
-        assert!(r.starts_with("HTTP/1.1 206"), "{r}");
-        assert!(
-            r.contains("content-range: bytes 1000-1999/20000\r\n"),
-            "{r}"
+        assert!(r.starts_with("HTTP/1.1 206"), "{}", &r[..200]);
+        let total = data.len();
+        assert!(r.contains(&format!("content-range: bytes 1000-1999/{total}\r\n")));
+        assert!(r.contains("content-length: 1000\r\n"));
+        assert!(r.contains("accept-ranges: bytes\r\n"));
+        assert_eq!(cuerpo(&r), &data[1000..2000]);
+    }
+
+    /// GStreamer pide el vídeo sin `Range` y espera recibirlo entero. Con el
+    /// tope de 4 MiB de `mnemos://` se quedaba en el primer segundo.
+    #[test]
+    fn sin_range_envia_el_video_entero() {
+        let (_dir, path, data) = video_grande();
+        let s = servidor_de_archivo(path);
+        let r = get(&s, &format!("/{}/video/1", clave(&s)), "");
+        assert!(r.starts_with("HTTP/1.1 200 OK\r\n"), "{}", &r[..200]);
+        assert!(r.contains(&format!("content-length: {}\r\n", data.len())));
+        assert!(!r.contains("content-range"));
+        assert_eq!(cuerpo(&r), &data[..]);
+    }
+
+    /// Al saltar en la barra, `bytes=N-` envía desde N hasta el final.
+    #[test]
+    fn un_rango_abierto_llega_hasta_el_final() {
+        let (_dir, path, data) = video_grande();
+        let s = servidor_de_archivo(path);
+        let total = data.len();
+        let r = get(
+            &s,
+            &format!("/{}/video/1", clave(&s)),
+            "Range: bytes=100-\r\n",
         );
-        assert!(r.contains("accept-ranges: bytes\r\n"), "{r}");
-        let cuerpo = r.split_once("\r\n\r\n").unwrap().1.as_bytes();
-        assert_eq!(cuerpo, &data[1000..2000]);
+        assert!(r.starts_with("HTTP/1.1 206"), "{}", &r[..200]);
+        assert!(r.contains(&format!(
+            "content-range: bytes 100-{}/{total}\r\n",
+            total - 1
+        )));
+        assert!(r.contains(&format!("content-length: {}\r\n", total - 100)));
+        assert_eq!(cuerpo(&r), &data[100..]);
+        // Los últimos bytes y un rango imposible.
+        let r = get(
+            &s,
+            &format!("/{}/video/1", clave(&s)),
+            "Range: bytes=-10\r\n",
+        );
+        assert_eq!(cuerpo(&r), &data[total - 10..]);
+        let r = get(
+            &s,
+            &format!("/{}/video/1", clave(&s)),
+            &format!("Range: bytes={total}-\r\n"),
+        );
+        assert!(r.starts_with("HTTP/1.1 416"), "{r}");
+        assert!(r.contains(&format!("content-range: bytes */{total}\r\n")));
+    }
+
+    /// El motor web corta la conexión a mitad cuando salta o cambia de vídeo.
+    /// El servidor sigue atendiendo.
+    #[test]
+    fn un_corte_a_mitad_no_rompe_el_servidor() {
+        let (_dir, path, data) = video_grande();
+        let s = servidor_de_archivo(path);
+        for _ in 0..5 {
+            let mut c = TcpStream::connect(host(&s)).unwrap();
+            c.write_all(
+                format!(
+                    "GET /{}/video/1 HTTP/1.1\r\nHost: {}\r\n\r\n",
+                    clave(&s),
+                    host(&s)
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+            let mut poco = [0u8; 1024];
+            c.read_exact(&mut poco).unwrap();
+            drop(c);
+        }
+        let r = get(
+            &s,
+            &format!("/{}/video/1", clave(&s)),
+            "Range: bytes=0-9\r\n",
+        );
+        assert_eq!(cuerpo(&r), &data[..10]);
     }
 
     #[test]

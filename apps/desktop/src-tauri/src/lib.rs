@@ -738,7 +738,7 @@ fn serve(
             .headers()
             .get(header::ORIGIN)
             .and_then(|v| v.to_str().ok());
-        return responder_video(app, kind, id, &root, &media, clip, range, origin);
+        return responder_video(app, kind, id, &root, &media, clip, range, origin, false).respuesta;
     }
     let if_none_match = request
         .headers()
@@ -761,7 +761,9 @@ fn dev_origin(app: &AppHandle) -> Option<String> {
 }
 
 /// Responde con el trozo de vídeo o de clip que se pide, con el origen
-/// permitido. Lo usan `mnemos://` y el servidor local (decisión 013).
+/// permitido. Lo usan `mnemos://` (`flujo` falso: trozos de 4 MiB en
+/// memoria) y el servidor local (`flujo` cierto: el rango entero, copiado
+/// del archivo al enviarlo; decisión 013).
 #[allow(clippy::too_many_arguments)]
 fn responder_video(
     app: &AppHandle,
@@ -772,15 +774,35 @@ fn responder_video(
     clip: Option<(u64, u64)>,
     range: Option<&str>,
     origin: Option<&str>,
-) -> tauri::http::Response<Vec<u8>> {
+    flujo: bool,
+) -> servidor_medios::Salida {
     let path = media.rel_path.to_path(root);
-    let mut response = match (kind, clip) {
-        (media::Kind::Video, _) => media::respond_video(&path, range),
+    let mut salida: servidor_medios::Salida = match (kind, clip, flujo) {
         // Una foto sin clip, o separada de él (`live_manual`).
-        (_, None) => return media::status(StatusCode::NOT_FOUND),
-        (_, Some((offset, length))) => media::respond_clip(&path, offset, length, range),
+        (media::Kind::Motion, None, _) => return media::status(StatusCode::NOT_FOUND).into(),
+        (media::Kind::Video, _, false) => media::respond_video(&path, range).into(),
+        (_, Some((offset, length)), false) => {
+            media::respond_clip(&path, offset, length, range).into()
+        }
+        (_, clip, true) => {
+            let window = match clip {
+                Some((offset, length)) if kind == media::Kind::Motion => {
+                    media::clip_window(&path, offset, length)
+                }
+                _ => media::video_window(&path),
+            };
+            match window {
+                Ok(window) => {
+                    let (respuesta, flujo) = media::stream_window(window, range);
+                    servidor_medios::Salida { respuesta, flujo }
+                }
+                Err(code) => media::status(code).into(),
+            }
+        }
+        _ => return media::status(StatusCode::NOT_FOUND).into(),
     };
-    media::allow_origin(&mut response, origin, dev_origin(app).as_deref());
+    let response = &mut salida.respuesta;
+    media::allow_origin(response, origin, dev_origin(app).as_deref());
     if registro_video() {
         let cabecera = |nombre| {
             response
@@ -801,7 +823,7 @@ fn responder_video(
             cabecera(header::ACCESS_CONTROL_ALLOW_ORIGIN),
         );
     }
-    response
+    salida
 }
 
 /// Localiza un vídeo o un clip en la biblioteca abierta y lo sirve. Es lo que
@@ -809,7 +831,7 @@ fn responder_video(
 fn servir_video_local(
     app: &AppHandle,
     peticion: &servidor_medios::Peticion,
-) -> tauri::http::Response<Vec<u8>> {
+) -> servidor_medios::Salida {
     let kind = peticion.kind;
     let id = peticion.id;
     let found = {
@@ -827,9 +849,9 @@ fn servir_video_local(
     let (root, media, clip) = match found {
         Some((root, Ok(Some(media)), Ok(clip))) => (root, media, clip),
         Some((_, Err(_), _) | (_, _, Err(_))) => {
-            return media::status(StatusCode::INTERNAL_SERVER_ERROR);
+            return media::status(StatusCode::INTERNAL_SERVER_ERROR).into();
         }
-        _ => return media::status(StatusCode::NOT_FOUND),
+        _ => return media::status(StatusCode::NOT_FOUND).into(),
     };
     responder_video(
         app,
@@ -840,6 +862,7 @@ fn servir_video_local(
         clip,
         peticion.range.as_deref(),
         peticion.origin.as_deref(),
+        true,
     )
 }
 

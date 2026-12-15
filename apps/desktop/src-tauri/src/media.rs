@@ -161,42 +161,48 @@ pub fn respond(
 /// siguiente cuando lo necesita.
 pub const VIDEO_CHUNK: u64 = 4 << 20;
 
-/// Responde a la petición de un vídeo con el trozo que pide `range`
-/// (`bytes=inicio-fin`, `bytes=inicio-` o `bytes=-últimos`). Sin `Range`, un
-/// vídeo pequeño sale entero y uno grande, su primer trozo.
-pub fn respond_video(path: &Path, range: Option<&str>) -> Response<Vec<u8>> {
+/// Un vídeo, o el clip de una foto con movimiento, abierto para servirlo:
+/// los `total` bytes de `file` que empiezan en `base`.
+pub struct Window {
+    file: File,
+    mime: &'static str,
+    base: u64,
+    total: u64,
+}
+
+/// Abre el vídeo de `path`, o da el código de error.
+pub fn video_window(path: &Path) -> Result<Window, StatusCode> {
     let Some(mime) = video_mime(path) else {
-        return status(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND);
     };
     // Solo un archivo normal: un FIFO dejaría la respuesta esperando.
     let Ok(file) = mnemos_imaging::open_regular(path) else {
-        return status(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND);
     };
     let Ok(total) = file.metadata().map(|m| m.len()) else {
-        return status(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND);
     };
-    respond_window(file, mime, 0, total, range)
+    Ok(Window {
+        file,
+        mime,
+        base: 0,
+        total,
+    })
 }
 
-/// Como [`respond_video`], para el clip incrustado de una foto con
-/// movimiento (spec 025): los `length` bytes que empiezan en `offset` dentro
-/// del archivo `path`, como si fueran un vídeo aparte. Los rangos cuentan
-/// desde el principio del clip.
-pub fn respond_clip(
-    path: &Path,
-    offset: u64,
-    length: u64,
-    range: Option<&str>,
-) -> Response<Vec<u8>> {
+/// Abre el clip incrustado de una foto con movimiento (spec 025): los
+/// `length` bytes que empiezan en `offset` dentro del archivo `path`, como si
+/// fueran un vídeo aparte.
+pub fn clip_window(path: &Path, offset: u64, length: u64) -> Result<Window, StatusCode> {
     let Ok(mut file) = mnemos_imaging::open_regular(path) else {
-        return status(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND);
     };
     let Ok(size) = file.metadata().map(|m| m.len()) else {
-        return status(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND);
     };
     // El archivo ha cambiado desde que se examinó: el clip ya no cabe.
     if length == 0 || offset.checked_add(length).is_none_or(|end| end > size) {
-        return status(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND);
     }
     let mut head = [0u8; 12];
     let quicktime = length >= 12
@@ -209,19 +215,96 @@ pub fn respond_clip(
     } else {
         "video/mp4"
     };
-    respond_window(file, mime, offset, length, range)
+    Ok(Window {
+        file,
+        mime,
+        base: offset,
+        total: length,
+    })
+}
+
+/// Responde a la petición de un vídeo con el trozo que pide `range`
+/// (`bytes=inicio-fin`, `bytes=inicio-` o `bytes=-últimos`). Sin `Range`, un
+/// vídeo pequeño sale entero y uno grande, su primer trozo.
+pub fn respond_video(path: &Path, range: Option<&str>) -> Response<Vec<u8>> {
+    video_window(path).map_or_else(status, |w| respond_window(w, range))
+}
+
+/// Como [`respond_video`], para el clip incrustado de una foto con
+/// movimiento (spec 025). Los rangos cuentan desde el principio del clip.
+pub fn respond_clip(
+    path: &Path,
+    offset: u64,
+    length: u64,
+    range: Option<&str>,
+) -> Response<Vec<u8>> {
+    clip_window(path, offset, length).map_or_else(status, |w| respond_window(w, range))
+}
+
+/// Lo que hay que enviar después de la cabecera: `len` bytes de `file` desde
+/// `from`. El servidor local (decisión 013) los copia a la conexión por
+/// partes, sin tenerlos enteros en memoria.
+pub struct Stream {
+    pub file: File,
+    pub from: u64,
+    pub len: u64,
+}
+
+/// Para el servidor local: la cabecera de la respuesta, con
+/// `Content-Length`, y lo que hay que enviar detrás. A diferencia de
+/// `respond_window`, **no corta en trozos de 4 MiB**: por HTTP, GStreamer
+/// pide el vídeo sin `Range` o con `bytes=N-` y espera recibirlo hasta el
+/// final; un 206 más corto lo deja parado en el primer segundo.
+///
+/// Sin `Range`, 200 con la ventana entera. Con un rango válido, 206 con
+/// exactamente ese rango. Con uno imposible, 416.
+pub fn stream_window(window: Window, range: Option<&str>) -> (Response<Vec<u8>>, Option<Stream>) {
+    let Window {
+        file,
+        mime,
+        base,
+        total,
+    } = window;
+    let (code, start, len) = match range.map(|r| parse_range(r, total)) {
+        None => (StatusCode::OK, 0, total),
+        Some(Some((start, end))) => (StatusCode::PARTIAL_CONTENT, start, end + 1 - start),
+        Some(None) => {
+            let response = video_response(StatusCode::RANGE_NOT_SATISFIABLE, mime)
+                .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+                .header(header::CONTENT_LENGTH, 0)
+                .body(Vec::new())
+                .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR));
+            return (response, None);
+        }
+    };
+    let Some(from) = base.checked_add(start) else {
+        return (status(StatusCode::RANGE_NOT_SATISFIABLE), None);
+    };
+    let mut response = video_response(code, mime);
+    if code == StatusCode::PARTIAL_CONTENT {
+        response = response.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{}/{total}", start + len - 1),
+        );
+    }
+    let response = response
+        .header(header::CONTENT_LENGTH, len)
+        .body(Vec::new())
+        .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR));
+    let stream = (len > 0).then_some(Stream { file, from, len });
+    (response, stream)
 }
 
 /// Sirve el trozo que pide `range` de los `total` bytes de `file` que
 /// empiezan en `base`. Sin `Range`, una ventana pequeña sale entera y una
 /// grande, su primer trozo. Nunca lee fuera de la ventana.
-fn respond_window(
-    mut file: File,
-    mime: &'static str,
-    base: u64,
-    total: u64,
-    range: Option<&str>,
-) -> Response<Vec<u8>> {
+fn respond_window(window: Window, range: Option<&str>) -> Response<Vec<u8>> {
+    let Window {
+        mut file,
+        mime,
+        base,
+        total,
+    } = window;
     let wanted = match range {
         Some(range) => match parse_range(range, total) {
             Some(r) => Some(r),
