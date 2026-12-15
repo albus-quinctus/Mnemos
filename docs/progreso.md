@@ -32,6 +32,7 @@ Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 00
 Decisiones de Paulo: 7 copias diarias de la base (23 nov); las acciones sobre una pila afectan a toda la pila (salvo dentro de ella); «Guardar como copia» apila la copia con su original; las palabras clave del XMP se importan como etiquetas; sin valoración con estrellas (6 dic).
 
 ## Pruebas de Paulo pendientes (app real, HDD)
+- Vídeos por el servidor local (decisión 013, `fix/videos-servidor-local`) en Linux, Windows y macOS: reproducir en el visor, miniatura, clip de una foto con movimiento.
 - Vídeos en Sway (019, tarea 13: #135 y #136, sin probar) y copiar y descargar en Sway (020, tarea 8). Decide si hace falta una spec de `ffmpeg`.
 - 10 000 fotos reales (cierre de F1); Explorar (021, tarea 9); 022 (15), 023 (13), 024 (11), 025 (11), 026, 027 y 028 (13) con la biblioteca del disco, comparando con `capturas/`.
 - Miniatura de vídeo en Linux, macOS y Windows tras #243 (cabecera `Origin`; se ve con `MNEMOS_REGISTRO_VIDEO=1`) y las medidas de la guía (#248).

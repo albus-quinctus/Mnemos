@@ -1,0 +1,728 @@
+//! Servidor HTTP local para los vídeos (decisión 013).
+//!
+//! El motor web de Linux (WebKitGTK) reproduce los vídeos con GStreamer, que
+//! solo sabe leer `http`, `https` y `blob`: con `mnemos://` ningún vídeo se
+//! reproduce ni da miniatura. Por eso los vídeos (spec 019) y los clips de
+//! las fotos con movimiento (spec 025) se sirven desde aquí, en los tres
+//! sistemas, y el resto de imágenes sigue por `mnemos://`.
+//!
+//! Para que nadie más que la ventana de la app pueda usarlo:
+//!
+//! - Escucha solo en `127.0.0.1`, en un puerto que elige el sistema.
+//! - Cada arranque genera una clave aleatoria de 128 bits que va en la ruta:
+//!   `http://127.0.0.1:<puerto>/<clave>/video/<id>`. Sin ella, 404.
+//! - La cabecera `Host` tiene que ser exactamente `127.0.0.1:<puerto>`, para
+//!   que una página de internet no lo alcance con un nombre propio que apunte
+//!   a `127.0.0.1` (*DNS rebinding*).
+//! - Solo atiende `GET`, `HEAD` y `OPTIONS` de `video/<id>` y
+//!   `movimiento/<id>`, por id, nunca por ruta: el archivo lo localiza la
+//!   biblioteca, como en `mnemos://`.
+//! - Limita el tamaño de la cabecera, el tiempo de espera y las conexiones
+//!   abiertas a la vez.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use tauri::http::{Response, StatusCode, header};
+
+use crate::media::{self, Kind};
+
+/// Mayor cabecera de petición que se acepta. Las del motor web ocupan menos
+/// de 1 KiB.
+const MAX_CABECERA: usize = 8 * 1024;
+
+/// Conexiones abiertas a la vez. El motor web abre unas pocas por vídeo.
+const MAX_CONEXIONES: usize = 64;
+
+/// Tiempo que una conexión puede estar sin enviar nada antes de cerrarla.
+const ESPERA: Duration = Duration::from_secs(60);
+
+/// Lo que se pide, ya comprobado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peticion {
+    pub kind: Kind,
+    pub id: i64,
+    /// Cabecera `Range`, tal cual.
+    pub range: Option<String>,
+    /// Cabecera `Origin`, tal cual.
+    pub origin: Option<String>,
+}
+
+/// Quien responde a una petición válida.
+pub type Atender = dyn Fn(&Peticion) -> Response<Vec<u8>> + Send + Sync;
+
+/// El servidor ya en marcha. Vive hasta que se cierra la app.
+#[derive(Debug, Clone)]
+pub struct Servidor {
+    base: String,
+}
+
+impl Servidor {
+    /// Arranca el servidor en un hilo propio. `atender` recibe solo las
+    /// peticiones que han pasado todas las comprobaciones.
+    ///
+    /// `dev_origin` es el origen del servidor de desarrollo, que solo se pasa
+    /// en las compilaciones de depuración (como en `mnemos://`).
+    pub fn iniciar(atender: Arc<Atender>, dev_origin: Option<String>) -> io::Result<Self> {
+        let clave = clave_aleatoria()?;
+        let escucha = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
+        let puerto = escucha.local_addr()?.port();
+        let base = format!("http://127.0.0.1:{puerto}/{clave}");
+        let config = Arc::new(Config {
+            host: format!("127.0.0.1:{puerto}"),
+            clave,
+            atender,
+            dev_origin,
+            abiertas: AtomicUsize::new(0),
+        });
+        std::thread::Builder::new()
+            .name("mnemos-medios".to_owned())
+            .spawn(move || aceptar(&escucha, &config))?;
+        Ok(Self { base })
+    }
+
+    /// `http://127.0.0.1:<puerto>/<clave>`: la interfaz le añade
+    /// `/video/<id>` o `/movimiento/<id>`.
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    /// Guion que se carga antes que la página y le dice a `media.ts` dónde
+    /// pedir los vídeos.
+    pub fn guion_inicial(&self) -> String {
+        // La base solo lleva dígitos, letras hexadecimales, `:`, `/` y `.`:
+        // no hace falta escaparla, pero JSON lo deja a salvo igualmente.
+        let base = serde_json::to_string(&self.base).unwrap_or_else(|_| "null".to_owned());
+        format!("window.__MNEMOS_MEDIOS__ = {base};")
+    }
+}
+
+struct Config {
+    host: String,
+    clave: String,
+    atender: Arc<Atender>,
+    dev_origin: Option<String>,
+    abiertas: AtomicUsize,
+}
+
+/// 128 bits del generador del sistema, en hexadecimal.
+fn clave_aleatoria() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|err| io::Error::other(err.to_string()))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn aceptar(escucha: &TcpListener, config: &Arc<Config>) {
+    for conexion in escucha.incoming() {
+        let Ok(conexion) = conexion else { continue };
+        // Demasiadas a la vez: se cierra sin leerla.
+        if config.abiertas.fetch_add(1, Ordering::SeqCst) >= MAX_CONEXIONES {
+            config.abiertas.fetch_sub(1, Ordering::SeqCst);
+            continue;
+        }
+        let config = Arc::clone(config);
+        let lanzado = std::thread::Builder::new()
+            .name("mnemos-medios-conexion".to_owned())
+            .spawn({
+                let config = Arc::clone(&config);
+                move || {
+                    let _ = atender_conexion(conexion, &config);
+                    config.abiertas.fetch_sub(1, Ordering::SeqCst);
+                }
+            });
+        if lanzado.is_err() {
+            config.abiertas.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Atiende las peticiones de una conexión, una detrás de otra, hasta que el
+/// cliente la cierra o hay un error.
+fn atender_conexion(conexion: TcpStream, config: &Config) -> io::Result<()> {
+    conexion.set_read_timeout(Some(ESPERA))?;
+    conexion.set_write_timeout(Some(ESPERA))?;
+    let _ = conexion.set_nodelay(true);
+    let mut lector = BufReader::new(conexion.try_clone()?);
+    let mut escritor = conexion;
+    loop {
+        let cabecera = match leer_cabecera(&mut lector)? {
+            Lectura::Cerrada => return Ok(()),
+            Lectura::Grande => {
+                escribir(
+                    &mut escritor,
+                    &media::status(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE),
+                    true,
+                    false,
+                )?;
+                return Ok(());
+            }
+            Lectura::Lista(cabecera) => cabecera,
+        };
+        let (respuesta, cuerpo, seguir) = responder(&cabecera, config);
+        escribir(&mut escritor, &respuesta, !seguir, cuerpo)?;
+        if !seguir {
+            return Ok(());
+        }
+    }
+}
+
+enum Lectura {
+    Cerrada,
+    Grande,
+    Lista(String),
+}
+
+/// Lee una cabecera de petición, hasta la línea en blanco.
+fn leer_cabecera<R: BufRead>(lector: &mut R) -> io::Result<Lectura> {
+    let mut cabecera = Vec::new();
+    loop {
+        let mut linea = Vec::new();
+        let limite = (MAX_CABECERA + 1 - cabecera.len()) as u64;
+        let leidos = lector.by_ref().take(limite).read_until(b'\n', &mut linea)?;
+        if leidos == 0 {
+            return Ok(if cabecera.is_empty() {
+                Lectura::Cerrada
+            } else {
+                Lectura::Grande
+            });
+        }
+        cabecera.extend_from_slice(&linea);
+        if cabecera.len() > MAX_CABECERA {
+            return Ok(Lectura::Grande);
+        }
+        if linea == b"\r\n" || linea == b"\n" {
+            // Líneas vacías antes de la petición: se ignoran (RFC 9112 §2.2).
+            if cabecera.len() == linea.len() {
+                cabecera.clear();
+                continue;
+            }
+            return Ok(match String::from_utf8(cabecera) {
+                Ok(texto) => Lectura::Lista(texto),
+                Err(_) => Lectura::Grande,
+            });
+        }
+    }
+}
+
+/// Decide la respuesta a una cabecera. Devuelve también si se envía el
+/// cuerpo (no en `HEAD`) y si la conexión sigue abierta.
+fn responder(cabecera: &str, config: &Config) -> (Response<Vec<u8>>, bool, bool) {
+    let cerrar = |code| (media::status(code), true, false);
+    let mut lineas = cabecera.lines();
+    let Some(primera) = lineas.next() else {
+        return cerrar(StatusCode::BAD_REQUEST);
+    };
+    let mut partes = primera.split(' ');
+    let (Some(metodo), Some(destino), Some(version), None) =
+        (partes.next(), partes.next(), partes.next(), partes.next())
+    else {
+        return cerrar(StatusCode::BAD_REQUEST);
+    };
+    if version != "HTTP/1.1" && version != "HTTP/1.0" {
+        return cerrar(StatusCode::HTTP_VERSION_NOT_SUPPORTED);
+    }
+
+    let mut host = None;
+    let mut range = None;
+    let mut origin = None;
+    let mut con_cuerpo = false;
+    let mut cerrar_despues = version == "HTTP/1.0";
+    for linea in lineas {
+        if linea.is_empty() {
+            continue;
+        }
+        let Some((nombre, valor)) = linea.split_once(':') else {
+            return cerrar(StatusCode::BAD_REQUEST);
+        };
+        // El nombre es un token: sin espacios ni nada raro (RFC 9110 §5.1).
+        if nombre.is_empty()
+            || !nombre
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+        {
+            return cerrar(StatusCode::BAD_REQUEST);
+        }
+        let valor = valor.trim();
+        match nombre.to_ascii_lowercase().as_str() {
+            // Dos `Host` es una petición mal formada (RFC 9112 §3.2).
+            "host" if host.is_some() => return cerrar(StatusCode::BAD_REQUEST),
+            "host" => host = Some(valor),
+            "range" => range = Some(valor.to_owned()),
+            "origin" => origin = Some(valor.to_owned()),
+            "content-length" => con_cuerpo |= valor != "0",
+            "transfer-encoding" => con_cuerpo = true,
+            "connection" => {
+                let valor = valor.to_ascii_lowercase();
+                if valor.split(',').any(|v| v.trim() == "close") {
+                    cerrar_despues = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    // Contra el DNS rebinding: solo vale la dirección tal cual.
+    if host != Some(config.host.as_str()) {
+        return cerrar(StatusCode::MISDIRECTED_REQUEST);
+    }
+    // Ninguna petición válida lleva cuerpo; leerlo no sirve de nada.
+    if con_cuerpo {
+        return cerrar(StatusCode::BAD_REQUEST);
+    }
+    let Some((kind, id)) = ruta(destino, &config.clave) else {
+        return cerrar(StatusCode::NOT_FOUND);
+    };
+    let seguir = !cerrar_despues;
+    match metodo {
+        "GET" | "HEAD" => {
+            let peticion = Peticion {
+                kind,
+                id,
+                range,
+                origin,
+            };
+            ((config.atender)(&peticion), metodo == "GET", seguir)
+        }
+        // El motor web no suele preguntar antes de pedir un vídeo, pero si lo
+        // hace se le contesta con el mismo origen que tendrá el vídeo.
+        "OPTIONS" => {
+            let mut respuesta = media::status(StatusCode::NO_CONTENT);
+            let permitido = media::allowed_origin(origin.as_deref(), config.dev_origin.as_deref())
+                .and_then(|o| header::HeaderValue::from_str(o).ok());
+            let cabeceras = respuesta.headers_mut();
+            cabeceras.insert(header::VARY, header::HeaderValue::from_static("origin"));
+            if let Some(permitido) = permitido {
+                cabeceras.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, permitido);
+                cabeceras.insert(
+                    header::ACCESS_CONTROL_ALLOW_METHODS,
+                    header::HeaderValue::from_static("GET, HEAD"),
+                );
+                cabeceras.insert(
+                    header::ACCESS_CONTROL_ALLOW_HEADERS,
+                    header::HeaderValue::from_static("range"),
+                );
+            }
+            (respuesta, false, seguir)
+        }
+        _ => {
+            let mut respuesta = media::status(StatusCode::METHOD_NOT_ALLOWED);
+            respuesta.headers_mut().insert(
+                header::ALLOW,
+                header::HeaderValue::from_static("GET, HEAD, OPTIONS"),
+            );
+            (respuesta, false, false)
+        }
+    }
+}
+
+/// `/<clave>/video/<id>` o `/<clave>/movimiento/<id>`. Cualquier otra cosa,
+/// también con la clave, es `None`.
+fn ruta(destino: &str, clave: &str) -> Option<(Kind, i64)> {
+    let resto = destino.strip_prefix('/')?;
+    let (dada, resto) = resto.split_once('/')?;
+    if !misma_clave(dada, clave) {
+        return None;
+    }
+    // Sin `%2F` ni consultas: la interfaz pide siempre la forma limpia.
+    if resto.contains('%') || resto.contains('?') {
+        return None;
+    }
+    match media::parse(resto)? {
+        (kind @ (Kind::Video | Kind::Motion), id) => Some((kind, id)),
+        _ => None,
+    }
+}
+
+/// Compara la clave sin cortar en el primer byte distinto, para no dar pistas
+/// por el tiempo de respuesta.
+fn misma_clave(dada: &str, clave: &str) -> bool {
+    dada.len() == clave.len()
+        && dada
+            .bytes()
+            .zip(clave.bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
+/// Escribe `respuesta` en HTTP/1.1. `Content-Length` siempre va, también en
+/// `HEAD` y en las respuestas vacías, para que el cliente sepa dónde acaba.
+fn escribir(
+    salida: &mut impl Write,
+    respuesta: &Response<Vec<u8>>,
+    cerrar: bool,
+    con_cuerpo: bool,
+) -> io::Result<()> {
+    let status = respuesta.status();
+    let mut texto = format!(
+        "HTTP/1.1 {} {}\r\n",
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("")
+    );
+    for (nombre, valor) in respuesta.headers() {
+        if nombre == header::CONTENT_LENGTH || nombre == header::CONNECTION {
+            continue;
+        }
+        let Ok(valor) = valor.to_str() else { continue };
+        texto.push_str(&format!("{nombre}: {valor}\r\n"));
+    }
+    texto.push_str(&format!(
+        "content-length: {}\r\nconnection: {}\r\n\r\n",
+        respuesta.body().len(),
+        if cerrar { "close" } else { "keep-alive" }
+    ));
+    salida.write_all(texto.as_bytes())?;
+    if con_cuerpo {
+        salida.write_all(respuesta.body())?;
+    }
+    salida.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use super::*;
+
+    /// Un servidor que responde con `video/<id>` en el cuerpo, como si fuera
+    /// el vídeo, y guarda la última petición.
+    fn servidor() -> (Servidor, Arc<std::sync::Mutex<Option<Peticion>>>) {
+        let ultima = Arc::new(std::sync::Mutex::new(None));
+        let guardada = Arc::clone(&ultima);
+        let atender: Arc<Atender> = Arc::new(move |p: &Peticion| {
+            *guardada.lock().unwrap() = Some(p.clone());
+            let mut r = Response::builder()
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header(header::CONTENT_TYPE, "video/mp4")
+                .header(header::CONTENT_RANGE, "bytes 0-4/5")
+                .body(b"video".to_vec())
+                .unwrap();
+            media::allow_origin(&mut r, p.origin.as_deref(), None);
+            r
+        });
+        (Servidor::iniciar(atender, None).unwrap(), ultima)
+    }
+
+    fn host(s: &Servidor) -> String {
+        s.base()
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn clave(s: &Servidor) -> String {
+        s.base().rsplit('/').next().unwrap().to_owned()
+    }
+
+    /// Envía `peticion` y lee hasta que el servidor cierra.
+    fn enviar(s: &Servidor, peticion: &str) -> String {
+        let mut c = TcpStream::connect(host(s)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        c.write_all(peticion.as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = c.read_to_string(&mut out);
+        out
+    }
+
+    fn get(s: &Servidor, ruta: &str, extra: &str) -> String {
+        enviar(
+            s,
+            &format!(
+                "GET {ruta} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n{extra}\r\n",
+                host(s)
+            ),
+        )
+    }
+
+    #[test]
+    fn escucha_solo_en_127_0_0_1_con_clave_de_128_bits() {
+        let (s, _) = servidor();
+        assert!(s.base().starts_with("http://127.0.0.1:"), "{}", s.base());
+        let k = clave(&s);
+        assert_eq!(k.len(), 32);
+        assert!(k.bytes().all(|b| b.is_ascii_hexdigit()));
+        // Cada arranque, otra clave.
+        let (otro, _) = servidor();
+        assert_ne!(clave(&otro), k);
+        assert_eq!(
+            s.guion_inicial(),
+            format!("window.__MNEMOS_MEDIOS__ = \"{}\";", s.base())
+        );
+    }
+
+    #[test]
+    fn sirve_un_video_con_su_rango_y_origen() {
+        let (s, ultima) = servidor();
+        let r = get(
+            &s,
+            &format!("/{}/video/42", clave(&s)),
+            "Range: bytes=0-\r\nOrigin: tauri://localhost\r\n",
+        );
+        assert!(r.starts_with("HTTP/1.1 206 Partial Content\r\n"), "{r}");
+        assert!(r.contains("content-type: video/mp4\r\n"), "{r}");
+        assert!(r.contains("content-length: 5\r\n"), "{r}");
+        assert!(
+            r.contains("access-control-allow-origin: tauri://localhost\r\n"),
+            "{r}"
+        );
+        assert!(r.ends_with("\r\n\r\nvideo"), "{r}");
+        assert_eq!(
+            ultima.lock().unwrap().clone(),
+            Some(Peticion {
+                kind: Kind::Video,
+                id: 42,
+                range: Some("bytes=0-".into()),
+                origin: Some("tauri://localhost".into()),
+            })
+        );
+
+        let r = get(&s, &format!("/{}/movimiento/7", clave(&s)), "");
+        assert!(r.starts_with("HTTP/1.1 206"), "{r}");
+        assert_eq!(ultima.lock().unwrap().as_ref().unwrap().kind, Kind::Motion);
+    }
+
+    #[test]
+    fn un_origen_ajeno_no_puede_leer_el_video() {
+        let (s, _) = servidor();
+        let r = get(
+            &s,
+            &format!("/{}/video/1", clave(&s)),
+            "Origin: https://ejemplo.com\r\n",
+        );
+        assert!(!r.contains("access-control-allow-origin"), "{r}");
+    }
+
+    #[test]
+    fn sin_la_clave_no_hay_nada() {
+        let (s, ultima) = servidor();
+        let mut mala = clave(&s);
+        mala.replace_range(0..1, if mala.starts_with('0') { "1" } else { "0" });
+        for ruta in [
+            "/video/1".to_owned(),
+            format!("/{mala}/video/1"),
+            format!("/{}0/video/1", clave(&s)),
+            "/".to_owned(),
+            format!("/{}", clave(&s)),
+            format!("/{}/", clave(&s)),
+        ] {
+            let r = get(&s, &ruta, "");
+            assert!(r.starts_with("HTTP/1.1 404"), "{ruta}: {r}");
+        }
+        assert!(ultima.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn solo_sirve_videos_y_clips_por_id() {
+        let (s, ultima) = servidor();
+        let k = clave(&s);
+        for ruta in [
+            format!("/{k}/foto/1"),
+            format!("/{k}/miniatura/1"),
+            format!("/{k}/original/1"),
+            format!("/{k}/video/"),
+            format!("/{k}/video/-1"),
+            format!("/{k}/video/1/2"),
+            format!("/{k}/video/../../etc/passwd"),
+            format!("/{k}/video%2F1"),
+            format!("/{k}/video/1?x=1"),
+            format!("/{k}/Originales/a.mp4"),
+        ] {
+            let r = get(&s, &ruta, "");
+            assert!(r.starts_with("HTTP/1.1 404"), "{ruta}: {r}");
+        }
+        assert!(ultima.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn rechaza_otro_host() {
+        let (s, ultima) = servidor();
+        let ruta = format!("/{}/video/1", clave(&s));
+        let puerto = host(&s).split(':').nth(1).unwrap().to_owned();
+        for h in [
+            format!("localhost:{puerto}"),
+            format!("atacante.example:{puerto}"),
+            "127.0.0.1".to_owned(),
+            format!("127.0.0.1:{puerto}.evil"),
+        ] {
+            let r = enviar(&s, &format!("GET {ruta} HTTP/1.1\r\nHost: {h}\r\n\r\n"));
+            assert!(r.starts_with("HTTP/1.1 421"), "{h}: {r}");
+        }
+        // Sin Host, o con dos.
+        let r = enviar(&s, &format!("GET {ruta} HTTP/1.1\r\n\r\n"));
+        assert!(r.starts_with("HTTP/1.1 421"), "{r}");
+        let r = enviar(
+            &s,
+            &format!(
+                "GET {ruta} HTTP/1.1\r\nHost: {0}\r\nHost: {0}\r\n\r\n",
+                host(&s)
+            ),
+        );
+        assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+        assert!(ultima.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn solo_lectura() {
+        let (s, ultima) = servidor();
+        let ruta = format!("/{}/video/1", clave(&s));
+        for metodo in ["POST", "PUT", "DELETE", "PATCH"] {
+            let r = enviar(
+                &s,
+                &format!("{metodo} {ruta} HTTP/1.1\r\nHost: {}\r\n\r\n", host(&s)),
+            );
+            assert!(r.starts_with("HTTP/1.1 405"), "{metodo}: {r}");
+            assert!(r.contains("allow: GET, HEAD, OPTIONS\r\n"), "{r}");
+        }
+        // Un GET con cuerpo tampoco.
+        let r = enviar(
+            &s,
+            &format!(
+                "GET {ruta} HTTP/1.1\r\nHost: {}\r\nContent-Length: 3\r\n\r\nabc",
+                host(&s)
+            ),
+        );
+        assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+        assert!(ultima.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn head_da_las_cabeceras_sin_el_video() {
+        let (s, _) = servidor();
+        let r = enviar(
+            &s,
+            &format!(
+                "HEAD /{}/video/1 HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                clave(&s),
+                host(&s)
+            ),
+        );
+        assert!(r.starts_with("HTTP/1.1 206"), "{r}");
+        assert!(r.contains("content-length: 5\r\n"), "{r}");
+        assert!(r.ends_with("\r\n\r\n"), "{r}");
+    }
+
+    #[test]
+    fn options_contesta_al_origen_de_la_app() {
+        let (s, ultima) = servidor();
+        let r = enviar(
+            &s,
+            &format!(
+                "OPTIONS /{}/video/1 HTTP/1.1\r\nHost: {}\r\nOrigin: tauri://localhost\r\nConnection: close\r\n\r\n",
+                clave(&s),
+                host(&s)
+            ),
+        );
+        assert!(r.starts_with("HTTP/1.1 204"), "{r}");
+        assert!(
+            r.contains("access-control-allow-origin: tauri://localhost\r\n"),
+            "{r}"
+        );
+        assert!(r.contains("access-control-allow-headers: range\r\n"), "{r}");
+        // No se pide ningún vídeo de verdad.
+        assert!(ultima.lock().unwrap().is_none());
+        let r = enviar(
+            &s,
+            &format!(
+                "OPTIONS /{}/video/1 HTTP/1.1\r\nHost: {}\r\nOrigin: https://ejemplo.com\r\nConnection: close\r\n\r\n",
+                clave(&s),
+                host(&s)
+            ),
+        );
+        assert!(r.starts_with("HTTP/1.1 204"), "{r}");
+        assert!(!r.contains("access-control-allow-origin"), "{r}");
+    }
+
+    #[test]
+    fn varias_peticiones_por_la_misma_conexion() {
+        let (s, _) = servidor();
+        let ruta = format!("/{}/video/1", clave(&s));
+        let h = host(&s);
+        let r = enviar(
+            &s,
+            &format!(
+                "GET {ruta} HTTP/1.1\r\nHost: {h}\r\n\r\nGET {ruta} HTTP/1.1\r\nHost: {h}\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(r.matches("HTTP/1.1 206").count(), 2, "{r}");
+        assert!(r.contains("connection: keep-alive\r\n"), "{r}");
+        assert!(r.contains("connection: close\r\n"), "{r}");
+    }
+
+    #[test]
+    fn corta_una_cabecera_demasiado_grande() {
+        let (s, ultima) = servidor();
+        let relleno = "a".repeat(MAX_CABECERA);
+        let r = enviar(
+            &s,
+            &format!(
+                "GET /{}/video/1 HTTP/1.1\r\nHost: {}\r\nX: {relleno}\r\n\r\n",
+                clave(&s),
+                host(&s)
+            ),
+        );
+        assert!(r.starts_with("HTTP/1.1 431"), "{r}");
+        assert!(ultima.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn peticiones_mal_formadas() {
+        let (s, _) = servidor();
+        let k = clave(&s);
+        let h = host(&s);
+        for (peticion, codigo) in [
+            (format!("GET /{k}/video/1\r\nHost: {h}\r\n\r\n"), "400"),
+            (
+                format!("GET /{k}/video/1 HTTP/2.0\r\nHost: {h}\r\n\r\n"),
+                "505",
+            ),
+            (
+                format!("GET /{k}/video/1 HTTP/1.1\r\nHost {h}\r\n\r\n"),
+                "400",
+            ),
+        ] {
+            let r = enviar(&s, &peticion);
+            assert!(
+                r.starts_with(&format!("HTTP/1.1 {codigo}")),
+                "{peticion}: {r}"
+            );
+        }
+    }
+
+    /// De punta a punta con un vídeo de verdad en el disco: los trozos que
+    /// llegan por la red son los bytes del archivo.
+    #[test]
+    fn sirve_los_bytes_del_archivo_por_trozos() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("VID_0001.mp4");
+        // Letras, para poder leer la respuesta como texto.
+        let data: Vec<u8> = (0..20_000).map(|i| b'a' + (i % 26) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let atender: Arc<Atender> =
+            Arc::new(move |p: &Peticion| media::respond_video(&path, p.range.as_deref()));
+        let s = Servidor::iniciar(atender, None).unwrap();
+        let r = get(
+            &s,
+            &format!("/{}/video/1", clave(&s)),
+            "Range: bytes=1000-1999\r\n",
+        );
+        assert!(r.starts_with("HTTP/1.1 206"), "{r}");
+        assert!(
+            r.contains("content-range: bytes 1000-1999/20000\r\n"),
+            "{r}"
+        );
+        assert!(r.contains("accept-ranges: bytes\r\n"), "{r}");
+        let cuerpo = r.split_once("\r\n\r\n").unwrap().1.as_bytes();
+        assert_eq!(cuerpo, &data[1000..2000]);
+    }
+
+    #[test]
+    fn compara_la_clave_entera() {
+        assert!(misma_clave("abc", "abc"));
+        assert!(!misma_clave("abd", "abc"));
+        assert!(!misma_clave("ab", "abc"));
+        assert!(!misma_clave("", "abc"));
+    }
+}

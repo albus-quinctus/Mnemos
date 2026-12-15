@@ -15,7 +15,9 @@
 //! Los vídeos (spec 019) se piden con `mnemos://localhost/video/<id>` y se
 //! sirven **por trozos** (`Range`, respuesta 206): WebKit y AVFoundation no
 //! reproducen ni dejan saltar sin eso, y un vídeo de varios GB no cabe en
-//! memoria.
+//! memoria. Desde la decisión 013 la interfaz los pide al servidor local
+//! (`servidor_medios.rs`), que responde con estas mismas funciones; por
+//! `mnemos://` quedan de respaldo.
 //!
 //! El clip incrustado de una foto con movimiento (spec 025) se pide con
 //! `mnemos://localhost/movimiento/<id>` y se sirve igual, por trozos, pero
