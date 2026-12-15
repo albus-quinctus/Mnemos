@@ -1,15 +1,47 @@
-//! Arranque de la AppImage en compositores Wayland sin escritorio completo.
+//! Arranque de la AppImage: entorno que GTK y GStreamer necesitan.
 //!
-//! La GTK que va dentro de la AppImage aborta al arrancar en Sway, Hyprland y
-//! parecidos cuando el tema de cursor de GSettings está vacío. Allí GSettings no
-//! guarda ajustes que MNEMOS necesite, así que la app se vuelve a ejecutar a sí
-//! misma con `GSETTINGS_BACKEND=memory` antes de que GTK arranque. En GNOME, KDE
-//! y demás escritorios que sí usan GSettings no se toca nada, y si el usuario ya
-//! ha fijado la variable, se respeta. Fuera de la AppImage tampoco se hace nada.
+//! **GSettings.** La GTK que va dentro de la AppImage aborta al arrancar en
+//! Sway, Hyprland y parecidos cuando el tema de cursor de GSettings está vacío.
+//! Allí GSettings no guarda ajustes que MNEMOS necesite, así que la app se
+//! vuelve a ejecutar a sí misma con `GSETTINGS_BACKEND=memory` antes de que GTK
+//! arranque. En GNOME, KDE y demás escritorios que sí usan GSettings no se toca
+//! nada, y si el usuario ya ha fijado la variable, se respeta.
+//!
+//! **Registro de GStreamer.** La AppImage lleva su GStreamer (spec 019). Su
+//! arranque fija `GST_REGISTRY_REUSE_PLUGIN_SCANNER=no` y apunta a los plugins
+//! dentro de la carpeta donde se monta, que cambia en cada ejecución
+//! (`/tmp/.mount_MNEMOS…`). GStreamer guarda en su registro la ruta de cada
+//! plugin, así que su caché nunca valía: la primera vez que se usaba un vídeo
+//! en cada sesión reescaneaba los ~244 plugins, con un proceso por plugin, y la
+//! interfaz se congelaba unos 4 s. Además escribía en la caché del GStreamer
+//! del sistema (`~/.cache/gstreamer-1.0`), lo que deja rastro en modo portátil.
+//!
+//! Ahora la app se relanza con:
+//! - `GST_PLUGIN_SYSTEM_PATH_1_0` y `GST_PLUGIN_PATH_1_0` apuntando a un enlace
+//!   simbólico de ruta fija (`$XDG_RUNTIME_DIR/mnemos/gst-<clave>`) que lleva a
+//!   los plugins de la AppImage montada, para que el registro siga valiendo;
+//! - `GST_REGISTRY_1_0` en una caché propia: `.mnemos-portatil/gstreamer/` en el
+//!   disco en modo portátil y `~/.cache/mnemos/gstreamer/` si no;
+//! - `GST_REGISTRY_REUSE_PLUGIN_SCANNER=yes`, para que, si hay que escanear
+//!   (primera vez o versión nueva), lo haga un solo proceso.
+//!
+//! La clave sale del tamaño y la fecha del archivo `.AppImage`: una versión
+//! nueva usa otro enlace y otro registro, y el registro de la anterior se borra.
+//! Si el usuario ha fijado `GST_REGISTRY_1_0`, no se toca GStreamer.
+//!
+//! Las dos cosas se hacen en una sola nueva ejecución. Fuera de la AppImage no
+//! se hace nada.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::portatil;
 
 /// Escritorios que guardan sus ajustes en GSettings (valores de
 /// `XDG_CURRENT_DESKTOP`, que puede llevar varios separados por `:`).
@@ -17,6 +49,17 @@ const ESCRITORIOS_CON_GSETTINGS: &[&str] = &[
     "GNOME", "KDE", "Cinnamon", "XFCE", "MATE", "Budgie", "Unity", "Pantheon", "Deepin", "COSMIC",
     "LXQt", "LXDE",
 ];
+
+/// Variables de GStreamer que fija el arranque de la AppImage
+/// (`apprun-hooks/linuxdeploy-plugin-gstreamer.sh`) y la que se añade aquí.
+const GST_SISTEMA: &str = "GST_PLUGIN_SYSTEM_PATH_1_0";
+const GST_PLUGINS: &str = "GST_PLUGIN_PATH_1_0";
+const GST_REGISTRO: &str = "GST_REGISTRY_1_0";
+const GST_REUTILIZAR: &str = "GST_REGISTRY_REUSE_PLUGIN_SCANNER";
+
+/// Prefijo y extensión de los registros guardados en la caché propia.
+const PREFIJO_REGISTRO: &str = "registro-";
+const EXTENSION_REGISTRO: &str = ".bin";
 
 /// Decide si hay que forzar `GSETTINGS_BACKEND=memory`, leyendo las variables
 /// de entorno con `var`.
@@ -32,37 +75,189 @@ fn necesita_gsettings_en_memoria(var: impl Fn(&str) -> Option<OsString>) -> bool
         .any(|e| ESCRITORIOS_CON_GSETTINGS.iter().any(|c| e.contains(c)))
 }
 
-/// Si hace falta, vuelve a ejecutar MNEMOS con `GSETTINGS_BACKEND=memory`. Hay
-/// que llamarla lo primero, antes de que arranque GTK. Si la nueva ejecución no
-/// se puede lanzar, sigue como si nada.
+/// Carpeta de plugins del GStreamer que lleva la AppImage, si hay que preparar
+/// su registro: dentro de la AppImage, con sus plugins dentro de `APPDIR` y sin
+/// un `GST_REGISTRY_1_0` fijado (por el usuario o por un relanzamiento previo).
+fn plugins_de_la_appimage(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let definida = |nombre: &str| var(nombre).filter(|v| !v.is_empty());
+    definida("APPIMAGE")?;
+    let appdir = PathBuf::from(definida("APPDIR")?);
+    if definida(GST_REGISTRO).is_some() {
+        return None;
+    }
+    let plugins = PathBuf::from(definida(GST_SISTEMA)?);
+    (plugins.is_absolute() && plugins.starts_with(&appdir)).then_some(plugins)
+}
+
+/// Carpeta donde se guarda el registro de GStreamer: en el disco en modo
+/// portátil y en la caché del usuario si no.
+fn carpeta_registro(
+    raiz: Option<&Path>,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Option<PathBuf> {
+    if let Some(raiz) = raiz {
+        return Some(portatil::carpeta_config(raiz).join("gstreamer"));
+    }
+    let absoluta = |nombre: &str| {
+        var(nombre)
+            .map(PathBuf::from)
+            .filter(|ruta| ruta.is_absolute())
+    };
+    let cache =
+        absoluta("XDG_CACHE_HOME").or_else(|| absoluta("HOME").map(|h| h.join(".cache")))?;
+    Some(cache.join("mnemos").join("gstreamer"))
+}
+
+/// Clave de una versión de la AppImage: su tamaño y su fecha de modificación.
+fn clave(tamano: u64, fecha: i64) -> String {
+    let mut hasher = DefaultHasher::new();
+    (tamano, fecha).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn nombre_registro(clave: &str) -> String {
+    format!("{PREFIJO_REGISTRO}{clave}{EXTENSION_REGISTRO}")
+}
+
+/// Borra los registros de otras versiones de la AppImage.
+fn borrar_registros_viejos(carpeta: &Path, actual: &str) {
+    let Ok(entradas) = fs::read_dir(carpeta) else {
+        return;
+    };
+    for entrada in entradas.flatten() {
+        let nombre = entrada.file_name();
+        let nombre = nombre.to_string_lossy();
+        if nombre.starts_with(PREFIJO_REGISTRO)
+            && nombre.ends_with(EXTENSION_REGISTRO)
+            && nombre != actual
+        {
+            let _ = fs::remove_file(entrada.path());
+        }
+    }
+}
+
+/// Deja `enlace` apuntando a `destino` y lo devuelve. Si el enlace ya lleva a
+/// otra carpeta que sigue existiendo, es de otra ventana de MNEMOS abierta con
+/// la misma AppImage: no se cambia, porque esa ventana carga sus plugins a
+/// través de él, y se devuelve `None`.
+fn enlace_estable(enlace: &Path, destino: &Path) -> io::Result<Option<PathBuf>> {
+    match fs::read_link(enlace) {
+        Ok(actual) if actual == destino => return Ok(Some(enlace.to_owned())),
+        Ok(actual) if actual.is_dir() => return Ok(None),
+        Ok(_) => fs::remove_file(enlace)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    if let Some(carpeta) = enlace.parent() {
+        fs::create_dir_all(carpeta)?;
+    }
+    std::os::unix::fs::symlink(destino, enlace)?;
+    Ok(Some(enlace.to_owned()))
+}
+
+/// Variables de GStreamer para relanzar la AppImage, o ninguna si no hace
+/// falta. Crea la carpeta del registro y el enlace a los plugins.
+fn variables_gstreamer(var: impl Fn(&str) -> Option<OsString>) -> Vec<(&'static str, OsString)> {
+    let Some(plugins) = plugins_de_la_appimage(&var) else {
+        return Vec::new();
+    };
+    let Some(appimage) = var("APPIMAGE") else {
+        return Vec::new();
+    };
+    let Ok(datos) = fs::metadata(&appimage) else {
+        return Vec::new();
+    };
+    let clave = clave(datos.size(), datos.mtime());
+    let raiz = portatil::raiz();
+    let Some(carpeta) = carpeta_registro(raiz.as_deref(), &var) else {
+        return Vec::new();
+    };
+    if let Err(e) = fs::create_dir_all(&carpeta) {
+        eprintln!(
+            "MNEMOS: no se pudo crear la caché de GStreamer en {}: {e}",
+            carpeta.display()
+        );
+        return Vec::new();
+    }
+    let registro = nombre_registro(&clave);
+    borrar_registros_viejos(&carpeta, &registro);
+
+    let mut variables = vec![
+        (GST_REUTILIZAR, OsString::from("yes")),
+        (GST_REGISTRO, carpeta.join(&registro).into_os_string()),
+    ];
+    let enlace = var("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|r| r.is_absolute() && r.is_dir())
+        .map(|r| r.join("mnemos").join(format!("gst-{clave}")));
+    let estable = match enlace.map(|e| enlace_estable(&e, &plugins)) {
+        Some(Ok(estable)) => estable,
+        Some(Err(e)) => {
+            eprintln!("MNEMOS: no se pudo enlazar los plugins de GStreamer: {e}");
+            None
+        }
+        None => None,
+    };
+    if let Some(estable) = estable {
+        for nombre in [GST_SISTEMA, GST_PLUGINS] {
+            if var(nombre).as_deref() == Some(plugins.as_os_str()) {
+                variables.push((nombre, estable.clone().into_os_string()));
+            }
+        }
+    }
+    variables
+}
+
+/// Si hace falta, vuelve a ejecutar MNEMOS con el entorno que GTK y GStreamer
+/// necesitan. Hay que llamarla lo primero, antes de que arranque GTK. Si la
+/// nueva ejecución no se puede lanzar, sigue como si nada.
 pub fn preparar() {
-    if !necesita_gsettings_en_memoria(|n| std::env::var_os(n)) {
+    let var = |n: &str| std::env::var_os(n);
+    let mut variables = variables_gstreamer(var);
+    if necesita_gsettings_en_memoria(var) {
+        variables.push(("GSETTINGS_BACKEND", OsString::from("memory")));
+    }
+    if variables.is_empty() {
         return;
     }
     let Ok(ejecutable) = std::env::current_exe() else {
         return;
     };
+    let nombres: Vec<&str> = variables.iter().map(|(n, _)| *n).collect();
     let error = Command::new(ejecutable)
         .args(std::env::args_os().skip(1))
-        .env("GSETTINGS_BACKEND", "memory")
+        .envs(variables.iter().map(|(n, v)| (OsStr::new(n), v)))
         .exec();
-    eprintln!("MNEMOS: no se pudo relanzar con GSETTINGS_BACKEND=memory: {error}");
+    eprintln!(
+        "MNEMOS: no se pudo relanzar con {}: {error}",
+        nombres.join(", ")
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn decide(vars: &[(&str, &str)]) -> bool {
-        necesita_gsettings_en_memoria(|n| {
+    fn entorno(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let vars: Vec<(String, String)> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |n| {
             vars.iter()
-                .find(|(k, _)| *k == n)
+                .find(|(k, _)| k == n)
                 .map(|(_, v)| OsString::from(v))
-        })
+        }
+    }
+
+    fn decide(vars: &[(&str, &str)]) -> bool {
+        necesita_gsettings_en_memoria(entorno(vars))
     }
 
     const APPIMAGE: (&str, &str) = ("APPIMAGE", "/media/u/FOTOS/MNEMOS-linux.AppImage");
     const WAYLAND: (&str, &str) = ("WAYLAND_DISPLAY", "wayland-1");
+    const APPDIR: (&str, &str) = ("APPDIR", "/tmp/.mount_MNEMOSab12cd");
+    const PLUGINS: &str = "/tmp/.mount_MNEMOSab12cd/usr/lib/gstreamer-1.0";
 
     #[test]
     fn en_sway_desde_la_appimage_se_fuerza() {
@@ -108,5 +303,133 @@ mod tests {
             WAYLAND,
             ("GSETTINGS_BACKEND", "memory")
         ]));
+    }
+
+    #[test]
+    fn el_gstreamer_de_la_appimage_se_prepara() {
+        assert_eq!(
+            plugins_de_la_appimage(entorno(&[APPIMAGE, APPDIR, (GST_SISTEMA, PLUGINS)])),
+            Some(PathBuf::from(PLUGINS))
+        );
+    }
+
+    #[test]
+    fn gstreamer_fuera_de_la_appimage_o_con_registro_fijado_no() {
+        // Fuera de la AppImage.
+        assert_eq!(
+            plugins_de_la_appimage(entorno(&[APPDIR, (GST_SISTEMA, PLUGINS)])),
+            None
+        );
+        // AppImage sin GStreamer dentro.
+        assert_eq!(plugins_de_la_appimage(entorno(&[APPIMAGE, APPDIR])), None);
+        // Plugins del sistema, no de la AppImage.
+        assert_eq!(
+            plugins_de_la_appimage(entorno(&[
+                APPIMAGE,
+                APPDIR,
+                (GST_SISTEMA, "/usr/lib/gstreamer-1.0")
+            ])),
+            None
+        );
+        // Registro fijado por el usuario o por un relanzamiento anterior.
+        assert_eq!(
+            plugins_de_la_appimage(entorno(&[
+                APPIMAGE,
+                APPDIR,
+                (GST_SISTEMA, PLUGINS),
+                (GST_REGISTRO, "/home/u/mi-registro.bin")
+            ])),
+            None
+        );
+    }
+
+    #[test]
+    fn el_registro_va_al_disco_en_modo_portatil_y_a_la_cache_si_no() {
+        let sin_variables = entorno(&[]);
+        assert_eq!(
+            carpeta_registro(Some(Path::new("/media/u/FOTOS")), &sin_variables),
+            Some(PathBuf::from("/media/u/FOTOS/.mnemos-portatil/gstreamer"))
+        );
+        assert_eq!(
+            carpeta_registro(None, entorno(&[("HOME", "/home/u")])),
+            Some(PathBuf::from("/home/u/.cache/mnemos/gstreamer"))
+        );
+        assert_eq!(
+            carpeta_registro(
+                None,
+                entorno(&[("HOME", "/home/u"), ("XDG_CACHE_HOME", "/datos/cache")])
+            ),
+            Some(PathBuf::from("/datos/cache/mnemos/gstreamer"))
+        );
+        assert_eq!(
+            carpeta_registro(None, entorno(&[("HOME", "relativa")])),
+            None
+        );
+        assert_eq!(carpeta_registro(None, sin_variables), None);
+    }
+
+    #[test]
+    fn la_clave_cambia_con_la_version_de_la_appimage() {
+        assert_eq!(clave(100, 5), clave(100, 5));
+        assert_ne!(clave(100, 5), clave(101, 5));
+        assert_ne!(clave(100, 5), clave(100, 6));
+        assert_eq!(clave(100, 5).len(), 16);
+    }
+
+    #[test]
+    fn se_borran_solo_los_registros_de_otras_versiones() {
+        let dir = tempfile::tempdir().unwrap();
+        let actual = nombre_registro("aaaa");
+        for nombre in [
+            actual.as_str(),
+            "registro-bbbb.bin",
+            "otro.bin",
+            "registro-cccc.txt",
+        ] {
+            fs::write(dir.path().join(nombre), b"").unwrap();
+        }
+        borrar_registros_viejos(dir.path(), &actual);
+        let mut quedan: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        quedan.sort();
+        assert_eq!(
+            quedan,
+            ["otro.bin", "registro-aaaa.bin", "registro-cccc.txt"]
+        );
+    }
+
+    #[test]
+    fn el_enlace_se_crea_se_reutiliza_y_se_cambia_si_el_montaje_ya_no_existe() {
+        let dir = tempfile::tempdir().unwrap();
+        let enlace = dir.path().join("mnemos").join("gst-clave");
+        let montaje1 = dir.path().join("montaje1");
+        let montaje2 = dir.path().join("montaje2");
+        fs::create_dir(&montaje1).unwrap();
+        fs::create_dir(&montaje2).unwrap();
+
+        assert_eq!(
+            enlace_estable(&enlace, &montaje1).unwrap(),
+            Some(enlace.clone())
+        );
+        assert_eq!(fs::read_link(&enlace).unwrap(), montaje1);
+        // Misma ejecución relanzada: el enlace ya está bien.
+        assert_eq!(
+            enlace_estable(&enlace, &montaje1).unwrap(),
+            Some(enlace.clone())
+        );
+
+        // Otra ventana abierta con la misma AppImage: no se le quita el enlace.
+        assert_eq!(enlace_estable(&enlace, &montaje2).unwrap(), None);
+        assert_eq!(fs::read_link(&enlace).unwrap(), montaje1);
+
+        // La ejecución anterior ya cerró y su montaje desapareció.
+        fs::remove_dir(&montaje1).unwrap();
+        assert_eq!(
+            enlace_estable(&enlace, &montaje2).unwrap(),
+            Some(enlace.clone())
+        );
+        assert_eq!(fs::read_link(&enlace).unwrap(), montaje2);
     }
 }
