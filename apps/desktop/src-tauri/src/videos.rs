@@ -58,6 +58,8 @@ const VARIABLES_DE_LA_APPIMAGE: &[&str] = &[
     "GI_TYPELIB_PATH",
     "GSETTINGS_SCHEMA_DIR",
     "GST_REGISTRY_REUSE_PLUGIN_SCANNER",
+    // Registro propio que fija `entorno_linux.rs` al relanzar la AppImage.
+    "GST_REGISTRY_1_0",
     "GST_PLUGIN_SYSTEM_PATH_1_0",
     "GST_PLUGIN_PATH_1_0",
     "GST_PLUGIN_SCANNER_1_0",
