@@ -22,6 +22,9 @@ mnemos-core.workspace = true
 mnemos-imaging.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Clave del servidor local de vídeos (decisión 013). Ya llegaba al árbol por
+# `tempfile` y `uuid`: no añade ningún crate nuevo.
+getrandom = "0.4"
 tauri = { version = "2", features = [] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
