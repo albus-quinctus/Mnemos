@@ -155,16 +155,36 @@ Esto cierra la F1. Sigue `docs/guias/medir-en-el-equipo-real.md` (con la nota de
 
 ## Resultados del 15 dic 2026
 
-Prueba en el ThinkPad T480 (Arch + Sway), disco FOTOS (exFAT) con la biblioteca en la raíz, AppImage `dev-7ffd8aa`.
+Prueba en el ThinkPad T480 (Debian Trixie + Sway), disco FOTOS (exFAT) con la biblioteca en la raíz, AppImage `dev-7ffd8aa`.
 
 | Punto | Resultado |
 |---|---|
 | R5 | ✅ 1 518 archivos y 9,5 GB en `Originales`; 1 518 fotos en la base; 13 álbumes, 37 pilas, 43 lugares, 0 fallos de miniatura. |
-| R3 | ⚠️ Biblioteca abierta en 0,9 s, pero la primera página de la cuadrícula sale a ~4 s (la consulta tarda 4 ms). Con el binario compilado en local, sin AppImage, sale en ~0,5 s: sospecha de que la AppImage reescanea GStreamer en cada arranque (sin demostrar). |
+| R3 | ⚠️ Biblioteca abierta en 0,9 s, pero la primera página de la cuadrícula sale a ~4 s (la consulta tarda 4 ms). Después se vio que el retraso aparece al usar el primer vídeo de cada sesión: GStreamer reescanea sus 244 plugins en cada arranque de la AppImage (3,7 s; 1,3 s con el escáner reutilizado). Arreglo en #280. |
 | C1 | ✅ Visor: fotos nítidas en 8–15 ms. |
 | E1, E2 | ❌ En la AppImage de Linux ningún vídeo se reproducía ni tenía miniatura nueva: el reproductor de WebKit no lee `mnemos://` (ni con `WEBKIT_GST_ALLOWED_URI_PROTOCOLS`, porque a GStreamer le falta el manejador). Arreglo en #277 (servidor local en `127.0.0.1`) y #278 (miniaturas negras). Probado con un binario local sobre WebKitGTK 2.54: los vídeos grandes (127–187 MiB) se reproducen enteros. **Falta probarlo con la AppImage del CI (WebKit de Ubuntu 22.04).** |
 | E1 (miniaturas) | ❌ Con #277 salían miniaturas negras: WebKitGTK no descodifica un vídeo que no está en la página. Arreglo en #278. |
 | D, F–Q | Sin probar todavía. |
+
+## Resultados del 16 dic 2026
+
+`develop` en `4f35f0a` (con #277, #278, #279 y #280). Núcleo probado con la CLI `mnemos` sobre una copia de la biblioteca, sin tocar el disco FOTOS, y los vídeos con la AppImage del CI (WebKit de Ubuntu 22.04).
+
+| Punto | Resultado |
+|---|---|
+| A3 | ✅ Copia de `.mnemos/` hecha e idéntica. |
+| R5 | ✅ Antes y después: 1 518 archivos y 10 099 126 982 bytes en `Originales`. |
+| B1 | ✅ Importar el Takeout que está dentro de la biblioteca ya no se rechaza (0 copiadas, 1 855 repetidas). |
+| B2 | ✅ Importar desde `Originales` o `.mnemos` se rechaza con aviso claro. |
+| B3–B6 | ✅ Biblioteca nueva desde cero: 1 518 copiadas en 8 min 24 s y coincide con la real (87 archivadas, 14 de ellas vídeos; 13 álbumes; 37 pilas; 1 052 con GPS; 116 vídeos con duración). |
+| O1–O3 | ✅ Copia diaria del 15 y del 16; comprobar da «todo en orden» (1 518 fotos, 27 s); restaurar guarda antes la base actual. |
+| O4 | ✅ Carpeta movida a mano (133 fotos): reubicadas, con favoritos, álbumes y pilas intactos y sin duplicados. |
+| O5, I3 | ✅ «Olvidar» pide confirmación y no borra archivos; vaciar la papelera borra solo esos archivos. |
+| J1, J2 | ✅ Sin duplicados exactos; 64 grupos de parecidas (162 fotos). |
+| M2, M4 | ✅ 43 lugares, 1 052 fotos con lugar; cortar con `Ctrl+C` y relanzar continúa. |
+| E1 | ✅ AppImage del CI: las 116 miniaturas de vídeo se rehicieron en menos de 90 s, sin negras ni fallos. Los vídeos se sirven enteros por `127.0.0.1`, también los de 107–230 MB. |
+| R3 | ⚠️ En #280 el registro de GStreamer no se reutilizaba: el `AppRun` deja `GST_PLUGIN_SYSTEM_PATH_1_0` con un `:` al final y el enlace estable apuntaba a una ruta inexistente. Corregido aparte. |
+| E2 y el resto | Pendientes de pulsar en la ventana: reproducción en el visor, copiar y descargar, `F11`, tema, editor, diapositivas. |
 
 ---
 
