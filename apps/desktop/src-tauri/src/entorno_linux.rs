@@ -116,6 +116,9 @@ const CARPETAS_DEL_SISTEMA: &[&str] = &[
 /// Prefijo y extensión de los registros guardados en la caché propia.
 const PREFIJO_REGISTRO: &str = "registro-";
 const EXTENSION_REGISTRO: &str = ".bin";
+/// Nombres que se prueban, en orden, para la carpeta del enlace a los plugins
+/// dentro de `XDG_RUNTIME_DIR`.
+const NOMBRES_CARPETA_ENLACES: &[&str] = &["mnemos", "mnemos-gst"];
 
 /// Decide si hay que forzar `GSETTINGS_BACKEND=memory`, leyendo las variables
 /// de entorno con `var`.
@@ -236,8 +239,14 @@ fn carpeta_privada(ruta: &Path) -> bool {
 
 /// `carpeta` dentro de una carpeta privada: la crea solo para el usuario si
 /// no existe y la devuelve si cumple [`carpeta_privada`].
+///
+/// Versiones anteriores de MNEMOS la creaban con los permisos por defecto
+/// (775). Si es una carpeta de verdad del usuario pero con permisos de más, se
+/// le quitan: como la carpeta de arriba es privada, nadie más ha podido
+/// cambiarla entre la comprobación y el cambio. Si es un enlace, un archivo o
+/// de otro usuario, no se toca y se devuelve `None`.
 fn carpeta_propia(carpeta: &Path) -> Option<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     match fs::DirBuilder::new().mode(0o700).create(carpeta) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -246,7 +255,31 @@ fn carpeta_propia(carpeta: &Path) -> Option<PathBuf> {
             return None;
         }
     }
+    let abierta = carpeta.is_absolute()
+        && fs::symlink_metadata(carpeta).is_ok_and(|datos| {
+            datos.file_type().is_dir()
+                && datos.uid() == rustix::process::geteuid().as_raw()
+                && datos.mode() & 0o077 != 0
+        });
+    if abierta && let Err(e) = fs::set_permissions(carpeta, fs::Permissions::from_mode(0o700)) {
+        eprintln!(
+            "MNEMOS: no se pudo dejar privada {}: {e}",
+            carpeta.display()
+        );
+    }
     carpeta_privada(carpeta).then(|| carpeta.to_owned())
+}
+
+/// Carpeta para el enlace a los plugins dentro de `XDG_RUNTIME_DIR`. Si
+/// `mnemos` no sirve (es un enlace, un archivo o de otro usuario), se prueba
+/// con otro nombre.
+fn carpeta_de_enlaces(runtime: &Path) -> Option<PathBuf> {
+    if !carpeta_privada(runtime) {
+        return None;
+    }
+    NOMBRES_CARPETA_ENLACES
+        .iter()
+        .find_map(|nombre| carpeta_propia(&runtime.join(nombre)))
 }
 
 /// Deja `enlace` apuntando a `destino` y lo devuelve. Si el enlace ya lleva a
@@ -303,9 +336,7 @@ fn variables_gstreamer(
         (GST_REGISTRO, carpeta.join(&registro).into_os_string()),
     ];
     let enlace = var("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|r| carpeta_privada(r))
-        .and_then(|r| carpeta_propia(&r.join("mnemos")))
+        .and_then(|r| carpeta_de_enlaces(Path::new(&r)))
         .map(|carpeta| carpeta.join(format!("gst-{clave}")));
     let estable = match enlace.map(|e| enlace_estable(&e, &plugins)) {
         Some(Ok(estable)) => estable,
@@ -759,13 +790,18 @@ mod tests {
         // Ya existe: vale igual.
         assert_eq!(carpeta_propia(&propia), Some(propia.clone()));
 
-        // Con permisos para el grupo o los demás, no.
-        for modo in [0o750, 0o705, 0o777, 0o1777] {
+        // Con permisos para el grupo o los demás no es privada, pero si es
+        // del usuario (versiones anteriores la creaban con 775) se arregla.
+        for modo in [0o750, 0o705, 0o775, 0o777, 0o1777] {
             fs::set_permissions(&propia, fs::Permissions::from_mode(modo)).unwrap();
             assert!(!carpeta_privada(&propia), "{modo:o}");
-            assert_eq!(carpeta_propia(&propia), None, "{modo:o}");
+            assert_eq!(carpeta_propia(&propia), Some(propia.clone()), "{modo:o}");
+            assert_eq!(
+                fs::symlink_metadata(&propia).unwrap().mode() & 0o7777,
+                0o700,
+                "{modo:o}"
+            );
         }
-        fs::set_permissions(&propia, fs::Permissions::from_mode(0o700)).unwrap();
 
         // Un enlace a una carpeta privada tampoco: podría cambiar de destino.
         let enlace = dir.path().join("enlace");
@@ -813,5 +849,46 @@ mod tests {
             Some(enlace.clone())
         );
         assert_eq!(fs::read_link(&enlace).unwrap(), montaje2);
+    }
+
+    #[test]
+    fn la_carpeta_de_enlaces_se_arregla_o_se_busca_otra() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("runtime");
+        fs::create_dir(&runtime).unwrap();
+
+        // XDG_RUNTIME_DIR que no es privada: nada.
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(carpeta_de_enlaces(&runtime), None);
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Carpeta de una versión anterior con 775: se queda privada.
+        let mnemos = runtime.join("mnemos");
+        fs::create_dir(&mnemos).unwrap();
+        fs::set_permissions(&mnemos, fs::Permissions::from_mode(0o775)).unwrap();
+        assert_eq!(carpeta_de_enlaces(&runtime), Some(mnemos.clone()));
+        assert_eq!(fs::metadata(&mnemos).unwrap().mode() & 0o777, 0o700);
+
+        // Si `mnemos` es un enlace, no se sigue ni se cambia: se usa otra.
+        fs::remove_dir(&mnemos).unwrap();
+        let fuera = dir.path().join("fuera");
+        fs::create_dir(&fuera).unwrap();
+        fs::set_permissions(&fuera, fs::Permissions::from_mode(0o777)).unwrap();
+        std::os::unix::fs::symlink(&fuera, &mnemos).unwrap();
+        let otra = runtime.join("mnemos-gst");
+        assert_eq!(carpeta_de_enlaces(&runtime), Some(otra.clone()));
+        assert_eq!(fs::metadata(&fuera).unwrap().mode() & 0o777, 0o777);
+        assert_eq!(fs::metadata(&otra).unwrap().mode() & 0o777, 0o700);
+
+        // Si es un archivo, igual.
+        fs::remove_file(&mnemos).unwrap();
+        fs::write(&mnemos, b"").unwrap();
+        assert_eq!(carpeta_de_enlaces(&runtime), Some(otra));
+
+        // Si ningún nombre sirve, no hay enlace.
+        fs::remove_dir(runtime.join("mnemos-gst")).unwrap();
+        fs::write(runtime.join("mnemos-gst"), b"").unwrap();
+        assert_eq!(carpeta_de_enlaces(&runtime), None);
     }
 }
