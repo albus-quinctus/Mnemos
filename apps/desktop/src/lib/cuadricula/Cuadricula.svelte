@@ -197,11 +197,23 @@
   }
 
   // Ctrl + A y Esc, salvo con el visor abierto o escribiendo en un campo.
+  // Se atiende en la fase de captura: así ningún otro manejador ni el motor
+  // web (que con Ctrl + A selecciona el texto de la página) llega antes.
+  function alPulsarTeclaCaptura(e: KeyboardEvent) {
+    if (!activa || abierta !== null || !(e.ctrlKey || e.metaKey)) return;
+    const destino = e.target as HTMLElement | null;
+    if (destino?.closest("input, textarea, [contenteditable]")) return;
+    if (teclaSeleccion(e.key, { ctrl: true, mayus: e.shiftKey, codigo: e.code })) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
+
   function alPulsarTecla(e: KeyboardEvent) {
     if (!activa || abierta !== null) return;
     const destino = e.target as HTMLElement | null;
     if (destino?.closest("input, textarea, [contenteditable]")) return;
-    if (teclaSeleccion(e.key, { ctrl: e.ctrlKey || e.metaKey, mayus: e.shiftKey })) {
+    if (teclaSeleccion(e.key, { ctrl: e.ctrlKey || e.metaKey, mayus: e.shiftKey, codigo: e.code })) {
       e.preventDefault();
       return;
     }
@@ -456,7 +468,7 @@
   });
 </script>
 
-<svelte:window onkeydown={alPulsarTecla} />
+<svelte:window onkeydown={alPulsarTecla} onkeydowncapture={alPulsarTeclaCaptura} />
 
 <div
   class="vista"
@@ -785,6 +797,14 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    /* Mayús + clic y Ctrl + A seleccionan fotos, no el texto de la página. */
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .vista :global(:is(input, textarea, [contenteditable])) {
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   .marco {

@@ -992,6 +992,12 @@
       void guardarComo();
       return;
     }
+    // En el visor no hay texto que seleccionar con Ctrl + A, salvo en un campo.
+    if ((e.ctrlKey || e.metaKey) && (e.key === "a" || e.key === "A" || e.code === "KeyA")) {
+      const destino = e.target as HTMLElement | null;
+      if (!destino?.closest("input, textarea, [contenteditable]")) e.preventDefault();
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     // Mientras se escribe la fecha, las teclas son del formulario.
     if (editando && e.target instanceof HTMLElement && e.target.closest(".editar-fecha")) {

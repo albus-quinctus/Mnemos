@@ -21,6 +21,13 @@ export interface FotoSeleccionable {
 export interface Modificadores {
   ctrl?: boolean; // Ctrl, o Cmd en macOS
   mayus?: boolean;
+  codigo?: string; // `KeyboardEvent.code`: la tecla física
+}
+
+// La A por la letra o, con otra distribución de teclado (cirílico, griego…),
+// por la tecla física.
+function esTeclaA(tecla: string, codigo?: string): boolean {
+  return tecla === "a" || tecla === "A" || (codigo === "KeyA" && !/^[a-z]$/i.test(tecla));
 }
 
 export const seleccion = $state({
@@ -150,7 +157,7 @@ export function teclaSeleccion(
     limpiarSeleccion();
     return true;
   }
-  if (mods.ctrl && (tecla === "a" || tecla === "A") && !mods.mayus) {
+  if (mods.ctrl && esTeclaA(tecla, mods.codigo) && !mods.mayus) {
     void seleccionarVista().catch(avisarError);
     return true;
   }

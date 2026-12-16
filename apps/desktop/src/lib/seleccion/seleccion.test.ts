@@ -115,6 +115,12 @@ describe("selección múltiple", () => {
     expect(biblioteca.seleccionarTodo).toHaveBeenCalledWith({ vista: "fotos" });
   });
 
+  it("Ctrl + A vale también con otra distribución de teclado", () => {
+    expect(teclaSeleccion("ф", { ctrl: true, codigo: "KeyA" })).toBe(true);
+    // En AZERTY la A está donde la Q de QWERTY: manda la letra.
+    expect(teclaSeleccion("q", { ctrl: true, codigo: "KeyA" })).toBe(false);
+  });
+
   it("Ctrl + A en una búsqueda selecciona sus resultados", async () => {
     cambiarAmbito({ busqueda: "playa" });
     await seleccionarVista();
