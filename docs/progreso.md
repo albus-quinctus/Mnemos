@@ -2,11 +2,18 @@
 
 > Lo primero que se lee en cada sesión. Mantener corto: estado, siguiente paso y pendientes. El detalle de cada funcionalidad está en su spec (`docs/specs/`).
 
-## Estado (13 dic 2026)
+## Estado (16 dic 2026)
 - **F0** cerrada el 2026-10-25. **F1** (0.1 alfa): specs 001–005 fusionadas; falta su criterio de salida (10 000 fotos reales fluidas desde el HDD, `docs/rendimiento.md`) y publicar la 0.1 alfa (`docs/guias/publicar-una-version.md`).
 - **F2 y F3**: specs 006–021 fusionadas. **022–028** implementadas en `develop`; faltan las pruebas de Paulo. **029** (fotos desaparecidas) y **030** (registro de tiempos) van en los PR de esta tanda.
 - `develop` en `376f6f0` va 961 commits por delante de `main` (`gh api repos/albus-quinctus/mnemos/compare/main...develop --jq .ahead_by`; `main` = commit inicial). Sin etiquetas; versión 0.0.1. CI: rust, frontend, cargo-deny y build en ubuntu-22.04 y macos-latest en verde; **build (windows-latest) falla**: `edits::tests::una_receta_de_mas_de_1_mib_no_se_lee`, sin espacio en el disco del ejecutor (error 112); lo arregla #253.
 - Seguridad: S-01 a S-10 fusionadas (S-07, informativo). Los restos de la revisión van en PR nuevos: lecturas restantes, restaurar exige el esquema, `raw_arg` en «Mostrar en la carpeta», carpeta del clip, bidi y huella en la CLI. Ver `docs/seguridad/2026-12-revision-0.5.md`, «Estado».
+
+## Pruebas del 15–16 dic en el equipo real
+Detalle y puntos en `docs/guias/lista-de-pruebas.md`. Portátil T480 (Debian Trixie + Sway), disco FOTOS (exFAT) con la biblioteca en la raíz.
+- **Bien:** importar el Takeout con la biblioteca en la raíz (#276), copias y comprobar, carpeta movida a mano, papelera con la CLI, parecidas, lugares, copiar/descargar/guardar como, pilas, álbumes y etiquetas, exportar, diapositivas, carpetas, `F11` y tema oscuro. Originales intactos (1 518 archivos, 10 099 126 982 bytes).
+- **Arreglado:** vídeos en la AppImage de Linux (#277, servidor local), miniaturas negras (#278), registro de GStreamer (#280, #282), HEVC 4K por hardware (#283), foto editada que se ve sin editar (#285) y detalles de la interfaz (#286).
+- **Falta:** una AppImage del CI con todo junto (`portatil.yml` en `develop`), no probada aún en el equipo; Live Photos y aviso de edición compartida (K4), que no se pueden probar con esta biblioteca; cierre de F1 con 10 000 fotos reales (hoy 1 518); Windows y macOS.
+- **Decisiones de Paulo sin tomar:** exportar dentro del disco con la biblioteca en la raíz (`FOTOS/Exportadas/`), `MNEMOS.sh` nuevo y publicar la 0.1 alfa.
 
 ## Cimientos y funciones inspiradas en Immich
 Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 0018, 0017, 0021, 0020, 0022, 0023.
