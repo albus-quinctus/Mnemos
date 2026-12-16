@@ -2,7 +2,7 @@
 // aparte y avisa con el evento `exportacion`.
 
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
+import { abrirDialogo } from "#lib/dialogos.ts";
 import {
   cancelarExportacion as cancelar,
   descargarVarias,
@@ -48,7 +48,7 @@ export async function exportarVarias(
   incluirMovimiento = false,
 ): Promise<void> {
   if (ids.length === 0 || enCurso()) return;
-  const carpeta = await open({
+  const carpeta = await abrirDialogo({
     directory: true,
     multiple: false,
     title: tituloSelector(ids.length),

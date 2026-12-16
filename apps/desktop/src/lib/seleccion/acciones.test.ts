@@ -84,6 +84,7 @@ import {
   esTeclaPapelera,
   registrarFotos,
   todasFavoritas,
+  tocaDesarchivar,
 } from "./acciones.svelte";
 import { alternar, cambiarAmbito, limpiarSeleccion, seleccion } from "./seleccion.svelte";
 
@@ -94,7 +95,9 @@ const enLaPapelera = () => [...estado].filter(([, e]) => e.trashed).map(([id]) =
 
 // La cuadrícula solo tiene cargadas las fotos 1 a 4.
 const cargadas = (id: number) =>
-  id <= 4 ? ({ id, favorite: estado.get(id)!.favorite } as FotoCuadricula) : undefined;
+  id <= 4
+    ? ({ id, favorite: estado.get(id)!.favorite, archived: estado.get(id)!.archived } as FotoCuadricula)
+    : undefined;
 const quitarFuente = registrarFotos(cargadas);
 
 describe("acciones de la selección", () => {
@@ -157,6 +160,35 @@ describe("acciones de la selección", () => {
     await alternarArchivo();
     expect(archivadas()).toEqual([]);
     expect(avisos.actual?.texto).toBe("1 foto desarchivada");
+  });
+
+  it("fuera de Archivo, si todas ya estaban archivadas, las desarchiva", async () => {
+    estado.get(1)!.archived = estado.get(2)!.archived = true;
+    cambiarAmbito({ busqueda: "playa" });
+    marcar(1, 2);
+    expect(tocaDesarchivar()).toBe(true);
+    await alternarArchivo();
+    expect(archivadas()).toEqual([]);
+    expect(avisos.actual?.texto).toBe("2 fotos desarchivadas");
+  });
+
+  it("con alguna sin archivar, archiva las que faltan", async () => {
+    estado.get(1)!.archived = true;
+    cambiarAmbito({ busqueda: "playa" });
+    marcar(1, 2);
+    expect(tocaDesarchivar()).toBe(false);
+    await alternarArchivo();
+    expect(archivadas()).toEqual([1, 2]);
+    expect(avisos.actual?.texto).toBe("1 foto archivada");
+  });
+
+  it("con fotos sin cargar que ya estaban archivadas, también las desarchiva", async () => {
+    estado.get(5)!.archived = estado.get(6)!.archived = true;
+    cambiarAmbito({ busqueda: "playa" });
+    marcar(5, 6);
+    await alternarArchivo();
+    expect(archivadas()).toEqual([]);
+    expect(avisos.actual?.texto).toBe("2 fotos desarchivadas");
   });
 
   it("deshacer «Desarchivar» pasa al núcleo la fecha de archivo que tenía", async () => {

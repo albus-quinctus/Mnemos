@@ -123,9 +123,20 @@ export function pistaApilar(): string | null {
   return null;
 }
 
-/** En Archivo la acción es desarchivar; en el resto, archivar. */
+/** Si se está en la vista Archivo. */
 export function enArchivo(): boolean {
   return "vista" in seleccion.ambito && seleccion.ambito.vista === "archivo";
+}
+
+/**
+ * La barra desarchiva en Archivo y, en el resto (búsqueda, álbumes…), cuando
+ * todas las fotos seleccionadas ya están archivadas; si no, archiva.
+ */
+export function tocaDesarchivar(): boolean {
+  if (enArchivo()) return true;
+  if (seleccion.ids.size === 0) return false;
+  for (const id of seleccion.ids) if (!conocida(id)?.archived) return false;
+  return true;
 }
 
 /** En la Papelera (spec 015) la barra restaura y elimina para siempre. */
@@ -184,12 +195,20 @@ export function alternarFavoritos() {
   });
 }
 
-/** Archivar o, dentro de Archivo, desarchivar. */
+/** Archivar o, si ya lo están (o dentro de Archivo), desarchivar. */
 export function alternarArchivo() {
   return ejecutar(async () => {
-    const archivada = !enArchivo();
+    let archivada = !tocaDesarchivar();
     const pilas = sonTodasPilas() ? seleccion.ids.size : 0;
-    const movidas = await archivar([...seleccion.ids], archivada, alcanceDeLaSeleccion());
+    const ids = [...seleccion.ids];
+    const alcance = alcanceDeLaSeleccion();
+    let movidas = await archivar(ids, archivada, alcance);
+    // Como la estrella: si al archivar no cambia ninguna, es que ya lo
+    // estaban todas (alguna sin cargar) y se desarchivan.
+    if (archivada && movidas.changed.length === 0) {
+      archivada = false;
+      movidas = await archivar(ids, false, alcance);
+    }
     const participio = archivada ? "archivada" : "desarchivada";
     terminar(
       pilas > 0

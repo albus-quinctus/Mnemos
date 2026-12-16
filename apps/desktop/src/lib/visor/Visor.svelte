@@ -2,10 +2,11 @@
   // Visor a pantalla completa, estilo Cuarto oscuro (decisión 003). Muestra al
   // instante la miniatura ampliada y la cambia por la foto completa en cuanto
   // carga. La anterior y la siguiente se precargan en memoria.
-  import { open, save } from "@tauri-apps/plugin-dialog";
+  import { abrirDialogo, guardarDialogo } from "#lib/dialogos.ts";
   import { destino } from "#lib/exportacion/exportacion.svelte.ts";
   import { onDestroy, onMount } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import { listen } from "@tauri-apps/api/event";
   import {
     abrirConOtraAplicacion,
     abrirMovimientoFuera,
@@ -26,6 +27,7 @@
     ponerFecha,
     quitarFechaManual,
     type Camara,
+    type EventoMiniaturas,
     type DatosMovimiento,
     type DatosVideo,
     type CarpetaOrigen,
@@ -176,7 +178,31 @@
   // URLs con la versión editada y los cambios de esta sesión (recargas.svelte.ts):
   // si no, al volver a abrir el visor se vería la imagen de antes de editar.
   const urlFoto = (id: number) => fotoUrl(id, edicionDe(id), recargaDe(id));
-  const urlMiniatura = (id: number) => miniaturaUrl(id, edicionDe(id), recargaDe(id));
+
+  // La miniatura de una edición recién guardada (o de otra versión) da 404
+  // hasta que la cola la hace: al avisar la cola de que está, sube su número
+  // para volver a pedirla, y mientras tanto la rota no se enseña.
+  const miniaturasListas = new SvelteMap<number, number>();
+  const miniaturasRotas = new SvelteSet<string>();
+  function urlMiniatura(id: number): string {
+    const url = miniaturaUrl(id, edicionDe(id), recargaDe(id));
+    const lista = miniaturasListas.get(id);
+    return lista ? `${url}${url.includes("?") ? "&" : "?"}l=${lista}` : url;
+  }
+  onMount(() => {
+    let dejar: (() => void) | undefined;
+    let fuera = false;
+    listen<EventoMiniaturas>("miniaturas", ({ payload }) => {
+      if (payload.tipo !== "ready") return;
+      for (const id of payload.photo_ids) miniaturasListas.set(id, (miniaturasListas.get(id) ?? 0) + 1);
+    })
+      .then((f) => (fuera ? f() : (dejar = f)))
+      .catch(() => {});
+    return () => {
+      fuera = true;
+      dejar?.();
+    };
+  });
 
   const cache = new CacheImagenes<Completa>(
     5,
@@ -441,6 +467,13 @@
   let datosCambiados = false;
   let marcando = $state(false);
   const esFavorita = $derived(foto ? (favoritas.get(foto.id) ?? foto.favorite) : false);
+  // Archivada o no, según lo último que se hizo aquí: una foto archivada
+  // (en Archivo, o en la búsqueda, un álbum…) se desarchiva, no se vuelve a
+  // archivar.
+  const archivadas = new SvelteMap<number, boolean>();
+  const esArchivada = $derived(
+    foto ? (archivadas.get(foto.id) ?? (enArchivo || foto.archived)) : false,
+  );
 
   async function alternarFavorita() {
     if (!foto || marcando) return;
@@ -456,9 +489,11 @@
 
   async function alternarArchivada() {
     if (!foto || marcando) return;
-    const archivada = !enArchivo;
+    const id = foto.id;
+    const archivada = !esArchivada;
     marcando = true;
-    if (await archivarFoto(foto.id, archivada, alcanceVisor)) {
+    if (await archivarFoto(id, archivada, alcanceVisor)) {
+      archivadas.set(id, archivada);
       datosCambiados = true;
       onArchivada?.(indice, archivada);
     }
@@ -727,7 +762,7 @@
     cerrarMenus();
     if (!foto || enPapelera || exportando) return;
     const id = foto.id;
-    const elegida = await save({
+    const elegida = await guardarDialogo({
       title: "Guardar como",
       defaultPath: unir(destino.ultima, foto.name),
     });
@@ -759,7 +794,7 @@
     menuExportar = false;
     if (!foto || exportando) return;
     const id = foto.id;
-    const carpeta = await open({
+    const carpeta = await abrirDialogo({
       directory: true,
       multiple: false,
       title: "Elige dónde guardar la foto",
@@ -962,6 +997,12 @@
     if (!enPapelera && esTeclaGuardarComo(e)) {
       e.preventDefault();
       void guardarComo();
+      return;
+    }
+    // En el visor no hay texto que seleccionar con Ctrl + A, salvo en un campo.
+    if ((e.ctrlKey || e.metaKey) && (e.key === "a" || e.key === "A" || e.code === "KeyA")) {
+      const destino = e.target as HTMLElement | null;
+      if (!destino?.closest("input, textarea, [contenteditable]")) e.preventDefault();
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1189,12 +1230,12 @@
     <button
       type="button"
       class="boton"
-      aria-label={enArchivo ? "Desarchivar" : "Archivar"}
-      title={enArchivo ? "Desarchivar (Mayús + A)" : "Archivar (Mayús + A)"}
+      aria-label={esArchivada ? "Desarchivar" : "Archivar"}
+      title={esArchivada ? "Desarchivar (Mayús + A)" : "Archivar (Mayús + A)"}
       disabled={marcando}
       onclick={alternarArchivada}
     >
-      <Icono nombre={enArchivo ? "desarchivar" : "archivo"} />
+      <Icono nombre={esArchivada ? "desarchivar" : "archivo"} />
     </button>
     {#if onEnviadaPapelera}
       <button
@@ -1296,6 +1337,8 @@
           onpointerup={alSoltarFoto}
           onpointerleave={alSoltarFoto}
           src={urlMiniatura(foto.id)}
+          class:rota={miniaturasRotas.has(urlMiniatura(foto.id))}
+          onerror={(e) => miniaturasRotas.add(e.currentTarget.getAttribute("src") ?? "")}
           alt=""
           draggable="false"
         />
@@ -1402,11 +1445,23 @@
     {#each tira as { foto: f, indice: i } (f.id)}
       {#if i === indice}
         <button type="button" class="pequena actual" aria-current="true" bind:this={actualEnTira}>
-          <img src={urlMiniatura(f.id)} alt={f.name} draggable="false" />
+          <img
+            src={urlMiniatura(f.id)}
+            class:rota={miniaturasRotas.has(urlMiniatura(f.id))}
+            onerror={(e) => miniaturasRotas.add(e.currentTarget.getAttribute("src") ?? "")}
+            alt={f.name}
+            draggable="false"
+          />
         </button>
       {:else}
         <button type="button" class="pequena" onclick={() => onCambiar(i)}>
-          <img src={urlMiniatura(f.id)} alt={f.name} draggable="false" />
+          <img
+            src={urlMiniatura(f.id)}
+            class:rota={miniaturasRotas.has(urlMiniatura(f.id))}
+            onerror={(e) => miniaturasRotas.add(e.currentTarget.getAttribute("src") ?? "")}
+            alt={f.name}
+            draggable="false"
+          />
         </button>
       {/if}
     {/each}
@@ -2315,5 +2370,10 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+
+  /* Miniatura que aún no está hecha: el hueco, no el icono de imagen rota. */
+  img.rota {
+    visibility: hidden;
   }
 </style>
