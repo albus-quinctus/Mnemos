@@ -313,6 +313,26 @@ Con la caché fría (paso 0), anota:
 ps -C mnemos-desktop,WebKitWebProcess -o rss=,comm=
 ```
 
+### Primer vídeo de la sesión (solo AppImage)
+
+La primera vez que se usa un vídeo en cada sesión (abrir uno o generar la
+miniatura de uno nuevo), GStreamer carga su registro de plugins. La AppImage lo
+guarda en `.mnemos-portatil/gstreamer/` en el disco (o en
+`~/.cache/mnemos/gstreamer/` si no es portátil) y llega a los plugins por un
+enlace de ruta fija en `$XDG_RUNTIME_DIR/mnemos/`, para que el registro siga
+valiendo aunque la AppImage se monte en otra carpeta (ver
+`entorno_linux.rs`). Para medirlo, abre un vídeo nada más arrancar y cuenta
+los escáneres de plugins desde otra terminal:
+
+```bash
+ps -C gst-plugin-scanner --no-headers | wc -l
+```
+
+- **Primera ejecución de una versión nueva:** un solo escáner y una espera de
+  ~1,3 s (antes: ~247 escáneres y ~3,7 s en cada sesión).
+- **Siguientes:** ningún escáner y sin espera apreciable.
+- `~/.cache/gstreamer-1.0/` no debe cambiar de fecha.
+
 ### Miniaturas de la cola (opcional)
 
 Si todas las fotos tienen ya miniatura, la cola no hace nada. Para medirla con
