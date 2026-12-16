@@ -2090,6 +2090,7 @@ dependencies = [
 name = "mnemos-desktop"
 version = "0.0.1"
 dependencies = [
+ "getrandom 0.4.3",
  "image",
  "mnemos-core",
  "mnemos-imaging",

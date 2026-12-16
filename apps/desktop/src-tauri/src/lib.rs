@@ -23,6 +23,7 @@ mod papelera;
 mod parecidas;
 mod pilas;
 mod portatil;
+mod servidor_medios;
 mod tiempos;
 mod videos;
 
@@ -733,49 +734,11 @@ fn serve(
             .headers()
             .get(header::RANGE)
             .and_then(|v| v.to_str().ok());
-        let path = media.rel_path.to_path(&root);
-        let mut response = match (kind, clip) {
-            (media::Kind::Video, _) => media::respond_video(&path, range),
-            // Una foto sin clip, o separada de él (`live_manual`).
-            (_, None) => return media::status(StatusCode::NOT_FOUND),
-            (_, Some((offset, length))) => media::respond_clip(&path, offset, length, range),
-        };
         let origin = request
             .headers()
             .get(header::ORIGIN)
             .and_then(|v| v.to_str().ok());
-        // El servidor de desarrollo (`build.devUrl`) solo vale en depuración.
-        let dev_origin = if cfg!(debug_assertions) {
-            app.config()
-                .build
-                .dev_url
-                .as_ref()
-                .map(|url| url.origin().ascii_serialization())
-        } else {
-            None
-        };
-        media::allow_origin(&mut response, origin, dev_origin.as_deref());
-        if registro_video() {
-            let cabecera = |nombre| {
-                response
-                    .headers()
-                    .get(nombre)
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("-")
-                    .to_owned()
-            };
-            eprintln!(
-                "MNEMOS vídeo {id}: Range {} Origin {} -> {} Content-Range {} Content-Length {} Content-Type {} Access-Control-Allow-Origin {}",
-                range.unwrap_or("-"),
-                origin.unwrap_or("-"),
-                response.status(),
-                cabecera(header::CONTENT_RANGE),
-                cabecera(header::CONTENT_LENGTH),
-                cabecera(header::CONTENT_TYPE),
-                cabecera(header::ACCESS_CONTROL_ALLOW_ORIGIN),
-            );
-        }
-        return response;
+        return responder_video(app, kind, id, &root, &media, clip, range, origin, false).respuesta;
     }
     let if_none_match = request
         .headers()
@@ -784,10 +747,154 @@ fn serve(
     media::respond(&root, kind, &media, if_none_match)
 }
 
+/// El servidor de desarrollo (`build.devUrl`), que solo vale en depuración.
+fn dev_origin(app: &AppHandle) -> Option<String> {
+    if cfg!(debug_assertions) {
+        app.config()
+            .build
+            .dev_url
+            .as_ref()
+            .map(|url| url.origin().ascii_serialization())
+    } else {
+        None
+    }
+}
+
+/// Responde con el trozo de vídeo o de clip que se pide, con el origen
+/// permitido. Lo usan `mnemos://` (`flujo` falso: trozos de 4 MiB en
+/// memoria) y el servidor local (`flujo` cierto: el rango entero, copiado
+/// del archivo al enviarlo; decisión 013).
+#[allow(clippy::too_many_arguments)]
+fn responder_video(
+    app: &AppHandle,
+    kind: media::Kind,
+    id: i64,
+    root: &Path,
+    media: &mnemos_core::PhotoMedia,
+    clip: Option<(u64, u64)>,
+    range: Option<&str>,
+    origin: Option<&str>,
+    flujo: bool,
+) -> servidor_medios::Salida {
+    let path = media.rel_path.to_path(root);
+    let mut salida: servidor_medios::Salida = match (kind, clip, flujo) {
+        // Una foto sin clip, o separada de él (`live_manual`).
+        (media::Kind::Motion, None, _) => return media::status(StatusCode::NOT_FOUND).into(),
+        (media::Kind::Video, _, false) => media::respond_video(&path, range).into(),
+        (_, Some((offset, length)), false) => {
+            media::respond_clip(&path, offset, length, range).into()
+        }
+        (_, clip, true) => {
+            let window = match clip {
+                Some((offset, length)) if kind == media::Kind::Motion => {
+                    media::clip_window(&path, offset, length)
+                }
+                _ => media::video_window(&path),
+            };
+            match window {
+                Ok(window) => {
+                    let (respuesta, flujo) = media::stream_window(window, range);
+                    servidor_medios::Salida { respuesta, flujo }
+                }
+                Err(code) => media::status(code).into(),
+            }
+        }
+        _ => return media::status(StatusCode::NOT_FOUND).into(),
+    };
+    let response = &mut salida.respuesta;
+    media::allow_origin(response, origin, dev_origin(app).as_deref());
+    if registro_video() {
+        let cabecera = |nombre| {
+            response
+                .headers()
+                .get(nombre)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("-")
+                .to_owned()
+        };
+        eprintln!(
+            "MNEMOS vídeo {id}: Range {} Origin {} -> {} Content-Range {} Content-Length {} Content-Type {} Access-Control-Allow-Origin {}",
+            range.unwrap_or("-"),
+            origin.unwrap_or("-"),
+            response.status(),
+            cabecera(header::CONTENT_RANGE),
+            cabecera(header::CONTENT_LENGTH),
+            cabecera(header::CONTENT_TYPE),
+            cabecera(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+        );
+    }
+    salida
+}
+
+/// Localiza un vídeo o un clip en la biblioteca abierta y lo sirve. Es lo que
+/// atiende el servidor local (decisión 013).
+fn servir_video_local(
+    app: &AppHandle,
+    peticion: &servidor_medios::Peticion,
+) -> servidor_medios::Salida {
+    let kind = peticion.kind;
+    let id = peticion.id;
+    let found = {
+        let state = app.state::<OpenLibrary>();
+        let guard = lock(&state.0);
+        guard.as_ref().map(|lib| {
+            let clip = if kind == media::Kind::Motion {
+                lib.embedded_clip(id)
+            } else {
+                Ok(None)
+            };
+            (lib.root().to_path_buf(), lib.photo_media(id), clip)
+        })
+    };
+    let (root, media, clip) = match found {
+        Some((root, Ok(Some(media)), Ok(clip))) => (root, media, clip),
+        Some((_, Err(_), _) | (_, _, Err(_))) => {
+            return media::status(StatusCode::INTERNAL_SERVER_ERROR).into();
+        }
+        _ => return media::status(StatusCode::NOT_FOUND).into(),
+    };
+    responder_video(
+        app,
+        kind,
+        id,
+        &root,
+        &media,
+        clip,
+        peticion.range.as_deref(),
+        peticion.origin.as_deref(),
+        true,
+    )
+}
+
+/// Arranca el servidor local de vídeos. Si no puede, la interfaz sigue
+/// pidiéndolos por `mnemos://`, que funciona en Windows y macOS.
+fn iniciar_servidor_medios(app: &AppHandle) -> Option<servidor_medios::Servidor> {
+    let handle = app.clone();
+    let atender: Arc<servidor_medios::Atender> =
+        Arc::new(move |peticion: &servidor_medios::Peticion| servir_video_local(&handle, peticion));
+    match servidor_medios::Servidor::iniciar(atender, dev_origin(app)) {
+        Ok(servidor) => {
+            if registro_video() {
+                let puerto = servidor.base().split('/').nth(2).unwrap_or("-");
+                eprintln!("MNEMOS servidor local de vídeos en {puerto}");
+            }
+            Some(servidor)
+        }
+        Err(err) => {
+            eprintln!("MNEMOS: no se puede arrancar el servidor local de vídeos: {err}");
+            None
+        }
+    }
+}
+
 /// Crea la ventana principal. En modo portátil, los datos del WebView (caché,
 /// almacenamiento local) se guardan en el disco y no en el perfil del usuario.
 /// El tema elegido en Ajustes se aplica antes de cargar la página (spec 013).
-fn crear_ventana(app: &AppHandle, raiz: Option<&Path>) -> tauri::Result<()> {
+fn crear_ventana(
+    app: &AppHandle,
+    raiz: Option<&Path>,
+    medios: Option<&servidor_medios::Servidor>,
+) -> tauri::Result<()> {
     let tema = carpeta_config(app)
         .map(|carpeta| configuracion::Configuracion::leer(&carpeta).tema)
         .unwrap_or_default();
@@ -798,6 +905,9 @@ fn crear_ventana(app: &AppHandle, raiz: Option<&Path>) -> tauri::Result<()> {
         .theme(tema.nativo());
     if let Some(guion) = tema.guion_inicial() {
         ventana = ventana.initialization_script(guion);
+    }
+    if let Some(medios) = medios {
+        ventana = ventana.initialization_script(medios.guion_inicial());
     }
     if let Some(raiz) = raiz {
         ventana = ventana.data_directory(portatil::carpeta_webview(raiz));
@@ -816,7 +926,8 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let raiz = app.state::<Portatil>().0.clone();
-            crear_ventana(app.handle(), raiz.as_deref())?;
+            let medios = iniciar_servidor_medios(app.handle());
+            crear_ventana(app.handle(), raiz.as_deref(), medios.as_ref())?;
             acceso_directo::corregir_al_arrancar(raiz.as_deref());
             Ok(())
         })

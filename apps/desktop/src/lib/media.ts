@@ -16,9 +16,24 @@ export function fotoUrl(id: number, version?: number): string {
   return conVersion(convertFileSrc(`foto/${id}`, "mnemos"), version);
 }
 
+declare global {
+  interface Window {
+    /** Base del servidor local de vídeos (decisión 013), si ha arrancado. */
+    __MNEMOS_MEDIOS__?: string;
+  }
+}
+
+// Los vídeos y los clips van por el servidor local `http://127.0.0.1:<puerto>/<clave>`
+// (decisión 013): el motor web de Linux no reproduce vídeos de `mnemos://`.
+// Si el servidor no ha arrancado, se intenta por `mnemos://`.
+function medioUrl(ruta: string): string {
+  const base = typeof window === "undefined" ? undefined : window.__MNEMOS_MEDIOS__;
+  return base ? `${base}/${ruta}` : convertFileSrc(ruta, "mnemos");
+}
+
 /** El vídeo tal cual, por trozos (spec 019). */
 export function videoUrl(id: number): string {
-  return convertFileSrc(`video/${id}`, "mnemos");
+  return medioUrl(`video/${id}`);
 }
 
 /** La foto sin la edición, sobre la que trabaja el editor. */
@@ -28,5 +43,5 @@ export function originalUrl(id: number): string {
 
 /** El clip incrustado de una foto con movimiento (spec 025); el vídeo emparejado va por `videoUrl`. */
 export function movimientoUrl(id: number): string {
-  return convertFileSrc(`movimiento/${id}`, "mnemos");
+  return medioUrl(`movimiento/${id}`);
 }
