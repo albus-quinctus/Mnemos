@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Aparta la libva de la AppImage para que MNEMOS use la del sistema y pueda
+# decodificar vídeo por hardware (ver apps/desktop/src-tauri/src/entorno_linux.rs).
+#
+# La libva de Ubuntu 22.04 no carga los drivers VA de sistemas más nuevos
+# («iHD_drv_video.so has no function __vaDriverInit_1_0»), así que sale de
+# usr/lib. No se borra: la libavcodec que decodifica por software la necesita
+# para cargar, y en equipos sin libva la app la busca en usr/lib/libva-respaldo.
+#
+# Uso: empaquetado/appimage-libva.sh MNEMOS.AppImage
+# Necesita squashfs-tools y patchelf. Rehace la AppImage en su sitio con el
+# mismo arranque (runtime), compresión y tamaño de bloque que la original.
+set -euo pipefail
+
+appimage=$(realpath "$1")
+trabajo=$(mktemp -d)
+trap 'rm -rf "$trabajo"' EXIT
+
+offset=$("$appimage" --appimage-offset)
+datos=$(unsquashfs -s -o "$offset" "$appimage")
+compresion=$(awk '/^Compression /{print $2}' <<<"$datos")
+bloque=$(awk '/^Block size /{print $3}' <<<"$datos")
+echo "AppImage: arranque de $offset bytes, $compresion, bloques de $bloque"
+
+unsquashfs -q -n -o "$offset" -d "$trabajo/raiz" "$appimage"
+
+lib="$trabajo/raiz/usr/lib"
+respaldo="$lib/libva-respaldo"
+mkdir "$respaldo"
+mapfile -t librerias < <(find "$lib" -maxdepth 1 \( -name 'libva.so*' -o -name 'libva-*.so*' \))
+if [ "${#librerias[@]}" -eq 0 ] || [ ! -e "$lib/libva.so.2" ]; then
+  echo "La AppImage no lleva libva.so.2 en usr/lib: revisa el empaquetado"
+  exit 1
+fi
+for libreria in "${librerias[@]}"; do
+  mv "$libreria" "$respaldo/"
+  echo "apartada: usr/lib/libva-respaldo/$(basename "$libreria")"
+done
+# Que se encuentren entre sí y sigan viendo el resto de usr/lib.
+for libreria in "$respaldo"/*; do
+  [ -L "$libreria" ] || patchelf --set-rpath '$ORIGIN:$ORIGIN/..' "$libreria"
+done
+
+mksquashfs "$trabajo/raiz" "$trabajo/raiz.squashfs" -root-owned -noappend \
+  -comp "$compresion" -b "$bloque" -quiet
+head -c "$offset" "$appimage" > "$trabajo/nueva.AppImage"
+cat "$trabajo/raiz.squashfs" >> "$trabajo/nueva.AppImage"
+chmod +x "$trabajo/nueva.AppImage"
+mv "$trabajo/nueva.AppImage" "$appimage"

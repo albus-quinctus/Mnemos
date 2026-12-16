@@ -118,6 +118,15 @@ para H.264 ni HEVC. Tres caminos:
   falla, el vídeo usa la genérica. El fallo no se anota en la base de datos: se vuelve a intentar en
   la siguiente sesión, que puede ser en otro equipo con otros códecs (cambiado
   al implementarlo; antes decía `thumbnail_failures`).
+- **Decodificación por hardware en la AppImage (16 dic):** los HEVC 4K del
+  móvil iban al ~60 % de velocidad en un T480 (tirones, audio descuadrado). El
+  CI aparta la `libva` de Ubuntu 22.04 a `usr/lib/libva-respaldo`
+  (`empaquetado/appimage-libva.sh`), porque no carga los drivers VA de sistemas
+  nuevos, y `entorno_linux.rs` sube los decodificadores VA de GStreamer
+  (`vah264dec`, `vah265dec`…) con `GST_PLUGIN_FEATURE_RANK` si el sistema
+  tiene `libva`. Sin `libva` en el sistema usa la de respaldo y decodifica por
+  software como antes. `MNEMOS_SIN_ACELERACION_VIDEO=1` lo desactiva si el
+  driver de un equipo falla.
 
 ## Casos límite
 - Disco desconectado a mitad de reproducción: el visor enseña «El archivo no
