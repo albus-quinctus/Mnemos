@@ -85,8 +85,31 @@ fn plugins_de_la_appimage(var: impl Fn(&str) -> Option<OsString>) -> Option<Path
     if definida(GST_REGISTRO).is_some() {
         return None;
     }
-    let plugins = PathBuf::from(definida(GST_SISTEMA)?);
-    (plugins.is_absolute() && plugins.starts_with(&appdir)).then_some(plugins)
+    // Es una lista de rutas: el arranque de la AppImage puede dejarla como
+    // `…/gstreamer-1.0:`, con un separador al final.
+    std::env::split_paths(&definida(GST_SISTEMA)?)
+        .find(|ruta| ruta.is_absolute() && ruta.starts_with(&appdir))
+}
+
+/// La lista de rutas `lista` con cada entrada igual a `de` cambiada por `a`,
+/// o `None` si no hay ninguna así. Las demás entradas, también las vacías, se
+/// dejan como estaban.
+fn cambiar_ruta(lista: &OsStr, de: &Path, a: &Path) -> Option<OsString> {
+    let mut cambiada = false;
+    let rutas: Vec<PathBuf> = std::env::split_paths(lista)
+        .map(|ruta| {
+            if ruta == de {
+                cambiada = true;
+                a.to_owned()
+            } else {
+                ruta
+            }
+        })
+        .collect();
+    if !cambiada {
+        return None;
+    }
+    std::env::join_paths(rutas).ok()
 }
 
 /// Carpeta donde se guarda el registro de GStreamer: en el disco en modo
@@ -200,8 +223,8 @@ fn variables_gstreamer(var: impl Fn(&str) -> Option<OsString>) -> Vec<(&'static 
     };
     if let Some(estable) = estable {
         for nombre in [GST_SISTEMA, GST_PLUGINS] {
-            if var(nombre).as_deref() == Some(plugins.as_os_str()) {
-                variables.push((nombre, estable.clone().into_os_string()));
+            if let Some(lista) = var(nombre).and_then(|l| cambiar_ruta(&l, &plugins, &estable)) {
+                variables.push((nombre, lista));
             }
         }
     }
@@ -310,6 +333,45 @@ mod tests {
         assert_eq!(
             plugins_de_la_appimage(entorno(&[APPIMAGE, APPDIR, (GST_SISTEMA, PLUGINS)])),
             Some(PathBuf::from(PLUGINS))
+        );
+    }
+
+    #[test]
+    fn la_carpeta_de_plugins_se_busca_en_la_lista_de_rutas() {
+        // Así la deja el arranque de la AppImage del CI: con `:` al final.
+        let con_separador = format!("{PLUGINS}:");
+        assert_eq!(
+            plugins_de_la_appimage(entorno(&[APPIMAGE, APPDIR, (GST_SISTEMA, &con_separador)])),
+            Some(PathBuf::from(PLUGINS))
+        );
+        let con_otras = format!("/usr/lib/gstreamer-1.0:{PLUGINS}");
+        assert_eq!(
+            plugins_de_la_appimage(entorno(&[APPIMAGE, APPDIR, (GST_SISTEMA, &con_otras)])),
+            Some(PathBuf::from(PLUGINS))
+        );
+    }
+
+    #[test]
+    fn en_la_lista_solo_se_cambia_la_carpeta_de_la_appimage() {
+        let enlace = Path::new("/run/user/1000/mnemos/gst-clave");
+        let plugins = Path::new(PLUGINS);
+        assert_eq!(
+            cambiar_ruta(OsStr::new(&format!("{PLUGINS}:")), plugins, enlace),
+            Some(OsString::from("/run/user/1000/mnemos/gst-clave:"))
+        );
+        assert_eq!(
+            cambiar_ruta(
+                OsStr::new(&format!("/home/u/plugins:{PLUGINS}")),
+                plugins,
+                enlace
+            ),
+            Some(OsString::from(
+                "/home/u/plugins:/run/user/1000/mnemos/gst-clave"
+            ))
+        );
+        assert_eq!(
+            cambiar_ruta(OsStr::new("/usr/lib/gstreamer-1.0"), plugins, enlace),
+            None
         );
     }
 
