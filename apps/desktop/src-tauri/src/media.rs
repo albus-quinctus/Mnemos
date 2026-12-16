@@ -370,6 +370,24 @@ pub fn allowed_origin<'a>(origin: Option<&'a str>, dev_origin: Option<&str>) -> 
     origin.filter(|o| APP_ORIGINS.contains(o) || Some(*o) == dev_origin)
 }
 
+/// Si la ventana puede ir a `url`: solo a la propia interfaz (o al servidor
+/// de desarrollo `dev_origin`). Así ninguna página ajena llega a cargarse en
+/// la ventana con los guiones iniciales, que llevan la clave del servidor
+/// local de vídeos (decisión 013).
+pub fn allowed_navigation(url: &tauri::Url, dev_origin: Option<&str>) -> bool {
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let origin = match url.port() {
+        Some(port) => format!("{}://{host}:{port}", url.scheme()),
+        None => format!("{}://{host}", url.scheme()),
+    };
+    APP_ORIGINS.contains(&origin.as_str()) || Some(origin.as_str()) == dev_origin
+}
+
 /// Abre la respuesta de un vídeo al origen de la app, para que la interfaz
 /// pueda pintar un fotograma en un `<canvas>` y guardarlo como miniatura
 /// (spec 019). A cualquier otro origen no se le pone la cabecera, y el
@@ -411,8 +429,17 @@ fn video_mime(path: &Path) -> Option<&'static str> {
 
 /// Primer intervalo de `bytes=…` dentro de un archivo de `total` bytes, con el
 /// final incluido. `None` si no se puede servir (416).
+///
+/// La unidad no distingue mayúsculas (RFC 9110 §14.1). Un final o un sufijo
+/// demasiado grandes para un `u64` valen como «hasta el final», igual que
+/// uno que pasa del tamaño del archivo.
 fn parse_range(range: &str, total: u64) -> Option<(u64, u64)> {
-    let spec = range.trim().strip_prefix("bytes=")?;
+    let range = range.trim();
+    let unidad = range.get(..6)?;
+    if !unidad.eq_ignore_ascii_case("bytes=") {
+        return None;
+    }
+    let spec = &range[6..];
     // Varios intervalos: basta con el primero; el motor web pedirá el resto.
     let first = spec.split(',').next()?.trim();
     let (a, b) = first.split_once('-')?;
@@ -421,13 +448,18 @@ fn parse_range(range: &str, total: u64) -> Option<(u64, u64)> {
             .then(|| s.parse().ok())
             .flatten()
     };
+    // Solo cifras, pero quizá más de las que caben: se queda en `u64::MAX`.
+    let hasta = |s: &str| -> Option<u64> {
+        (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+            .then(|| s.parse().unwrap_or(u64::MAX))
+    };
     let (start, end) = match (a.trim(), b.trim()) {
         ("", suffix) => {
-            let n = num(suffix)?.min(total);
+            let n = hasta(suffix)?.min(total);
             (total.checked_sub(n)?, total.checked_sub(1)?)
         }
         (start, "") => (num(start)?, total.checked_sub(1)?),
-        (start, end) => (num(start)?, num(end)?.min(total.checked_sub(1)?)),
+        (start, end) => (num(start)?, hasta(end)?.min(total.checked_sub(1)?)),
     };
     (start <= end && start < total).then_some((start, end))
 }
@@ -819,6 +851,68 @@ mod tests {
         let r = respond_video(&path, None);
         assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(r.body().len() as u64, VIDEO_CHUNK);
+    }
+
+    #[test]
+    fn la_ventana_solo_navega_por_la_interfaz() {
+        let url = |u: &str| tauri::Url::parse(u).unwrap();
+        let dev = Some("http://localhost:1420");
+        for bien in [
+            "tauri://localhost",
+            "tauri://localhost/index.html#/fotos",
+            "http://tauri.localhost/",
+            "https://tauri.localhost/albumes",
+            "about:blank",
+        ] {
+            assert!(allowed_navigation(&url(bien), None), "{bien}");
+        }
+        assert!(allowed_navigation(&url("http://localhost:1420/x"), dev));
+        for mal in [
+            "https://ejemplo.com/",
+            "http://127.0.0.1:8080/",
+            "tauri://localhost.ejemplo.com/",
+            "http://tauri.localhost.ejemplo.com/",
+            "http://tauri.localhost:8080/",
+            "file:///etc/passwd",
+            "mnemos://localhost/original/1",
+            "http://localhost:1420/x",
+            "http://localhost:1421/x",
+        ] {
+            let dev_ok = mal != "http://localhost:1420/x";
+            assert!(
+                !allowed_navigation(&url(mal), if dev_ok { dev } else { None }),
+                "{mal}"
+            );
+        }
+    }
+
+    #[test]
+    fn la_unidad_del_rango_no_distingue_mayusculas() {
+        assert_eq!(parse_range("Bytes=0-9", 100), Some((0, 9)));
+        assert_eq!(parse_range("BYTES=-10", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=0-9", 100), Some((0, 9)));
+        assert_eq!(parse_range("bytesx0-9", 100), None);
+        assert_eq!(parse_range("byte", 100), None);
+        assert_eq!(parse_range("ñytes=0-9", 100), None);
+    }
+
+    #[test]
+    fn un_final_que_no_cabe_en_u64_llega_hasta_el_final() {
+        let enorme = "99999999999999999999999999";
+        assert_eq!(
+            parse_range(&format!("bytes=10-{enorme}"), 100),
+            Some((10, 99))
+        );
+        assert_eq!(parse_range(&format!("bytes=-{enorme}"), 100), Some((0, 99)));
+        // Un inicio así sí es imposible.
+        assert_eq!(parse_range(&format!("bytes={enorme}-"), 100), None);
+        assert_eq!(parse_range("bytes=10-1x", 100), None);
+    }
+
+    #[test]
+    fn un_rango_al_reves_es_imposible() {
+        assert_eq!(parse_range("bytes=5-3", 100), None);
+        assert_eq!(parse_range("bytes=5-5", 100), Some((5, 5)));
     }
 
     #[test]

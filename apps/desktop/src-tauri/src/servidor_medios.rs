@@ -17,14 +17,14 @@
 //! - Solo atiende `GET`, `HEAD` y `OPTIONS` de `video/<id>` y
 //!   `movimiento/<id>`, por id, nunca por ruta: el archivo lo localiza la
 //!   biblioteca, como en `mnemos://`.
-//! - Limita el tamaño de la cabecera, el tiempo de espera y las conexiones
-//!   abiertas a la vez.
+//! - Limita el tamaño de la cabecera, el tiempo para enviarla, la espera
+//!   entre peticiones y las conexiones abiertas a la vez.
 
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::http::{Response, StatusCode, header};
 
@@ -37,8 +37,33 @@ const MAX_CABECERA: usize = 8 * 1024;
 /// Conexiones abiertas a la vez. El motor web abre unas pocas por vídeo.
 const MAX_CONEXIONES: usize = 64;
 
-/// Tiempo que una conexión puede estar sin enviar nada antes de cerrarla.
-const ESPERA: Duration = Duration::from_secs(60);
+/// Tiempo que se espera a que el cliente lea el vídeo antes de cerrar la
+/// conexión.
+const ESPERA_ESCRITURA: Duration = Duration::from_secs(60);
+
+/// Tiempo que una conexión puede estar sin pedir nada, antes de la primera
+/// petición y entre una y otra. El motor web vuelve a conectar si la necesita.
+const ESPERA_ENTRE_PETICIONES: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(15)
+};
+
+/// Tiempo total para enviar una cabecera entera desde su primer byte. Sin él,
+/// un cliente que manda un byte cada pocos segundos tendría la conexión
+/// ocupada para siempre.
+const PLAZO_CABECERA: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(10)
+};
+
+/// Líneas vacías que se toleran antes de la petición (RFC 9112 §2.2).
+const MAX_LINEAS_VACIAS: usize = 2;
+
+/// Pausa tras un fallo de `accept` (por ejemplo, sin descriptores libres),
+/// para no girar en vacío mientras dura.
+const PAUSA_ACCEPT: Duration = Duration::from_millis(50);
 
 /// Lo que se pide, ya comprobado.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,41 +157,103 @@ fn clave_aleatoria() -> io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn aceptar(escucha: &TcpListener, config: &Arc<Config>) {
-    for conexion in escucha.incoming() {
-        let Ok(conexion) = conexion else { continue };
-        // Demasiadas a la vez: se cierra sin leerla.
+/// Una conexión abierta en la cuenta de `Config::abiertas`. Se descuenta al
+/// soltarla, también si el hilo que la atiende entra en pánico o no llega a
+/// arrancar: si no, tras `MAX_CONEXIONES` fallos el servidor dejaría de
+/// atender para siempre.
+struct Abierta(Arc<Config>);
+
+impl Abierta {
+    /// Cuenta una conexión más, o `None` si ya hay demasiadas.
+    fn contar(config: &Arc<Config>) -> Option<Self> {
         if config.abiertas.fetch_add(1, Ordering::SeqCst) >= MAX_CONEXIONES {
             config.abiertas.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Self(Arc::clone(config)))
+    }
+}
+
+impl Drop for Abierta {
+    fn drop(&mut self) {
+        self.0.abiertas.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn aceptar(escucha: &TcpListener, config: &Arc<Config>) {
+    for conexion in escucha.incoming() {
+        let Ok(conexion) = conexion else {
+            std::thread::sleep(PAUSA_ACCEPT);
             continue;
-        }
-        let config = Arc::clone(config);
-        let lanzado = std::thread::Builder::new()
+        };
+        // Demasiadas a la vez: se cierra sin leerla.
+        let Some(abierta) = Abierta::contar(config) else {
+            continue;
+        };
+        // Si el hilo no arranca, el cierre se lleva `abierta` y la descuenta.
+        let _ = std::thread::Builder::new()
             .name("mnemos-medios-conexion".to_owned())
-            .spawn({
-                let config = Arc::clone(&config);
-                move || {
-                    let _ = atender_conexion(conexion, &config);
-                    config.abiertas.fetch_sub(1, Ordering::SeqCst);
-                }
+            .spawn(move || {
+                let _ = atender_conexion(conexion, &abierta.0);
+                drop(abierta);
             });
-        if lanzado.is_err() {
-            config.abiertas.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Lee de la conexión sin pasar de `limite`: antes de cada lectura ajusta el
+/// tiempo de espera a lo que queda. Así el plazo cuenta para toda la
+/// cabecera, no para cada trozo.
+struct ConPlazo {
+    conexion: TcpStream,
+    limite: Instant,
+}
+
+impl ConPlazo {
+    fn plazo(&mut self, espera: Duration) {
+        self.limite = Instant::now() + espera;
+    }
+}
+
+impl Read for ConPlazo {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let queda = self.limite.saturating_duration_since(Instant::now());
+        if queda.is_zero() {
+            return Err(io::Error::from(io::ErrorKind::TimedOut));
         }
+        self.conexion.set_read_timeout(Some(queda))?;
+        self.conexion.read(buf)
     }
 }
 
 /// Atiende las peticiones de una conexión, una detrás de otra, hasta que el
 /// cliente la cierra o hay un error.
 fn atender_conexion(conexion: TcpStream, config: &Config) -> io::Result<()> {
-    conexion.set_read_timeout(Some(ESPERA))?;
-    conexion.set_write_timeout(Some(ESPERA))?;
+    conexion.set_write_timeout(Some(ESPERA_ESCRITURA))?;
     let _ = conexion.set_nodelay(true);
-    let mut lector = BufReader::new(conexion.try_clone()?);
+    let mut lector = BufReader::new(ConPlazo {
+        conexion: conexion.try_clone()?,
+        limite: Instant::now(),
+    });
     let mut escritor = conexion;
     loop {
+        // Sin pedir nada durante un rato: se cierra.
+        lector.get_mut().plazo(ESPERA_ENTRE_PETICIONES);
+        if lector.fill_buf()?.is_empty() {
+            return Ok(());
+        }
+        // Ya ha empezado una petición: tiene un plazo para acabar la cabecera.
+        lector.get_mut().plazo(PLAZO_CABECERA);
         let cabecera = match leer_cabecera(&mut lector)? {
             Lectura::Cerrada => return Ok(()),
+            Lectura::Mala => {
+                escribir(
+                    &mut escritor,
+                    media::status(StatusCode::BAD_REQUEST).into(),
+                    true,
+                    false,
+                )?;
+                return Ok(());
+            }
             Lectura::Grande => {
                 escribir(
                     &mut escritor,
@@ -188,6 +275,8 @@ fn atender_conexion(conexion: TcpStream, config: &Config) -> io::Result<()> {
 
 enum Lectura {
     Cerrada,
+    /// Más líneas vacías de la cuenta antes de la petición.
+    Mala,
     Grande,
     Lista(String),
 }
@@ -195,6 +284,7 @@ enum Lectura {
 /// Lee una cabecera de petición, hasta la línea en blanco.
 fn leer_cabecera<R: BufRead>(lector: &mut R) -> io::Result<Lectura> {
     let mut cabecera = Vec::new();
+    let mut vacias = 0;
     loop {
         let mut linea = Vec::new();
         let limite = (MAX_CABECERA + 1 - cabecera.len()) as u64;
@@ -213,6 +303,10 @@ fn leer_cabecera<R: BufRead>(lector: &mut R) -> io::Result<Lectura> {
         if linea == b"\r\n" || linea == b"\n" {
             // Líneas vacías antes de la petición: se ignoran (RFC 9112 §2.2).
             if cabecera.len() == linea.len() {
+                vacias += 1;
+                if vacias > MAX_LINEAS_VACIAS {
+                    return Ok(Lectura::Mala);
+                }
                 cabecera.clear();
                 continue;
             }
@@ -848,6 +942,126 @@ mod tests {
             "Range: bytes=0-9\r\n",
         );
         assert_eq!(cuerpo(&r), &data[..10]);
+    }
+
+    /// Un fallo inesperado al atender una petición cierra esa conexión, pero
+    /// no se queda contada como abierta: después de más fallos que
+    /// `MAX_CONEXIONES`, el servidor sigue atendiendo.
+    #[test]
+    fn un_panico_al_atender_no_agota_las_conexiones() {
+        let atender: Arc<Atender> = Arc::new(|p: &Peticion| {
+            assert_ne!(p.id, 666, "fallo provocado");
+            Response::builder()
+                .status(StatusCode::OK)
+                .body(b"video".to_vec())
+                .unwrap()
+                .into()
+        });
+        let s = Servidor::iniciar(atender, None).unwrap();
+        for _ in 0..MAX_CONEXIONES + 6 {
+            let r = get(&s, &format!("/{}/video/666", clave(&s)), "");
+            assert!(r.is_empty(), "{r}");
+        }
+        let r = get(&s, &format!("/{}/video/1", clave(&s)), "");
+        assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+    }
+
+    #[test]
+    fn la_cuenta_de_conexiones_baja_al_soltarlas() {
+        let config = Arc::new(Config {
+            host: String::new(),
+            clave: String::new(),
+            atender: Arc::new(|_: &Peticion| media::status(StatusCode::OK).into()),
+            dev_origin: None,
+            abiertas: AtomicUsize::new(0),
+        });
+        let abiertas: Vec<_> = (0..MAX_CONEXIONES)
+            .map(|_| Abierta::contar(&config).unwrap())
+            .collect();
+        assert!(Abierta::contar(&config).is_none());
+        assert_eq!(config.abiertas.load(Ordering::SeqCst), MAX_CONEXIONES);
+        drop(abiertas);
+        assert_eq!(config.abiertas.load(Ordering::SeqCst), 0);
+        // También si el hilo que la tiene entra en pánico.
+        let abierta = Abierta::contar(&config).unwrap();
+        let _ = std::thread::spawn(move || {
+            let _abierta = abierta;
+            panic!("fallo provocado");
+        })
+        .join();
+        assert_eq!(config.abiertas.load(Ordering::SeqCst), 0);
+    }
+
+    /// Un cliente que no pide nada no ocupa la conexión para siempre.
+    #[test]
+    fn cierra_una_conexion_que_no_pide_nada() {
+        let (s, _) = servidor();
+        let mut c = TcpStream::connect(host(&s)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let inicio = Instant::now();
+        let mut out = Vec::new();
+        let _ = c.read_to_end(&mut out);
+        assert!(out.is_empty());
+        assert!(inicio.elapsed() < ESPERA_ENTRE_PETICIONES * 3);
+    }
+
+    /// Una cabecera que llega byte a byte, sin acabar nunca, se corta al
+    /// pasar el plazo aunque cada byte llegue a tiempo.
+    #[test]
+    fn corta_una_cabecera_que_no_acaba() {
+        let (s, ultima) = servidor();
+        let mut c = TcpStream::connect(host(&s)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut goteo = c.try_clone().unwrap();
+        let k = clave(&s);
+        std::thread::spawn(move || {
+            let _ = goteo.write_all(format!("GET /{k}/video/1 HTTP/1.1\r\nX: ").as_bytes());
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(100));
+                if goteo.write_all(b"a").is_err() {
+                    break;
+                }
+            }
+        });
+        let inicio = Instant::now();
+        let mut out = Vec::new();
+        let _ = c.read_to_end(&mut out);
+        assert!(out.is_empty());
+        assert!(
+            inicio.elapsed() < PLAZO_CABECERA * 3,
+            "{:?}",
+            inicio.elapsed()
+        );
+        assert!(ultima.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn tolera_pocas_lineas_vacias_antes_de_la_peticion() {
+        let (s, _) = servidor();
+        let peticion = format!(
+            "GET /{}/video/1 HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+            clave(&s),
+            host(&s)
+        );
+        let r = enviar(&s, &format!("\r\n\r\n{peticion}"));
+        assert!(r.starts_with("HTTP/1.1 206"), "{r}");
+        let r = enviar(&s, &format!("\r\n\r\n\r\n{peticion}"));
+        assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+    }
+
+    #[test]
+    fn un_rango_al_reves_no_envia_el_video_entero() {
+        let (_dir, path, data) = video_grande();
+        let s = servidor_de_archivo(path);
+        let total = data.len();
+        let r = get(
+            &s,
+            &format!("/{}/video/1", clave(&s)),
+            "Range: bytes=5-3\r\n",
+        );
+        assert!(r.starts_with("HTTP/1.1 416"), "{r}");
+        assert!(r.contains(&format!("content-range: bytes */{total}\r\n")));
+        assert!(r.contains("content-length: 0\r\n"));
     }
 
     #[test]

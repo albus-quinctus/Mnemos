@@ -898,7 +898,10 @@ fn crear_ventana(
     let tema = carpeta_config(app)
         .map(|carpeta| configuracion::Configuracion::leer(&carpeta).tema)
         .unwrap_or_default();
+    let origen_dev = dev_origin(app);
     let mut ventana = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+        // Nada de páginas ajenas en la ventana (ni la clave de los vídeos).
+        .on_navigation(move |url| media::allowed_navigation(url, origen_dev.as_deref()))
         .title("MNEMOS")
         .inner_size(1200.0, 800.0)
         .min_inner_size(640.0, 480.0)

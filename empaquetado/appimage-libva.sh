@@ -12,6 +12,10 @@
 # mismo arranque (runtime), compresión y tamaño de bloque que la original.
 set -euo pipefail
 
+if [ "$#" -ne 1 ]; then
+  echo "Uso: $0 MNEMOS.AppImage" >&2
+  exit 2
+fi
 appimage=$(realpath "$1")
 trabajo=$(mktemp -d)
 trap 'rm -rf "$trabajo"' EXIT
@@ -20,6 +24,10 @@ offset=$("$appimage" --appimage-offset)
 datos=$(unsquashfs -s -o "$offset" "$appimage")
 compresion=$(awk '/^Compression /{print $2}' <<<"$datos")
 bloque=$(awk '/^Block size /{print $3}' <<<"$datos")
+if [ -z "$compresion" ] || [ -z "$bloque" ]; then
+  echo "No se pudo leer la compresión o el tamaño de bloque de la AppImage" >&2
+  exit 1
+fi
 echo "AppImage: arranque de $offset bytes, $compresion, bloques de $bloque"
 
 unsquashfs -q -n -o "$offset" -d "$trabajo/raiz" "$appimage"
