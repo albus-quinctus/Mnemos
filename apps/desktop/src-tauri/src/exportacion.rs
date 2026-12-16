@@ -240,7 +240,8 @@ mod tests {
         let e = EventoExportacion::fallida(
             3,
             Path::new("/d"),
-            "no se puede exportar en /d: está dentro de Originales o .mnemos de la biblioteca".into(),
+            "no se puede exportar en /d: está dentro de Originales o .mnemos de la biblioteca"
+                .into(),
         );
         assert_eq!(e.estado, "detenida");
         assert!(e.mensaje.unwrap().starts_with("No se puede"));
