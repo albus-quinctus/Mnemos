@@ -62,6 +62,7 @@
   import { abrirCarpeta, abrirEtiqueta, abrirLugar, abrirPila } from "#lib/navegacion.svelte.ts";
   import { lugarCompleto } from "#lib/explorar/explorar.ts";
   import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "#lib/media.ts";
+  import { anotarRecarga, recargaDe } from "./recargas.svelte.ts";
   import { anotarTiempo } from "#lib/tiempos/tiempos.ts";
   import {
     exportarMovimiento,
@@ -166,9 +167,16 @@
   // Sube cada vez que una imagen termina de cargar, para volver a pintar.
   let cambios = $state(0);
 
-  // Ediciones guardadas en esta sesión del visor, por foto: cambian la URL
-  // para que no se reutilice la imagen de antes de editar.
-  const guardadas = new SvelteMap<number, number>();
+  // La versión editada que trajo la vista (spec 009), para la URL de la foto.
+  // Las de una pila vienen con sus miembros.
+  function edicionDe(id: number): number | null {
+    return (fotos.find((f) => f.id === id) ?? miembros.find((m) => m.id === id))?.edit_version ?? null;
+  }
+
+  // URLs con la versión editada y los cambios de esta sesión (recargas.svelte.ts):
+  // si no, al volver a abrir el visor se vería la imagen de antes de editar.
+  const urlFoto = (id: number) => fotoUrl(id, edicionDe(id), recargaDe(id));
+  const urlMiniatura = (id: number) => miniaturaUrl(id, edicionDe(id), recargaDe(id));
 
   const cache = new CacheImagenes<Completa>(
     5,
@@ -187,7 +195,7 @@
         completa.aviso = await motivo(id);
         cambios++;
       };
-      img.src = fotoUrl(id, guardadas.get(id));
+      img.src = urlFoto(id);
       return completa;
     },
     (completa) => {
@@ -839,7 +847,7 @@
   /** Tras cambiar lo que se ve de la foto: la vuelve a pedir con otra URL. */
   function recargarFoto(id: number) {
     cache.olvidar(id);
-    guardadas.set(id, (guardadas.get(id) ?? 0) + 1);
+    anotarRecarga(id);
     cambios++;
     recarga++;
     datosCambiados = true;
@@ -1287,7 +1295,7 @@
           onpointerdown={alApretarFoto}
           onpointerup={alSoltarFoto}
           onpointerleave={alSoltarFoto}
-          src={miniaturaUrl(foto.id, guardadas.get(foto.id))}
+          src={urlMiniatura(foto.id)}
           alt=""
           draggable="false"
         />
@@ -1310,7 +1318,7 @@
           <video
             class="video clip"
             src={srcMovimiento}
-            poster={completa?.estado === "lista" ? completa.src : miniaturaUrl(foto.id)}
+            poster={completa?.estado === "lista" ? completa.src : urlMiniatura(foto.id)}
             muted
             autoplay
             playsinline
@@ -1394,11 +1402,11 @@
     {#each tira as { foto: f, indice: i } (f.id)}
       {#if i === indice}
         <button type="button" class="pequena actual" aria-current="true" bind:this={actualEnTira}>
-          <img src={miniaturaUrl(f.id, guardadas.get(f.id))} alt={f.name} draggable="false" />
+          <img src={urlMiniatura(f.id)} alt={f.name} draggable="false" />
         </button>
       {:else}
         <button type="button" class="pequena" onclick={() => onCambiar(i)}>
-          <img src={miniaturaUrl(f.id, guardadas.get(f.id))} alt={f.name} draggable="false" />
+          <img src={urlMiniatura(f.id)} alt={f.name} draggable="false" />
         </button>
       {/if}
     {/each}

@@ -4,16 +4,25 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 // `convertFileSrc` elige la forma de cada sistema: `mnemos://localhost/...`
 // o, en Windows, `http://mnemos.localhost/...`.
 
-// `version` cambia la URL tras guardar una edición (spec 009), para que el
-// motor web no reutilice la imagen que ya tiene en memoria.
-const conVersion = (url: string, version?: number) => (version ? `${url}?v=${version}` : url);
-
-export function miniaturaUrl(id: number, version?: number): string {
-  return conVersion(convertFileSrc(`miniatura/${id}`, "mnemos"), version);
+// La URL de una imagen lleva lo que cambia lo que se ve, para que el motor web
+// no reutilice la que ya tiene en memoria (spec 009):
+// - `edicion`: la versión editada que se ve (`e=`), según la biblioteca.
+// - `recarga`: cuántas veces se ha cambiado en esta sesión de la aplicación
+//   (`v=`), porque los datos que trae la vista pueden ir por detrás.
+function conVersion(url: string, edicion?: number | null, recarga?: number): string {
+  const parametros = [
+    edicion != null ? `e=${edicion}` : null,
+    recarga ? `v=${recarga}` : null,
+  ].filter((p) => p !== null);
+  return parametros.length ? `${url}?${parametros.join("&")}` : url;
 }
 
-export function fotoUrl(id: number, version?: number): string {
-  return conVersion(convertFileSrc(`foto/${id}`, "mnemos"), version);
+export function miniaturaUrl(id: number, edicion?: number | null, recarga?: number): string {
+  return conVersion(convertFileSrc(`miniatura/${id}`, "mnemos"), edicion, recarga);
+}
+
+export function fotoUrl(id: number, edicion?: number | null, recarga?: number): string {
+  return conVersion(convertFileSrc(`foto/${id}`, "mnemos"), edicion, recarga);
 }
 
 declare global {
