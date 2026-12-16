@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
+import { abrirDialogo } from "#lib/dialogos.ts";
 import { miniaturasVideoTrasImportar } from "#lib/miniaturas-video/generador.ts";
 
 export type EventoImportacion = {
@@ -38,7 +38,7 @@ export function escucharImportacion(): void {
 // Elige una carpeta y la importa a la biblioteca abierta. `inicio` es la
 // carpeta con la que se abre el selector, si se quiere una concreta.
 export async function importarCarpeta(inicio?: string): Promise<void> {
-  const origen = await open({
+  const origen = await abrirDialogo({
     directory: true,
     multiple: false,
     defaultPath: inicio,

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { abrirDialogo } from "#lib/dialogos.ts";
   import { onMount, untrack } from "svelte";
   import { buscando, busqueda, limpiarBusqueda } from "#lib/busqueda/busqueda.svelte.ts";
   import Cuadricula from "#lib/cuadricula/Cuadricula.svelte";
@@ -44,7 +44,7 @@
   let arrancando = $state(true);
 
   async function elegirCarpeta(titulo: string): Promise<string | null> {
-    const ruta = await open({ directory: true, multiple: false, title: titulo });
+    const ruta = await abrirDialogo({ directory: true, multiple: false, title: titulo });
     return typeof ruta === "string" ? ruta : null;
   }
 

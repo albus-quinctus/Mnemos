@@ -2,7 +2,7 @@
   // Visor a pantalla completa, estilo Cuarto oscuro (decisión 003). Muestra al
   // instante la miniatura ampliada y la cambia por la foto completa en cuanto
   // carga. La anterior y la siguiente se precargan en memoria.
-  import { open, save } from "@tauri-apps/plugin-dialog";
+  import { abrirDialogo, guardarDialogo } from "#lib/dialogos.ts";
   import { destino } from "#lib/exportacion/exportacion.svelte.ts";
   import { onDestroy, onMount } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
@@ -755,7 +755,7 @@
     cerrarMenus();
     if (!foto || enPapelera || exportando) return;
     const id = foto.id;
-    const elegida = await save({
+    const elegida = await guardarDialogo({
       title: "Guardar como",
       defaultPath: unir(destino.ultima, foto.name),
     });
@@ -787,7 +787,7 @@
     menuExportar = false;
     if (!foto || exportando) return;
     const id = foto.id;
-    const carpeta = await open({
+    const carpeta = await abrirDialogo({
       directory: true,
       multiple: false,
       title: "Elige dónde guardar la foto",
