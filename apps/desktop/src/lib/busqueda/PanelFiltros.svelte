@@ -9,6 +9,7 @@
   } from "./busqueda.svelte";
   import { TIPOS, conCamara, objetivosDe, sinFiltros } from "./filtros";
   import Lista from "./Lista.svelte";
+  import Icono from "#lib/componentes/Icono.svelte";
 
   // Panel de filtros bajo la barra superior (spec 024). Los cambios se aplican
   // solos, con la misma espera que el texto.
@@ -88,7 +89,8 @@
   <span class="et">Fechas</span>
   <div class="fechas">
     <!-- Vacío, WebKit enseña la fecha de hoy como si estuviera puesta: se
-         tapa con «Desde» o «Hasta» hasta que se pulsa el campo. -->
+         tapa entero con «Desde» o «Hasta» hasta que se pulsa el campo (los
+         clics pasan a través y lo enfocan). -->
     <span class="fecha" class:vacia={!f.desde}>
       <input
         type="date"
@@ -97,7 +99,7 @@
         max={f.hasta || undefined}
         onchange={(e) => ponerFiltros({ ...f, desde: e.currentTarget.value || null })}
       />
-      <span class="hueco" aria-hidden="true">Desde</span>
+      <span class="hueco" aria-hidden="true">Desde <Icono nombre="calendario" tamano={16} /></span>
     </span>
     <span aria-hidden="true">–</span>
     <span class="fecha" class:vacia={!f.hasta}>
@@ -108,7 +110,7 @@
         min={f.desde || undefined}
         onchange={(e) => ponerFiltros({ ...f, hasta: e.currentTarget.value || null })}
       />
-      <span class="hueco" aria-hidden="true">Hasta</span>
+      <span class="hueco" aria-hidden="true">Hasta <Icono nombre="calendario" tamano={16} /></span>
     </span>
   </div>
 
@@ -217,21 +219,27 @@
     display: inline-flex;
   }
 
+  /* Una capa opaca con el mismo aspecto que el campo: no depende de los
+     pseudoelementos de WebKit, que en WebKitGTK no bastaban para ocultar la
+     fecha de hoy. */
   .hueco {
     display: none;
     position: absolute;
-    inset: 0 2.2rem 0 0.6rem;
+    inset: 0;
+    box-sizing: border-box;
     align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0 0.6rem;
+    border: 1px solid var(--borde);
+    border-radius: var(--radio);
+    background: var(--superficie);
     color: var(--texto-suave);
     pointer-events: none;
   }
 
   .vacia:not(:focus-within) .hueco {
     display: flex;
-  }
-
-  .vacia:not(:focus-within) input::-webkit-datetime-edit {
-    color: transparent;
   }
 
   .fechas input {
