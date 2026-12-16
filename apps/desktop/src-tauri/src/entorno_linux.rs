@@ -29,8 +29,32 @@
 //! nueva usa otro enlace y otro registro, y el registro de la anterior se borra.
 //! Si el usuario ha fijado `GST_REGISTRY_1_0`, no se toca GStreamer.
 //!
-//! Las dos cosas se hacen en una sola nueva ejecución. Fuera de la AppImage no
-//! se hace nada.
+//! **Decodificación por hardware.** Los vídeos HEVC 4K no llegan a tiempo
+//! real decodificados por software en equipos como un ThinkPad T480: van a
+//! tirones y el audio se descuadra. GStreamer trae decodificadores VA-API
+//! (`vah264dec`, `vah265dec`…), pero en la versión que lleva la AppImage (1.20)
+//! vienen con rango `NONE` y no se usan nunca. Además, la `libva` de Ubuntu
+//! 22.04 que iba dentro no sirve para los drivers de sistemas más nuevos
+//! («iHD_drv_video.so has no function __vaDriverInit_1_0»).
+//!
+//! Por eso el CI saca `libva` de `usr/lib` y la deja en `usr/lib/libva-respaldo`
+//! (`empaquetado/appimage-libva.sh`), y aquí:
+//! - si el sistema tiene su `libva`, se usa esa y se suben los decodificadores
+//!   VA con `GST_PLUGIN_FEATURE_RANK`. Si el equipo no tiene GPU compatible, el
+//!   plugin no registra ningún decodificador y todo sigue por software; si la
+//!   GPU no admite un perfil (por ejemplo HEVC de 10 bits en una más vieja),
+//!   GStreamer elige el decodificador por software para ese vídeo;
+//! - si el sistema no tiene `libva`, se añade la carpeta de respaldo a
+//!   `LD_LIBRARY_PATH`, porque la `libavcodec` que decodifica por software la
+//!   necesita para cargar. Sin aceleración, como antes.
+//!
+//! Con `MNEMOS_SIN_ACELERACION_VIDEO=1` (por si el driver de algún equipo
+//! falla) se vuelve a lo de antes: `libva` de la AppImage y nada por hardware.
+//! Si el usuario ya ha fijado el rango de algún decodificador VA en
+//! `GST_PLUGIN_FEATURE_RANK`, no se toca esa variable.
+//!
+//! Todo se hace en una sola nueva ejecución. Fuera de la AppImage no se hace
+//! nada.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -56,6 +80,38 @@ const GST_SISTEMA: &str = "GST_PLUGIN_SYSTEM_PATH_1_0";
 const GST_PLUGINS: &str = "GST_PLUGIN_PATH_1_0";
 const GST_REGISTRO: &str = "GST_REGISTRY_1_0";
 const GST_REUTILIZAR: &str = "GST_REGISTRY_REUSE_PLUGIN_SCANNER";
+
+/// Rango de cada elemento de GStreamer, y variable para no acelerar vídeos.
+const GST_RANGOS: &str = "GST_PLUGIN_FEATURE_RANK";
+const SIN_ACELERACION: &str = "MNEMOS_SIN_ACELERACION_VIDEO";
+const LIBRERIAS: &str = "LD_LIBRARY_PATH";
+
+/// Decodificadores VA-API de GStreamer que se suben a rango `MAX`. Los que no
+/// existan en el equipo (según su GPU) se ignoran.
+const DECODIFICADORES_VA: &[&str] = &[
+    "vah264dec",
+    "vah265dec",
+    "vavp8dec",
+    "vavp9dec",
+    "vaav1dec",
+    "vampeg2dec",
+];
+
+/// Carpeta, dentro de `APPDIR`, donde el CI deja la `libva` de la AppImage.
+const CARPETA_RESPALDO_LIBVA: &str = "usr/lib/libva-respaldo";
+
+/// Librerías de `libva` que usan GStreamer y `libavcodec`.
+const LIBRERIAS_LIBVA: &[&str] = &["libva.so.2", "libva-drm.so.2", "libva-x11.so.2"];
+
+/// Carpetas de librerías de 64 bits de las distribuciones habituales.
+const CARPETAS_DEL_SISTEMA: &[&str] = &[
+    "/usr/lib/x86_64-linux-gnu",
+    "/lib/x86_64-linux-gnu",
+    "/usr/lib64",
+    "/lib64",
+    "/usr/lib",
+    "/lib",
+];
 
 /// Prefijo y extensión de los registros guardados en la caché propia.
 const PREFIJO_REGISTRO: &str = "registro-";
@@ -138,21 +194,26 @@ fn clave(tamano: u64, fecha: i64) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-fn nombre_registro(clave: &str) -> String {
-    format!("{PREFIJO_REGISTRO}{clave}{EXTENSION_REGISTRO}")
+/// Nombre del registro de una versión. Con aceleración se guarda aparte: el
+/// plugin VA solo registra decodificadores si carga el driver, y en modo
+/// portátil el mismo disco pasa por equipos con y sin aceleración.
+fn nombre_registro(clave: &str, acelerado: bool) -> String {
+    let modo = if acelerado { "-va" } else { "" };
+    format!("{PREFIJO_REGISTRO}{clave}{modo}{EXTENSION_REGISTRO}")
 }
 
 /// Borra los registros de otras versiones de la AppImage.
-fn borrar_registros_viejos(carpeta: &Path, actual: &str) {
+fn borrar_registros_viejos(carpeta: &Path, clave: &str) {
     let Ok(entradas) = fs::read_dir(carpeta) else {
         return;
     };
+    let de_esta_version = [false, true].map(|acelerado| nombre_registro(clave, acelerado));
     for entrada in entradas.flatten() {
         let nombre = entrada.file_name();
         let nombre = nombre.to_string_lossy();
         if nombre.starts_with(PREFIJO_REGISTRO)
             && nombre.ends_with(EXTENSION_REGISTRO)
-            && nombre != actual
+            && !de_esta_version.iter().any(|n| *n == nombre)
         {
             let _ = fs::remove_file(entrada.path());
         }
@@ -180,7 +241,10 @@ fn enlace_estable(enlace: &Path, destino: &Path) -> io::Result<Option<PathBuf>> 
 
 /// Variables de GStreamer para relanzar la AppImage, o ninguna si no hace
 /// falta. Crea la carpeta del registro y el enlace a los plugins.
-fn variables_gstreamer(var: impl Fn(&str) -> Option<OsString>) -> Vec<(&'static str, OsString)> {
+fn variables_gstreamer(
+    var: impl Fn(&str) -> Option<OsString>,
+    acelerado: bool,
+) -> Vec<(&'static str, OsString)> {
     let Some(plugins) = plugins_de_la_appimage(&var) else {
         return Vec::new();
     };
@@ -202,8 +266,8 @@ fn variables_gstreamer(var: impl Fn(&str) -> Option<OsString>) -> Vec<(&'static 
         );
         return Vec::new();
     }
-    let registro = nombre_registro(&clave);
-    borrar_registros_viejos(&carpeta, &registro);
+    let registro = nombre_registro(&clave, acelerado);
+    borrar_registros_viejos(&carpeta, &clave);
 
     let mut variables = vec![
         (GST_REUTILIZAR, OsString::from("yes")),
@@ -231,12 +295,89 @@ fn variables_gstreamer(var: impl Fn(&str) -> Option<OsString>) -> Vec<(&'static 
     variables
 }
 
+/// Si el sistema tiene las librerías de `libva` en alguna de sus carpetas.
+fn libva_en_el_sistema() -> bool {
+    LIBRERIAS_LIBVA.iter().all(|libreria| {
+        CARPETAS_DEL_SISTEMA
+            .iter()
+            .any(|carpeta| Path::new(carpeta).join(libreria).exists())
+    })
+}
+
+/// Si `lista` (de `GST_PLUGIN_FEATURE_RANK`, `nombre:rango` separados por
+/// comas) fija el rango de algún decodificador VA.
+fn fija_rango_va(lista: &OsStr) -> bool {
+    lista.to_string_lossy().split(',').any(|entrada| {
+        let nombre = entrada.split(':').next().unwrap_or_default().trim();
+        DECODIFICADORES_VA.contains(&nombre)
+    })
+}
+
+/// Variables para decodificar vídeo por hardware o, si no se puede, para que
+/// GStreamer encuentre la `libva` de la AppImage, y si se acelera.
+///
+/// `respaldo` es la carpeta con la `libva` de la AppImage, si existe, y
+/// `libva_del_sistema`, si el sistema tiene la suya. Tras relanzar ya no
+/// devuelve ninguna variable: `LD_LIBRARY_PATH` lleva el respaldo o
+/// `GST_PLUGIN_FEATURE_RANK` los decodificadores VA.
+fn variables_aceleracion(
+    var: impl Fn(&str) -> Option<OsString>,
+    respaldo: Option<&Path>,
+    libva_del_sistema: bool,
+) -> (Vec<(&'static str, OsString)>, bool) {
+    let definida = |nombre: &str| var(nombre).filter(|v| !v.is_empty());
+    if definida("APPIMAGE").is_none() || definida("APPDIR").is_none() {
+        return (Vec::new(), false);
+    }
+    let desactivada = definida(SIN_ACELERACION).is_some_and(|v| v != "0");
+    let acelerado = !desactivada && libva_del_sistema;
+    let mut variables = Vec::new();
+
+    if !acelerado {
+        if let Some(respaldo) = respaldo {
+            let actual = definida(LIBRERIAS).unwrap_or_default();
+            if !std::env::split_paths(&actual).any(|ruta| ruta == respaldo) {
+                let rutas = std::iter::once(respaldo.to_owned())
+                    .chain(std::env::split_paths(&actual).filter(|r| !r.as_os_str().is_empty()));
+                if let Ok(lista) = std::env::join_paths(rutas) {
+                    variables.push((LIBRERIAS, lista));
+                }
+            }
+        }
+        return (variables, false);
+    }
+
+    let actual = definida(GST_RANGOS);
+    if !actual.as_deref().is_some_and(fija_rango_va) {
+        let mut lista = OsString::from(
+            DECODIFICADORES_VA
+                .iter()
+                .map(|d| format!("{d}:MAX"))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        // Lo que fije el usuario va detrás: GStreamer aplica la última.
+        if let Some(actual) = actual {
+            lista.push(",");
+            lista.push(actual);
+        }
+        variables.push((GST_RANGOS, lista));
+    }
+    (variables, true)
+}
+
 /// Si hace falta, vuelve a ejecutar MNEMOS con el entorno que GTK y GStreamer
 /// necesitan. Hay que llamarla lo primero, antes de que arranque GTK. Si la
 /// nueva ejecución no se puede lanzar, sigue como si nada.
 pub fn preparar() {
     let var = |n: &str| std::env::var_os(n);
-    let mut variables = variables_gstreamer(var);
+    let respaldo = var("APPDIR")
+        .filter(|v| !v.is_empty())
+        .map(|appdir| PathBuf::from(appdir).join(CARPETA_RESPALDO_LIBVA))
+        .filter(|carpeta| carpeta.is_dir());
+    let (mut variables, acelerado) =
+        variables_aceleracion(var, respaldo.as_deref(), libva_en_el_sistema());
+    variables.extend(variables_gstreamer(var, acelerado));
     if necesita_gsettings_en_memoria(var) {
         variables.push(("GSETTINGS_BACKEND", OsString::from("memory")));
     }
@@ -441,16 +582,17 @@ mod tests {
     #[test]
     fn se_borran_solo_los_registros_de_otras_versiones() {
         let dir = tempfile::tempdir().unwrap();
-        let actual = nombre_registro("aaaa");
         for nombre in [
-            actual.as_str(),
+            "registro-aaaa.bin",
+            "registro-aaaa-va.bin",
             "registro-bbbb.bin",
+            "registro-bbbb-va.bin",
             "otro.bin",
             "registro-cccc.txt",
         ] {
             fs::write(dir.path().join(nombre), b"").unwrap();
         }
-        borrar_registros_viejos(dir.path(), &actual);
+        borrar_registros_viejos(dir.path(), "aaaa");
         let mut quedan: Vec<String> = fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -458,7 +600,117 @@ mod tests {
         quedan.sort();
         assert_eq!(
             quedan,
-            ["otro.bin", "registro-aaaa.bin", "registro-cccc.txt"]
+            [
+                "otro.bin",
+                "registro-aaaa-va.bin",
+                "registro-aaaa.bin",
+                "registro-cccc.txt"
+            ]
+        );
+    }
+
+    #[test]
+    fn con_aceleracion_el_registro_va_aparte() {
+        assert_eq!(nombre_registro("aaaa", false), "registro-aaaa.bin");
+        assert_eq!(nombre_registro("aaaa", true), "registro-aaaa-va.bin");
+    }
+
+    const RESPALDO: &str = "/tmp/.mount_MNEMOSab12cd/usr/lib/libva-respaldo";
+
+    fn aceleracion(
+        vars: &[(&str, &str)],
+        libva_del_sistema: bool,
+    ) -> (Vec<(&'static str, OsString)>, bool) {
+        variables_aceleracion(entorno(vars), Some(Path::new(RESPALDO)), libva_del_sistema)
+    }
+
+    fn rangos_va() -> String {
+        "vah264dec:MAX,vah265dec:MAX,vavp8dec:MAX,vavp9dec:MAX,vaav1dec:MAX,vampeg2dec:MAX"
+            .to_owned()
+    }
+
+    #[test]
+    fn con_libva_en_el_sistema_se_suben_los_decodificadores_va() {
+        assert_eq!(
+            aceleracion(&[APPIMAGE, APPDIR], true),
+            (vec![(GST_RANGOS, OsString::from(rangos_va()))], true)
+        );
+    }
+
+    #[test]
+    fn los_rangos_del_usuario_se_respetan() {
+        // Otros elementos: se añaden detrás, para que ganen los suyos.
+        assert_eq!(
+            aceleracion(&[APPIMAGE, APPDIR, (GST_RANGOS, "avdec_h264:NONE")], true),
+            (
+                vec![(
+                    GST_RANGOS,
+                    OsString::from(format!("{},avdec_h264:NONE", rangos_va()))
+                )],
+                true
+            )
+        );
+        // Algún decodificador VA: no se toca. Así tampoco se relanza en bucle.
+        assert_eq!(
+            aceleracion(&[APPIMAGE, APPDIR, (GST_RANGOS, "vah265dec:NONE")], true),
+            (Vec::new(), true)
+        );
+        assert_eq!(
+            aceleracion(&[APPIMAGE, APPDIR, (GST_RANGOS, &rangos_va())], true),
+            (Vec::new(), true)
+        );
+    }
+
+    #[test]
+    fn sin_libva_en_el_sistema_se_usa_la_de_la_appimage() {
+        assert_eq!(
+            aceleracion(&[APPIMAGE, APPDIR], false),
+            (vec![(LIBRERIAS, OsString::from(RESPALDO))], false)
+        );
+        assert_eq!(
+            aceleracion(
+                &[
+                    APPIMAGE,
+                    APPDIR,
+                    (LIBRERIAS, "/tmp/.mount_MNEMOSab12cd/usr/lib:")
+                ],
+                false
+            ),
+            (
+                vec![(
+                    LIBRERIAS,
+                    OsString::from(format!("{RESPALDO}:/tmp/.mount_MNEMOSab12cd/usr/lib"))
+                )],
+                false
+            )
+        );
+        // Ya relanzado.
+        assert_eq!(
+            aceleracion(&[APPIMAGE, APPDIR, (LIBRERIAS, RESPALDO)], false),
+            (Vec::new(), false)
+        );
+    }
+
+    #[test]
+    fn la_aceleracion_se_desactiva_con_la_variable() {
+        for valor in ["1", "si"] {
+            assert_eq!(
+                aceleracion(&[APPIMAGE, APPDIR, (SIN_ACELERACION, valor)], true),
+                (vec![(LIBRERIAS, OsString::from(RESPALDO))], false),
+                "{valor}"
+            );
+        }
+        assert!(aceleracion(&[APPIMAGE, APPDIR, (SIN_ACELERACION, "0")], true).1);
+    }
+
+    #[test]
+    fn fuera_de_la_appimage_o_sin_respaldo_no_se_toca_libva() {
+        assert_eq!(aceleracion(&[APPDIR], true), (Vec::new(), false));
+        assert_eq!(aceleracion(&[APPIMAGE], false), (Vec::new(), false));
+        // AppImage hecha sin el paso del CI que aparta su `libva`.
+        assert_eq!(
+            variables_aceleracion(entorno(&[APPIMAGE, APPDIR]), None, false),
+            (Vec::new(), false)
         );
     }
 

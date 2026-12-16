@@ -56,10 +56,17 @@ jobs:
           # depender del sistema (spec 019): MP4/MOV, WebM/MKV y H.264 (libav).
           sudo apt-get install -y gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-libav
+          # Para rehacer la AppImage sin su libva (empaquetado/appimage-libva.sh).
+          sudo apt-get install -y squashfs-tools patchelf
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
       - run: pnpm tauri build ${{ matrix.args }}
         working-directory: apps/desktop
+      # La libva de la AppImage impide decodificar vídeo por hardware: se aparta
+      # para que se use la del sistema (entorno_linux.rs).
+      - name: Apartar la libva de la AppImage
+        if: runner.os == 'Linux'
+        run: empaquetado/appimage-libva.sh target/release/bundle/appimage/*.AppImage
       # tar conserva los permisos de ejecución, que upload-artifact pierde.
       - name: Recoger el ejecutable
         shell: bash
@@ -77,12 +84,21 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/salida/MNEMOS-linux.AppImage" --appimage-extract > /dev/null
-          for plugin in libgstlibav.so libgstisomp4.so libgstmatroska.so libgstplayback.so; do
+          for plugin in libgstlibav.so libgstisomp4.so libgstmatroska.so libgstplayback.so libgstva.so; do
             if ! find squashfs-root -name "$plugin" | grep -q .; then
               echo "La AppImage no lleva $plugin: los vídeos no se podrán reproducir"
               exit 1
             fi
           done
+          if find squashfs-root/usr/lib -maxdepth 1 -name 'libva*.so*' | grep -q .; then
+            echo "La AppImage lleva libva en usr/lib: no se usará la del sistema"
+            exit 1
+          fi
+          test -e squashfs-root/usr/lib/libva-respaldo/libva.so.2
+          # Sin libva del sistema, con la de respaldo, libav tiene que cargar.
+          LD_LIBRARY_PATH=squashfs-root/usr/lib/libva-respaldo \
+            ldd squashfs-root/usr/lib/gstreamer-1.0/libgstlibav.so | tee ldd.txt
+          ! grep -q 'not found' ldd.txt
           du -sh squashfs-root
           rm -rf squashfs-root
       - uses: actions/upload-artifact@v4

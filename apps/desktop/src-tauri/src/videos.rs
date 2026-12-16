@@ -60,6 +60,8 @@ const VARIABLES_DE_LA_APPIMAGE: &[&str] = &[
     "GST_REGISTRY_REUSE_PLUGIN_SCANNER",
     // Registro propio que fija `entorno_linux.rs` al relanzar la AppImage.
     "GST_REGISTRY_1_0",
+    // Decodificadores VA que sube `entorno_linux.rs`.
+    "GST_PLUGIN_FEATURE_RANK",
     "GST_PLUGIN_SYSTEM_PATH_1_0",
     "GST_PLUGIN_PATH_1_0",
     "GST_PLUGIN_SCANNER_1_0",
