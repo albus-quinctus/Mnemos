@@ -22,7 +22,7 @@ describe("URLs de medios (decisión 013)", () => {
   it("las imágenes siguen por mnemos://", () => {
     vi.stubGlobal("window", { __MNEMOS_MEDIOS__: BASE });
     expect(miniaturaUrl(1)).toBe("mnemos://localhost/miniatura/1");
-    expect(fotoUrl(1, 3)).toBe("mnemos://localhost/foto/1?v=3");
+    expect(fotoUrl(1, 3)).toBe("mnemos://localhost/foto/1?e=3");
     expect(originalUrl(1)).toBe("mnemos://localhost/original/1");
   });
 
@@ -30,5 +30,16 @@ describe("URLs de medios (decisión 013)", () => {
     vi.stubGlobal("window", {});
     expect(videoUrl(7)).toBe("mnemos://localhost/video/7");
     expect(movimientoUrl(9)).toBe("mnemos://localhost/movimiento/9");
+  });
+});
+
+describe("URLs de imágenes con edición (spec 009)", () => {
+  it("la versión editada y los cambios de la sesión cambian la URL", () => {
+    expect(fotoUrl(1)).toBe("mnemos://localhost/foto/1");
+    expect(fotoUrl(1, null, 0)).toBe("mnemos://localhost/foto/1");
+    expect(fotoUrl(1, 2, 1)).toBe("mnemos://localhost/foto/1?e=2&v=1");
+    expect(fotoUrl(1, null, 1)).toBe("mnemos://localhost/foto/1?v=1");
+    expect(miniaturaUrl(4, 2)).toBe("mnemos://localhost/miniatura/4?e=2");
+    expect(miniaturaUrl(4, undefined, 3)).toBe("mnemos://localhost/miniatura/4?v=3");
   });
 });
