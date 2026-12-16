@@ -87,21 +87,29 @@
 
   <span class="et">Fechas</span>
   <div class="fechas">
-    <input
-      type="date"
-      aria-label="Desde"
-      value={f.desde ?? ""}
-      max={f.hasta || undefined}
-      onchange={(e) => ponerFiltros({ ...f, desde: e.currentTarget.value || null })}
-    />
+    <!-- Vacío, WebKit enseña la fecha de hoy como si estuviera puesta: se
+         tapa con «Desde» o «Hasta» hasta que se pulsa el campo. -->
+    <span class="fecha" class:vacia={!f.desde}>
+      <input
+        type="date"
+        aria-label="Desde"
+        value={f.desde ?? ""}
+        max={f.hasta || undefined}
+        onchange={(e) => ponerFiltros({ ...f, desde: e.currentTarget.value || null })}
+      />
+      <span class="hueco" aria-hidden="true">Desde</span>
+    </span>
     <span aria-hidden="true">–</span>
-    <input
-      type="date"
-      aria-label="Hasta"
-      value={f.hasta ?? ""}
-      min={f.desde || undefined}
-      onchange={(e) => ponerFiltros({ ...f, hasta: e.currentTarget.value || null })}
-    />
+    <span class="fecha" class:vacia={!f.hasta}>
+      <input
+        type="date"
+        aria-label="Hasta"
+        value={f.hasta ?? ""}
+        min={f.desde || undefined}
+        onchange={(e) => ponerFiltros({ ...f, hasta: e.currentTarget.value || null })}
+      />
+      <span class="hueco" aria-hidden="true">Hasta</span>
+    </span>
   </div>
 
   <span class="et">Solo favoritas</span>
@@ -202,6 +210,28 @@
     display: flex;
     align-items: center;
     gap: 0.6rem;
+  }
+
+  .fecha {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .hueco {
+    display: none;
+    position: absolute;
+    inset: 0 2.2rem 0 0.6rem;
+    align-items: center;
+    color: var(--texto-suave);
+    pointer-events: none;
+  }
+
+  .vacia:not(:focus-within) .hueco {
+    display: flex;
+  }
+
+  .vacia:not(:focus-within) input::-webkit-datetime-edit {
+    color: transparent;
   }
 
   .fechas input {
