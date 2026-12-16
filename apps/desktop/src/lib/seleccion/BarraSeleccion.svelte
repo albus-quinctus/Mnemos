@@ -99,7 +99,7 @@
   </button>
   <span class="cuenta" aria-live="polite">
     {cuantas.toLocaleString("es")}
-    {cuantas === 1 ? "seleccionada" : "seleccionadas"}
+    <span class="palabra">{cuantas === 1 ? "seleccionada" : "seleccionadas"}</span>
     {#if totalFotos !== cuantas}
       <span class="total">({totalFotos.toLocaleString("es")} fotos)</span>
     {/if}
@@ -298,13 +298,17 @@
   }
 
   .cuenta {
+    min-width: 0;
     margin-right: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 1rem;
     font-weight: 600;
   }
 
   .boton {
+    flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -367,6 +371,26 @@
     header.muchos :global(.boton) {
       width: var(--objetivo);
       padding: 0;
+    }
+  }
+
+  /* Ventana estrecha (media pantalla en un portátil): menos aire y solo el
+     número, para que quepan todos los botones, también «Exportar». */
+  @container (max-width: 820px) {
+    /* El hueco entre botones lo pone el `gap` de la barra, que no se puede
+       cambiar desde aquí: se recoge con un margen negativo. */
+    header > :global(*:not(:first-child)) {
+      margin-left: -0.5rem;
+    }
+  }
+
+  @container (max-width: 640px) {
+    .palabra {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
     }
   }
 
