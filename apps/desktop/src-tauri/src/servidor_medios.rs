@@ -1222,7 +1222,18 @@ mod tests {
         let (servidor, cliente) = par_en_espera();
         let hilo = std::thread::spawn(move || {
             let inicio = Instant::now();
-            let r = Paciente::new(&servidor).write_all(&vec![b'x'; 64 << 20]);
+            // Por trozos, como `io::copy`: en Windows un solo `send` enorme
+            // se acepta entero aunque nadie lea.
+            let mut escritor = Paciente::new(&servidor);
+            let trozo = [b'x'; 64 << 10];
+            let r = loop {
+                if let Err(err) = escritor.write_all(&trozo) {
+                    break Err::<(), _>(err);
+                }
+                if inicio.elapsed() > PAUSA_MAXIMA * 5 {
+                    break Ok(());
+                }
+            };
             (r, inicio.elapsed())
         });
         std::thread::sleep(ESPERA_ESCRITURA * 2);
