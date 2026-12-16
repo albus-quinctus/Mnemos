@@ -5,7 +5,8 @@
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { destino } from "#lib/exportacion/exportacion.svelte.ts";
   import { onDestroy, onMount } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import { listen } from "@tauri-apps/api/event";
   import {
     abrirConOtraAplicacion,
     abrirMovimientoFuera,
@@ -26,6 +27,7 @@
     ponerFecha,
     quitarFechaManual,
     type Camara,
+    type EventoMiniaturas,
     type DatosMovimiento,
     type DatosVideo,
     type CarpetaOrigen,
@@ -169,6 +171,31 @@
   // Ediciones guardadas en esta sesión del visor, por foto: cambian la URL
   // para que no se reutilice la imagen de antes de editar.
   const guardadas = new SvelteMap<number, number>();
+
+  // La miniatura de una edición recién guardada (o de otra versión) da 404
+  // hasta que la cola la hace: al avisar la cola de que está, sube su número
+  // para volver a pedirla, y mientras tanto la rota no se enseña.
+  const miniaturasListas = new SvelteMap<number, number>();
+  const miniaturasRotas = new SvelteSet<string>();
+  function urlMiniatura(id: number): string {
+    const url = miniaturaUrl(id, guardadas.get(id));
+    const lista = miniaturasListas.get(id);
+    return lista ? `${url}${url.includes("?") ? "&" : "?"}l=${lista}` : url;
+  }
+  onMount(() => {
+    let dejar: (() => void) | undefined;
+    let fuera = false;
+    listen<EventoMiniaturas>("miniaturas", ({ payload }) => {
+      if (payload.tipo !== "ready") return;
+      for (const id of payload.photo_ids) miniaturasListas.set(id, (miniaturasListas.get(id) ?? 0) + 1);
+    })
+      .then((f) => (fuera ? f() : (dejar = f)))
+      .catch(() => {});
+    return () => {
+      fuera = true;
+      dejar?.();
+    };
+  });
 
   const cache = new CacheImagenes<Completa>(
     5,
@@ -1296,7 +1323,9 @@
           onpointerdown={alApretarFoto}
           onpointerup={alSoltarFoto}
           onpointerleave={alSoltarFoto}
-          src={miniaturaUrl(foto.id, guardadas.get(foto.id))}
+          src={urlMiniatura(foto.id)}
+          class:rota={miniaturasRotas.has(urlMiniatura(foto.id))}
+          onerror={(e) => miniaturasRotas.add(e.currentTarget.getAttribute("src") ?? "")}
           alt=""
           draggable="false"
         />
@@ -1403,11 +1432,23 @@
     {#each tira as { foto: f, indice: i } (f.id)}
       {#if i === indice}
         <button type="button" class="pequena actual" aria-current="true" bind:this={actualEnTira}>
-          <img src={miniaturaUrl(f.id, guardadas.get(f.id))} alt={f.name} draggable="false" />
+          <img
+            src={urlMiniatura(f.id)}
+            class:rota={miniaturasRotas.has(urlMiniatura(f.id))}
+            onerror={(e) => miniaturasRotas.add(e.currentTarget.getAttribute("src") ?? "")}
+            alt={f.name}
+            draggable="false"
+          />
         </button>
       {:else}
         <button type="button" class="pequena" onclick={() => onCambiar(i)}>
-          <img src={miniaturaUrl(f.id, guardadas.get(f.id))} alt={f.name} draggable="false" />
+          <img
+            src={urlMiniatura(f.id)}
+            class:rota={miniaturasRotas.has(urlMiniatura(f.id))}
+            onerror={(e) => miniaturasRotas.add(e.currentTarget.getAttribute("src") ?? "")}
+            alt={f.name}
+            draggable="false"
+          />
         </button>
       {/if}
     {/each}
@@ -2316,5 +2357,10 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+
+  /* Miniatura que aún no está hecha: el hueco, no el icono de imagen rota. */
+  img.rota {
+    visibility: hidden;
   }
 </style>
