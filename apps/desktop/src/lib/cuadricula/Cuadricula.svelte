@@ -405,12 +405,7 @@
   // La versión editada que se ve entra en la URL: al cambiarla, la miniatura
   // es otra aunque el id sea el mismo (spec 009).
   function url(foto: FotoCuadricula): string {
-    const parametros = [
-      foto.edit_version !== null ? `e=${foto.edit_version}` : null,
-      versiones.has(foto.id) ? `v=${versiones.get(foto.id)}` : null,
-    ].filter((p) => p !== null);
-    const base = miniaturaUrl(foto.id);
-    return parametros.length ? `${base}?${parametros.join("&")}` : base;
+    return miniaturaUrl(foto.id, foto.edit_version, versiones.get(foto.id));
   }
 
   function alCargar(id: number) {

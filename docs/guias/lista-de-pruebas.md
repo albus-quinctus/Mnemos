@@ -186,6 +186,25 @@ Prueba en el ThinkPad T480 (Debian Trixie + Sway), disco FOTOS (exFAT) con la bi
 | R3 | ⚠️ En #280 el registro de GStreamer no se reutilizaba: el `AppRun` deja `GST_PLUGIN_SYSTEM_PATH_1_0` con un `:` al final y el enlace estable apuntaba a una ruta inexistente. Corregido aparte. |
 | E2 y el resto | Pendientes de pulsar en la ventana: reproducción en el visor, copiar y descargar, `F11`, tema, editor, diapositivas. |
 
+## Resultados del 16 dic 2026 (tarde, en la ventana)
+
+Prueba en el ThinkPad T480 (Debian Trixie + Sway) con clics simulados desde Sway, sobre una copia de la biblioteca en el disco interno; el disco FOTOS no se tocó. Vídeos con la AppImage de `develop` (`54cf94d`, con #283).
+
+| Punto | Resultado |
+|---|---|
+| E2, vídeos | ✅ Los 10 vídeos más recientes se reproducen hasta el final a velocidad normal, también los 6 HEVC 4K, con decodificación por hardware (VA-API) y 0 avisos de búferes desechados. Con `MNEMOS_SIN_ACELERACION_VIDEO=1`, el H.264 va bien y el HEVC 4K vuelve a ir lento por software. |
+| C1–C6 | ✅ Hora local, título del día (persiste al reiniciar), búsqueda y filtros, fecha a mano. |
+| D1–D6 | ✅ Copiar, Descargar, Guardar como, rechazo dentro de la biblioteca, menú del clic derecho, mostrar en la carpeta. |
+| G1–G3 | ✅ Pilas. |
+| H1–H2 | ✅ Álbumes y etiquetas, incluido unir dos. |
+| K2–K3 | ✅ Descartar, elegir versión y guardar como copia apilada. |
+| L1–L2 | ✅ Exportar en tamaño original da archivos idénticos byte a byte con GPS y fecha; reducido, a 2048 px y sin ubicación; con 55 fotos hay progreso y Cancelar a mitad deja 23 archivos completos. |
+| N1–N4 | ✅ Diapositivas, carpetas y archivos grandes. |
+| P1, P2 | ✅ Sin destello blanco al arrancar en oscuro; `F11` entra y sale de pantalla completa. |
+| K1 | ❌ Tras editar una foto, si se cierra el visor y se vuelve a abrir en la misma sesión se ve sin editar; tras reiniciar se ve bien. Causa probable: el visor pide `foto/<id>` sin la versión de la edición y WebKit reutiliza la imagen. El original no se toca. |
+| Otros | ⚠️ La miniatura de la tira del visor sale rota tras guardar una edición o cambiar de versión; el filtro de fechas vacío enseña la fecha de hoy; archivar una foto ya archivada la vuelve a archivar en vez de sacarla; con la ventana a media pantalla el botón «Exportar» queda fuera; en pantalla completa el diálogo de elegir carpeta queda oculto; `Ctrl+A` en la cuadrícula selecciona el texto de la página y no las fotos. |
+| No probado | F (no hay fotos con movimiento en la biblioteca), K4 (no hay copias exactas), el botón de diapositivas de un recuerdo, el punto «ajustes» de K1 (el brillo y el color van en otra spec) y la AppImage del CI de `54cf94d`. |
+
 ---
 
 ### Orden sugerido para una tarde

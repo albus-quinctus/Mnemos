@@ -64,6 +64,7 @@
   import { abrirCarpeta, abrirEtiqueta, abrirLugar, abrirPila } from "#lib/navegacion.svelte.ts";
   import { lugarCompleto } from "#lib/explorar/explorar.ts";
   import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "#lib/media.ts";
+  import { anotarRecarga, recargaDe } from "./recargas.svelte.ts";
   import { anotarTiempo } from "#lib/tiempos/tiempos.ts";
   import {
     exportarMovimiento,
@@ -168,9 +169,15 @@
   // Sube cada vez que una imagen termina de cargar, para volver a pintar.
   let cambios = $state(0);
 
-  // Ediciones guardadas en esta sesión del visor, por foto: cambian la URL
-  // para que no se reutilice la imagen de antes de editar.
-  const guardadas = new SvelteMap<number, number>();
+  // La versión editada que trajo la vista (spec 009), para la URL de la foto.
+  // Las de una pila vienen con sus miembros.
+  function edicionDe(id: number): number | null {
+    return (fotos.find((f) => f.id === id) ?? miembros.find((m) => m.id === id))?.edit_version ?? null;
+  }
+
+  // URLs con la versión editada y los cambios de esta sesión (recargas.svelte.ts):
+  // si no, al volver a abrir el visor se vería la imagen de antes de editar.
+  const urlFoto = (id: number) => fotoUrl(id, edicionDe(id), recargaDe(id));
 
   // La miniatura de una edición recién guardada (o de otra versión) da 404
   // hasta que la cola la hace: al avisar la cola de que está, sube su número
@@ -178,7 +185,7 @@
   const miniaturasListas = new SvelteMap<number, number>();
   const miniaturasRotas = new SvelteSet<string>();
   function urlMiniatura(id: number): string {
-    const url = miniaturaUrl(id, guardadas.get(id));
+    const url = miniaturaUrl(id, edicionDe(id), recargaDe(id));
     const lista = miniaturasListas.get(id);
     return lista ? `${url}${url.includes("?") ? "&" : "?"}l=${lista}` : url;
   }
@@ -214,7 +221,7 @@
         completa.aviso = await motivo(id);
         cambios++;
       };
-      img.src = fotoUrl(id, guardadas.get(id));
+      img.src = urlFoto(id);
       return completa;
     },
     (completa) => {
@@ -875,7 +882,7 @@
   /** Tras cambiar lo que se ve de la foto: la vuelve a pedir con otra URL. */
   function recargarFoto(id: number) {
     cache.olvidar(id);
-    guardadas.set(id, (guardadas.get(id) ?? 0) + 1);
+    anotarRecarga(id);
     cambios++;
     recarga++;
     datosCambiados = true;
@@ -1354,7 +1361,7 @@
           <video
             class="video clip"
             src={srcMovimiento}
-            poster={completa?.estado === "lista" ? completa.src : miniaturaUrl(foto.id)}
+            poster={completa?.estado === "lista" ? completa.src : urlMiniatura(foto.id)}
             muted
             autoplay
             playsinline
