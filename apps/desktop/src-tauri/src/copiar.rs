@@ -91,7 +91,7 @@ fn descargas(app: &AppHandle) -> Result<PathBuf, String> {
 fn motivo_descarga(err: Error) -> String {
     match err {
         Error::DestinationInsideLibrary(_) => {
-            "Tu carpeta Descargas está dentro de la biblioteca. Usa Guardar como…".to_owned()
+            "Tu carpeta Descargas está dentro de Originales o .mnemos de la biblioteca. Usa Guardar como…".to_owned()
         }
         other => mayuscula(&other.to_string()),
     }

@@ -15,7 +15,7 @@ use serde::Deserialize;
 use crate::copies::copy_name;
 use crate::error::{Error, Result};
 use crate::files::hash_file;
-use crate::library::{Library, PhotoMedia};
+use crate::library::{DATA_DIR, DB_FILE, Library, ORIGINALS_DIR, PhotoMedia};
 use crate::live::MotionMedia;
 
 /// Tamaño de la foto exportada. Con una edición a la vista, los dos tamaños
@@ -385,11 +385,49 @@ fn verify(dest: PathBuf, hash: &str, src: &Path) -> Result<PathBuf> {
     Err(Error::CopyMismatch(src.to_owned()))
 }
 
-/// Indica si `dir` es la biblioteca de `root` o está dentro de ella.
+/// Indica si `dir` está dentro de las carpetas que gestiona la biblioteca de
+/// `root`: `Originales/` o `.mnemos/` (o es una de ellas). El resto de la
+/// carpeta de la biblioteca sí se puede usar como destino: en el disco
+/// portátil la biblioteca puede ser la raíz y el usuario quiere exportar, por
+/// ejemplo, a `Exportadas/` en el mismo disco.
+///
+/// Se mira la ruta real (`canonicalize`: sin `..` ni enlaces simbólicos) y
+/// cada carpeta que la contiene se compara por identidad de archivo con
+/// `Originales/` y `.mnemos/`, no por nombre: en exFAT, FAT32, NTFS o APFS
+/// `originales/` es la misma carpeta que `Originales/`.
 pub fn inside(root: &Path, dir: &Path) -> Result<bool> {
-    let root = fs::canonicalize(root)?;
     let dir = fs::canonicalize(dir)?;
-    Ok(dir.starts_with(root))
+    let mut gestionadas = Vec::new();
+    for nombre in [ORIGINALS_DIR, DATA_DIR] {
+        match same_file::Handle::from_path(root.join(nombre)) {
+            Ok(handle) => gestionadas.push(handle),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    for carpeta in dir.ancestors() {
+        let Ok(handle) = same_file::Handle::from_path(carpeta) else {
+            continue;
+        };
+        if gestionadas.contains(&handle) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Si `dir` está dentro de `Originales/` o `.mnemos/` de alguna biblioteca de
+/// MNEMOS (una carpeta con `.mnemos/mnemos.db`), devuelve la carpeta de esa
+/// biblioteca. Para quien no sabe qué biblioteca hay cerca, como la orden
+/// `mnemos vista-previa`. `dir` tiene que existir.
+pub fn managed_library_of(dir: &Path) -> Result<Option<PathBuf>> {
+    let dir = fs::canonicalize(dir)?;
+    for carpeta in dir.ancestors() {
+        if carpeta.join(DATA_DIR).join(DB_FILE).is_file() && inside(carpeta, &dir)? {
+            return Ok(Some(carpeta.to_owned()));
+        }
+    }
+    Ok(None)
 }
 
 /// Crea en `dir` un archivo nuevo con el primer nombre libre (`foto.jpg`,
@@ -494,7 +532,6 @@ fn is_windows_reserved(base: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::ORIGINALS_DIR;
     use mnemos_imaging::recipe::{Crop, Geometry};
 
     struct Setup {
@@ -693,12 +730,21 @@ mod tests {
     }
 
     #[test]
-    fn rechaza_exportar_dentro_de_la_biblioteca() {
+    fn rechaza_exportar_en_originales_y_en_mnemos() {
         let s = setup("a.jpg", jpeg(16, 16));
+        let root = s.lib.root().to_path_buf();
+        let antes = snapshot(&s);
+        fs::create_dir(root.join(ORIGINALS_DIR).join("x")).unwrap();
+        fs::create_dir(root.join(DATA_DIR).join("x")).unwrap();
+        fs::create_dir(root.join("Exportadas")).unwrap();
         for dest in [
-            s.lib.root().to_path_buf(),
-            s.lib.root().join(ORIGINALS_DIR),
-            s.lib.root().join(ORIGINALS_DIR).join("..").join(".mnemos"),
+            root.join(ORIGINALS_DIR),
+            root.join(ORIGINALS_DIR).join("x"),
+            root.join(DATA_DIR),
+            root.join(DATA_DIR).join("x"),
+            // Con `..` desde una carpeta permitida.
+            root.join("Exportadas").join("..").join(ORIGINALS_DIR),
+            root.join(ORIGINALS_DIR).join("..").join(DATA_DIR),
         ] {
             let err = s
                 .lib
@@ -709,11 +755,93 @@ mod tests {
                 "{dest:?}: {err}"
             );
         }
-        assert_eq!(
-            fs::read_dir(s.lib.root().join(ORIGINALS_DIR))
+        assert_eq!(nombres(&root.join(ORIGINALS_DIR)), ["a.jpg", "x"]);
+        assert!(
+            fs::read_dir(root.join(ORIGINALS_DIR).join("x"))
                 .unwrap()
-                .count(),
-            1
+                .next()
+                .is_none()
+        );
+        assert!(
+            fs::read_dir(root.join(DATA_DIR).join("x"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
+        fs::remove_dir(root.join(ORIGINALS_DIR).join("x")).unwrap();
+        assert_eq!(snapshot(&s), antes);
+    }
+
+    #[test]
+    fn exporta_en_la_carpeta_de_la_biblioteca_fuera_de_originales() {
+        let s = setup("a.jpg", jpeg(16, 16));
+        let root = s.lib.root().to_path_buf();
+        let exportadas = root.join("Exportadas");
+        fs::create_dir(&exportadas).unwrap();
+        let antes = snapshot(&s);
+        let out = s
+            .lib
+            .export_photo(s.id, &exportadas, ExportSize::Original, false)
+            .unwrap();
+        assert_eq!(out, exportadas.join("a.jpg"));
+        assert_eq!(
+            fs::read(&out).unwrap(),
+            fs::read(root.join(ORIGINALS_DIR).join("a.jpg")).unwrap()
+        );
+        // También en la raíz misma: la biblioteca solo mira `Originales/`.
+        let out = s
+            .lib
+            .export_photo(s.id, &root, ExportSize::Reduced, false)
+            .unwrap();
+        assert_eq!(out, root.join("a.jpg"));
+        assert_eq!(snapshot(&s), antes);
+        assert_eq!(nombres(&root.join(ORIGINALS_DIR)), ["a.jpg"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_enlace_a_originales_no_se_cuela() {
+        let s = setup("a.jpg", jpeg(16, 16));
+        let root = s.lib.root().to_path_buf();
+        let antes = snapshot(&s);
+        // Un enlace dentro de la biblioteca y otro fuera.
+        let dentro = root.join("atajo");
+        let fuera = s.dest.join("atajo");
+        std::os::unix::fs::symlink(root.join(ORIGINALS_DIR), &dentro).unwrap();
+        std::os::unix::fs::symlink(root.join(DATA_DIR), &fuera).unwrap();
+        for dest in [dentro, fuera] {
+            let err = s
+                .lib
+                .export_photo(s.id, &dest, ExportSize::Original, false)
+                .unwrap_err();
+            assert!(
+                matches!(err, Error::DestinationInsideLibrary(_)),
+                "{dest:?}: {err}"
+            );
+            let err = s.lib.save_photo_as(s.id, &dest.join("b.jpg")).unwrap_err();
+            assert!(matches!(err, Error::DestinationInsideLibrary(_)), "{err}");
+        }
+        assert_eq!(snapshot(&s), antes);
+        assert_eq!(nombres(&root.join(ORIGINALS_DIR)), ["a.jpg"]);
+    }
+
+    #[test]
+    fn originales_con_otras_mayusculas_se_rechaza_si_es_la_misma_carpeta() {
+        let s = setup("a.jpg", jpeg(16, 16));
+        let root = s.lib.root().to_path_buf();
+        let otra = root.join("ORIGINALES");
+        // En un sistema de archivos que distingue mayúsculas es otra carpeta
+        // y se puede usar; si no las distingue (exFAT, NTFS, APFS) es
+        // `Originales/` y se rechaza.
+        let misma = otra.is_dir();
+        if !misma {
+            fs::create_dir(&otra).unwrap();
+        }
+        let r = s.lib.export_photo(s.id, &otra, ExportSize::Original, false);
+        assert_eq!(
+            matches!(r, Err(Error::DestinationInsideLibrary(_))),
+            misma,
+            "{r:?}"
         );
     }
 
@@ -983,7 +1111,11 @@ mod tests {
         let s = setup("a.jpg", jpeg(16, 16));
         let original = s.lib.root().join(ORIGINALS_DIR).join("a.jpg");
         let antes = snapshot(&s);
-        for dest in [original.clone(), s.lib.root().join("otra.jpg")] {
+        for dest in [
+            original.clone(),
+            s.lib.root().join(ORIGINALS_DIR).join("otra.jpg"),
+            s.lib.root().join(DATA_DIR).join("otra.jpg"),
+        ] {
             let err = s.lib.save_photo_as(s.id, &dest).unwrap_err();
             assert!(
                 matches!(err, Error::DestinationInsideLibrary(_)),
@@ -1001,6 +1133,19 @@ mod tests {
             Err(Error::OriginalMissing(_))
         ));
         assert!(nombres(&s.dest).is_empty());
+    }
+
+    #[test]
+    fn guardar_como_en_la_carpeta_de_la_biblioteca_fuera_de_originales() {
+        let s = setup("a.jpg", jpeg(16, 16));
+        let root = s.lib.root().to_path_buf();
+        fs::create_dir(root.join("Exportadas")).unwrap();
+        let antes = snapshot(&s);
+        for dest in [root.join("otra.jpg"), root.join("Exportadas").join("b.jpg")] {
+            assert_eq!(s.lib.save_photo_as(s.id, &dest).unwrap(), dest);
+        }
+        assert_eq!(snapshot(&s), antes);
+        assert_eq!(nombres(&root.join(ORIGINALS_DIR)), ["a.jpg"]);
     }
 
     #[test]

@@ -210,6 +210,7 @@ fn file_name(rel_path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::DATA_DIR;
 
     struct Setup {
         dir: tempfile::TempDir,
@@ -460,19 +461,56 @@ mod tests {
     fn rechaza_un_destino_dentro_de_la_biblioteca_antes_de_empezar() {
         let s = setup(&["a.jpg"]);
         let items = all_items(&s.lib);
-        let mut llamadas = 0;
-        let err = export_many(
+        fs::create_dir(s.lib.root().join(DATA_DIR).join("x")).unwrap();
+        for dest in [
+            s.lib.root().join(ORIGINALS_DIR),
+            s.lib.root().join(DATA_DIR).join("x"),
+        ] {
+            let mut llamadas = 0;
+            let err = export_many(
+                s.lib.root(),
+                &items,
+                &dest,
+                ExportSize::Original,
+                false,
+                &AtomicBool::new(false),
+                |_| llamadas += 1,
+            )
+            .unwrap_err();
+            assert!(matches!(err, Error::DestinationInsideLibrary(_)), "{err}");
+            assert_eq!(llamadas, 0);
+        }
+    }
+
+    #[test]
+    fn exporta_varias_a_una_carpeta_de_la_biblioteca_fuera_de_originales() {
+        let s = setup(&["a.jpg", "b.jpg"]);
+        let items = all_items(&s.lib);
+        let dest = s.lib.root().join("Exportadas");
+        fs::create_dir(&dest).unwrap();
+        let report = export_many(
             s.lib.root(),
             &items,
-            &s.lib.root().join(ORIGINALS_DIR),
+            &dest,
             ExportSize::Original,
             false,
             &AtomicBool::new(false),
-            |_| llamadas += 1,
+            |_| {},
         )
-        .unwrap_err();
-        assert!(matches!(err, Error::DestinationInsideLibrary(_)), "{err}");
-        assert_eq!(llamadas, 0);
+        .unwrap();
+        assert_eq!(report.saved, 2);
+        let mut nombres: Vec<_> = fs::read_dir(&dest)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        nombres.sort();
+        assert_eq!(nombres, ["a.jpg", "b.jpg"]);
+        assert_eq!(
+            fs::read_dir(s.lib.root().join(ORIGINALS_DIR))
+                .unwrap()
+                .count(),
+            2
+        );
     }
 
     #[test]

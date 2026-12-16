@@ -77,7 +77,9 @@ pub enum Error {
     #[error("el archivo {0} no está en el disco")]
     OriginalMissing(String),
 
-    #[error("no se puede exportar en {0}: está dentro de la biblioteca; elige una carpeta fuera")]
+    #[error(
+        "no se puede exportar en {0}: está dentro de Originales o .mnemos de la biblioteca; elige una carpeta fuera de Originales y .mnemos"
+    )]
     DestinationInsideLibrary(PathBuf),
 
     #[error("{0} solo se puede exportar en tamaño original")]

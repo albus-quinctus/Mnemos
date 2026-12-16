@@ -54,7 +54,7 @@ el mismo núcleo.
   el destino (sin permiso, disco lleno, pendrive quitado) o el disco de la
   biblioteca se ha desconectado. Seguir solo llenaría la lista con el mismo
   fallo.
-- **Destino dentro de la biblioteca:** se rechaza antes de empezar, como en la
+- **Destino dentro de `Originales/` o `.mnemos/`:** se rechaza antes de empezar, como en la
   spec 008.
 
 ## Casos límite
