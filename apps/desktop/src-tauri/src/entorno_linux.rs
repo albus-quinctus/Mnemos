@@ -220,6 +220,35 @@ fn borrar_registros_viejos(carpeta: &Path, clave: &str) {
     }
 }
 
+/// Si `ruta` es una carpeta de verdad (no un enlace), absoluta, del usuario
+/// que ejecuta la app y sin permisos para nadie más. Es lo que la
+/// especificación XDG exige a `XDG_RUNTIME_DIR`; si no se cumple, el enlace a
+/// los plugins podría cambiarlo otro usuario y hacer que la app cargue los
+/// suyos.
+fn carpeta_privada(ruta: &Path) -> bool {
+    ruta.is_absolute()
+        && fs::symlink_metadata(ruta).is_ok_and(|datos| {
+            datos.file_type().is_dir()
+                && datos.uid() == rustix::process::geteuid().as_raw()
+                && datos.mode() & 0o077 == 0
+        })
+}
+
+/// `carpeta` dentro de una carpeta privada: la crea solo para el usuario si
+/// no existe y la devuelve si cumple [`carpeta_privada`].
+fn carpeta_propia(carpeta: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    match fs::DirBuilder::new().mode(0o700).create(carpeta) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => {
+            eprintln!("MNEMOS: no se pudo crear {}: {e}", carpeta.display());
+            return None;
+        }
+    }
+    carpeta_privada(carpeta).then(|| carpeta.to_owned())
+}
+
 /// Deja `enlace` apuntando a `destino` y lo devuelve. Si el enlace ya lleva a
 /// otra carpeta que sigue existiendo, es de otra ventana de MNEMOS abierta con
 /// la misma AppImage: no se cambia, porque esa ventana carga sus plugins a
@@ -275,8 +304,9 @@ fn variables_gstreamer(
     ];
     let enlace = var("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
-        .filter(|r| r.is_absolute() && r.is_dir())
-        .map(|r| r.join("mnemos").join(format!("gst-{clave}")));
+        .filter(|r| carpeta_privada(r))
+        .and_then(|r| carpeta_propia(&r.join("mnemos")))
+        .map(|carpeta| carpeta.join(format!("gst-{clave}")));
     let estable = match enlace.map(|e| enlace_estable(&e, &plugins)) {
         Some(Ok(estable)) => estable,
         Some(Err(e)) => {
@@ -712,6 +742,44 @@ mod tests {
             variables_aceleracion(entorno(&[APPIMAGE, APPDIR]), None, false),
             (Vec::new(), false)
         );
+    }
+
+    #[test]
+    fn la_carpeta_del_enlace_tiene_que_ser_privada() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("runtime");
+        fs::create_dir(&runtime).unwrap();
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(carpeta_privada(&runtime));
+
+        // Se crea solo para el usuario.
+        let propia = carpeta_propia(&runtime.join("mnemos")).unwrap();
+        assert_eq!(fs::metadata(&propia).unwrap().mode() & 0o777, 0o700);
+        // Ya existe: vale igual.
+        assert_eq!(carpeta_propia(&propia), Some(propia.clone()));
+
+        // Con permisos para el grupo o los demás, no.
+        for modo in [0o750, 0o705, 0o777, 0o1777] {
+            fs::set_permissions(&propia, fs::Permissions::from_mode(modo)).unwrap();
+            assert!(!carpeta_privada(&propia), "{modo:o}");
+            assert_eq!(carpeta_propia(&propia), None, "{modo:o}");
+        }
+        fs::set_permissions(&propia, fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Un enlace a una carpeta privada tampoco: podría cambiar de destino.
+        let enlace = dir.path().join("enlace");
+        std::os::unix::fs::symlink(&runtime, &enlace).unwrap();
+        assert!(!carpeta_privada(&enlace));
+        assert_eq!(carpeta_propia(&enlace), None);
+
+        // Ni un archivo, ni una ruta relativa, ni algo que no existe.
+        let archivo = runtime.join("archivo");
+        fs::write(&archivo, b"").unwrap();
+        assert!(!carpeta_privada(&archivo));
+        assert_eq!(carpeta_propia(&archivo), None);
+        assert!(!carpeta_privada(Path::new("runtime")));
+        assert!(!carpeta_privada(&dir.path().join("no-existe")));
     }
 
     #[test]

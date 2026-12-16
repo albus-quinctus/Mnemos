@@ -31,6 +31,11 @@ tauri-plugin-dialog = "2"
 # Carpeta temporal propia para los clips de movimiento (S-06).
 tempfile.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Usuario efectivo, sin `unsafe`, para comprobar `XDG_RUNTIME_DIR`. Ya
+# llegaba al árbol por `tempfile`: no añade ningún crate nuevo.
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
+
 [dev-dependencies]
 image.workspace = true
 rusqlite.workspace = true
