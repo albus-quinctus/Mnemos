@@ -19,7 +19,7 @@
     pistaApilar,
     alternarFavoritos,
     avisos,
-    enArchivo,
+    tocaDesarchivar,
     enPapelera,
     enviarSeleccionAPapelera,
     quitarSeleccionDeAlbum,
@@ -46,7 +46,7 @@
   const hayPilas = $derived(pilasSeleccionadas().length > 0);
   const pista = $derived(pistaApilar());
   const quitar = $derived(todasFavoritas());
-  const desarchivar = $derived(enArchivo());
+  const desarchivar = $derived(tocaDesarchivar());
   const papelera = $derived(enPapelera());
   const enAlbum = $derived(albumAbierto() !== null);
   const enEtiqueta = $derived(etiquetaAbierta() !== null);

@@ -433,6 +433,13 @@
   let datosCambiados = false;
   let marcando = $state(false);
   const esFavorita = $derived(foto ? (favoritas.get(foto.id) ?? foto.favorite) : false);
+  // Archivada o no, según lo último que se hizo aquí: una foto archivada
+  // (en Archivo, o en la búsqueda, un álbum…) se desarchiva, no se vuelve a
+  // archivar.
+  const archivadas = new SvelteMap<number, boolean>();
+  const esArchivada = $derived(
+    foto ? (archivadas.get(foto.id) ?? (enArchivo || foto.archived)) : false,
+  );
 
   async function alternarFavorita() {
     if (!foto || marcando) return;
@@ -448,9 +455,11 @@
 
   async function alternarArchivada() {
     if (!foto || marcando) return;
-    const archivada = !enArchivo;
+    const id = foto.id;
+    const archivada = !esArchivada;
     marcando = true;
-    if (await archivarFoto(foto.id, archivada, alcanceVisor)) {
+    if (await archivarFoto(id, archivada, alcanceVisor)) {
+      archivadas.set(id, archivada);
       datosCambiados = true;
       onArchivada?.(indice, archivada);
     }
@@ -1181,12 +1190,12 @@
     <button
       type="button"
       class="boton"
-      aria-label={enArchivo ? "Desarchivar" : "Archivar"}
-      title={enArchivo ? "Desarchivar (Mayús + A)" : "Archivar (Mayús + A)"}
+      aria-label={esArchivada ? "Desarchivar" : "Archivar"}
+      title={esArchivada ? "Desarchivar (Mayús + A)" : "Archivar (Mayús + A)"}
       disabled={marcando}
       onclick={alternarArchivada}
     >
-      <Icono nombre={enArchivo ? "desarchivar" : "archivo"} />
+      <Icono nombre={esArchivada ? "desarchivar" : "archivo"} />
     </button>
     {#if onEnviadaPapelera}
       <button
