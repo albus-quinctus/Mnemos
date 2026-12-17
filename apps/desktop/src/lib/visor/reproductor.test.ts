@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accionVideo, aplicarAccion } from "./reproductor";
+import { accionVideo, aplicarAccion, seguirTrasTerminar } from "./reproductor";
 
 describe("accionVideo", () => {
   it("reconoce las teclas del vídeo", () => {
@@ -33,5 +33,81 @@ describe("aplicarAccion", () => {
     expect(v.muted).toBe(true);
     aplicarAccion(v, "silenciar");
     expect(v.muted).toBe(false);
+  });
+});
+
+describe("seguirTrasTerminar", () => {
+  type Video = HTMLVideoElement & { plays: number };
+  type Seguimiento = ReturnType<typeof seguirTrasTerminar>;
+  function video(): Video {
+    const v = { paused: true, ended: false, plays: 0 } as unknown as Video;
+    v.play = () => {
+      v.plays++;
+      return Promise.resolve();
+    };
+    return v;
+  }
+  // Lo que hace el motor web al llegar al final: pausa (ya con `ended`) y avisa.
+  function terminar(v: Video, t: Seguimiento) {
+    Object.assign(v, { paused: true, ended: true });
+    t.alPausar(v);
+    t.alTerminar();
+  }
+  function saltar(v: Video, t: Seguimiento, alFinal = false) {
+    Object.assign(v, { ended: alFinal });
+    t.alSaltar(v);
+  }
+
+  it("terminado reproduciendo y saltar: sigue reproduciendo", () => {
+    const v = video();
+    const t = seguirTrasTerminar();
+    t.alReproducir();
+    terminar(v, t);
+    saltar(v, t);
+    expect(v.plays).toBe(1);
+  });
+
+  it("pausado a mano y saltar: sigue en pausa", () => {
+    const v = video();
+    const t = seguirTrasTerminar();
+    t.alReproducir();
+    t.alPausar(v);
+    saltar(v, t);
+    expect(v.plays).toBe(0);
+  });
+
+  it("pausado a mano y saltar al final: no arranca al saltar después", () => {
+    const v = video();
+    const t = seguirTrasTerminar();
+    t.alReproducir();
+    t.alPausar(v);
+    // Algún motor avisa `ended` aunque se llegue al final en pausa.
+    Object.assign(v, { ended: true });
+    t.alTerminar();
+    saltar(v, t);
+    expect(v.plays).toBe(0);
+  });
+
+  it("saltar al final mismo no vuelve a empezar", () => {
+    const v = video();
+    const t = seguirTrasTerminar();
+    t.alReproducir();
+    terminar(v, t);
+    saltar(v, t, true);
+    expect(v.plays).toBe(0);
+    saltar(v, t);
+    expect(v.plays).toBe(1);
+  });
+
+  it("solo arranca una vez: el siguiente fin vuelve a mirar cómo terminó", () => {
+    const v = video();
+    const t = seguirTrasTerminar();
+    t.alReproducir();
+    terminar(v, t);
+    saltar(v, t);
+    t.alReproducir();
+    Object.assign(v, { paused: false });
+    saltar(v, t);
+    expect(v.plays).toBe(1);
   });
 });

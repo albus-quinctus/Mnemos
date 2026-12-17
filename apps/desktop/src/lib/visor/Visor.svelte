@@ -72,7 +72,7 @@
     lineaMovimiento,
   } from "#lib/movimiento/movimiento.svelte.ts";
   import { describirErrorVideo } from "#lib/miniaturas-video/generador.ts";
-  import { accionVideo, aplicarAccion, sonido } from "./reproductor";
+  import { accionVideo, aplicarAccion, seguirTrasTerminar, sonido } from "./reproductor";
   import {
     archivarFoto,
     enviarFotoAPapelera,
@@ -418,6 +418,13 @@
     video.volume = sonido.volumen;
     video.muted = sonido.silencio;
   }
+
+  // Se crea de nuevo con cada elemento, igual que el `<video>` del `{#key}`.
+  const idVideo = $derived(foto?.id);
+  const trasFin = $derived.by(() => {
+    void idVideo;
+    return seguirTrasTerminar();
+  });
 
   function alCambiarVolumen(video: HTMLVideoElement) {
     sonido.volumen = video.volume;
@@ -1317,6 +1324,10 @@
             preload="auto"
             onloadstart={(e) => alCargarVideo(e.currentTarget)}
             onvolumechange={(e) => alCambiarVolumen(e.currentTarget)}
+            onplay={() => trasFin.alReproducir()}
+            onpause={(e) => trasFin.alPausar(e.currentTarget)}
+            onended={() => trasFin.alTerminar()}
+            onseeked={(e) => trasFin.alSaltar(e.currentTarget)}
             onerror={alFallarVideo}
           ></video>
         {:else if esVideo}
