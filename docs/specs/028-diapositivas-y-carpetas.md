@@ -1,6 +1,6 @@
 # 028 · Diapositivas, carpetas y archivos grandes
 
-- Estado: en curso (spec aprobada y núcleo y Tauri fusionados el 7 dic; capturas aprobadas el 8 dic; interfaz en PR)
+- Estado: hecha (núcleo y Tauri fusionados el 7 dic, capturas aprobadas el 8 dic, interfaz fusionada en #223–#228; probada en Linux el 16 dic; falta el botón de diapositivas en un recuerdo)
 - Fase: F4
 
 ## Qué y por qué
@@ -275,4 +275,4 @@ número, esta pasa al siguiente libre (se avisa al gestor).
         (Hecha en #227: prueba
         `carpetas_grandes_y_diapositivas_no_tocan_los_originales` y sección
         «Carpetas, importaciones y archivos grandes (spec 028)».)
-13. [ ] Probarlo en la app real con la biblioteca del disco (Paulo).
+13. [x] Probarlo en la app real con la biblioteca del disco (Paulo, 16 dic).

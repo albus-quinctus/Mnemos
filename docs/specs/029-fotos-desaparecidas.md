@@ -1,6 +1,6 @@
 # 029 · Fotos desaparecidas: reubicar y olvidar
 
-- Estado: en curso (implementa la decisión 012, aceptada el 9 dic 2026; núcleo, CLI e interfaz en PR)
+- Estado: hecha (implementa la decisión 012, aceptada el 9 dic 2026; núcleo, CLI e interfaz fusionados en `develop`; probada en Linux; falta aprobar las capturas)
 - Fase: F2
 
 ## Qué y por qué

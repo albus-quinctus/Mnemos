@@ -1,6 +1,6 @@
 # 009 · Editor no destructivo: recortar y girar
 
-- Estado: borrador
+- Estado: hecha (fusionada en `develop` y publicada en la 0.1.0-alfa; probada en Linux el 16 dic; pendientes la medida de 24 MP con giro y la aprobación de las capturas)
 - Fase: F3
 
 ## Qué y por qué
@@ -206,26 +206,30 @@ Petición de Paulo (2026-11-05).
   visor, y el original no se modifica: huella BLAKE3 y fecha de modificación
   iguales antes y después de guardar, cambiar de versión y volver al original
   (prueba automática).
-- [ ] Aplicar una receta da el mismo resultado sobre el original y sobre una
+- [x] Aplicar una receta da el mismo resultado sobre el original y sobre una
   versión reducida, salvo el tamaño (prueba automática con una imagen de
-  cuadrantes de colores).
-- [ ] Las ocho orientaciones EXIF combinadas con los cuatro giros, el volteo y
-  un recorte dan la imagen esperada (prueba automática).
-- [ ] Guardar como copia crea un archivo nuevo `nombre (N).ext` en la misma
+  cuadrantes de colores: `el_resultado_no_depende_de_la_resolucion`).
+- [x] Las ocho orientaciones EXIF combinadas con los cuatro giros, el volteo y
+  un recorte dan la imagen esperada (prueba automática:
+  `la_transformacion_junta_da_lo_mismo_que_paso_a_paso`).
+- [x] Guardar como copia crea un archivo nuevo `nombre (N).ext` en la misma
   carpeta, con la fecha de captura y los datos del original, indexado como
-  otra foto, y el original no cambia (prueba automática).
+  otra foto, y el original no cambia (pruebas automáticas de `copies.rs`).
 - [x] Volver al original y luego a la versión 2 muestra exactamente la versión
   2 (prueba automática).
-- [ ] Un corte a mitad de guardar deja la receta anterior intacta (prueba
-  automática).
-- [ ] Una receta dañada o de un formato futuro no rompe la cuadrícula ni el
-  visor (prueba automática).
+- [x] Un corte a mitad de guardar deja la receta anterior intacta (prueba
+  automática: `un_fallo_al_escribir_deja_la_receta_anterior_intacta`).
+- [x] Una receta dañada o de un formato futuro no rompe la cuadrícula ni el
+  visor (pruebas automáticas:
+  `una_receta_danada_se_muestra_sin_editar_y_se_aparta_al_guardar` y
+  `una_receta_de_un_formato_futuro_se_aplica_pero_no_se_pisa`).
 - [x] Una biblioteca copiada a otra ruta, o con la base de datos borrada y
   vuelta a indexar, conserva sus ediciones (prueba automática).
 - [ ] Aplicar la receta para el visor a una foto de 24 MP tarda menos de
   400 ms con giro o volteo, y como mucho el doble que sin editar con un
   recorte grande; mientras tanto el visor enseña la miniatura editada
-  ampliada (medición en `docs/rendimiento.md`).
+  ampliada (medición en `docs/rendimiento.md`). Abierto: en el contenedor el
+  giro da 407 ms, justo por encima; falta medirlo con fotos reales.
 - [ ] Capturas del editor en claro y oscuro aprobadas por Paulo antes de
   cerrar la interfaz.
 

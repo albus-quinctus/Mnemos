@@ -50,7 +50,7 @@ MNEMOS es local y no tiene red. Se consideran atacantes realistas: **un archivo 
 
 ## Estado
 
-A 16 de diciembre de 2026 (`develop` en `eadff40`). Los hallazgos de abajo son el registro de la revisión del 8 de diciembre y no se reescriben; aquí se sigue su arreglo. Todos los PR citados están fusionados en `develop`.
+A 17 de diciembre de 2026 (`develop` en `8d7449c`). Los hallazgos de abajo son el registro de la revisión del 8 de diciembre y no se reescriben; aquí se sigue su arreglo. Todos los PR citados están fusionados en `develop`.
 
 | Id | Estado | Notas |
 |---|---|---|
@@ -60,7 +60,7 @@ A 16 de diciembre de 2026 (`develop` en `eadff40`). Los hallazgos de abajo son e
 | S-04 | Arreglado (#241) | Si MNEMOS añade la extensión, escribe con un nombre libre en vez de reemplazar. |
 | S-06 | Arreglado (#242, #271) | Carpeta temporal propia, de nombre aleatorio y con permisos 0700. #271 la vuelve a crear si un limpiador la borra y rechaza un enlace u otra carpeta puestos en su sitio. |
 | S-07 | Sin cambios de fondo (informativo) | #270 pasa a `explorer` el argumento `/select,"<ruta>"` con `raw_arg` (el «por revisar» de la tabla anterior) y lanza `xdg-open` sin el entorno de la AppImage. Las rutas de los diálogos siguen volviendo del webview como texto: queda fuera de la 0.1. |
-| S-08 | Arreglado (#239, #262) | `trusted_schema = OFF`, modo defensivo y base dañada si hay huellas no válidas, también al restaurar. #262 exige además el esquema exacto de las migraciones al abrir, al listar copias y al restaurar (sin disparadores, vistas ni tablas ajenos) y rechaza las copias de versión 0. Efecto secundario: una base con `sqlite_stat1` (tras un `ANALYZE` hecho fuera de MNEMOS) se trata como dañada; en curso, PR pendiente (`fix/base-con-sqlite-stat1`). |
+| S-08 | Arreglado (#239, #262) | `trusted_schema = OFF`, modo defensivo y base dañada si hay huellas no válidas, también al restaurar. #262 exige además el esquema exacto de las migraciones al abrir, al listar copias y al restaurar (sin disparadores, vistas ni tablas ajenos) y rechaza las copias de versión 0. Efecto secundario: una base con `sqlite_stat1` (tras un `ANALYZE` hecho fuera de MNEMOS) se trataba como dañada; arreglado en #292, que acepta las tablas internas `sqlite_*`. |
 | S-09 | Arreglado (#243) | `Access-Control-Allow-Origin` solo con el origen de la app. Desde #277 los vídeos salen del servidor local y la cabecera se mantiene. Miniaturas de vídeo comprobadas en Linux con la AppImage del CI (116 rehechas, sin negras); falta en Windows y macOS. |
 | S-10 | Arreglado (#243, #265) | Nombres reservados de Windows saneados al exportar y caracteres de control escapados en la CLI. #265 escapa también los bidireccionales (U+202A–U+202E, U+2066–U+2069), las marcas de dirección, U+200B y U+FEFF, y corta la huella por caracteres en `duplicados`. |
 
@@ -76,7 +76,7 @@ La decisión 013 (#277) añadió un servidor HTTP en `127.0.0.1` para los vídeo
 | Navegación y clave del servidor | Hecho en #289 | `on_navigation` solo deja la propia interfaz (`tauri://localhost`, `http(s)://tauri.localhost`, el servidor de desarrollo en depuración y `about:blank`). En Tauri 2.13 `initialization_script` solo va al marco principal, así que los iframes no reciben la clave. |
 | `appimage-libva.sh` | Hecho en #289 | Exige exactamente un argumento y para si la compresión o el tamaño de bloque salen vacíos. |
 | `XDG_RUNTIME_DIR/mnemos` | Arreglado (#289, #290) | La carpeta del enlace a los plugins de GStreamer tiene que ser una carpeta de verdad, del usuario y privada; #290 le pone 0700 si la creó una versión anterior con 775, y si no sirve usa `mnemos-gst`. |
-| Vídeo pausado más de 60 s sin `Range` y atasco al final de un vídeo grande | En curso, PR pendiente (`fix/servidor-medios-atasco-pausa`) | El plazo de escritura de 60 s podría cortar la conexión de un vídeo en pausa. Es un fallo de funcionamiento, no de seguridad, pero toca el mismo plazo. |
+| Vídeo pausado más de 60 s sin `Range` y atasco al final de un vídeo grande | Arreglado (#293, #295) | #293 ya no corta por el plazo de escritura mientras el cliente siga conectado (tope de 12 h). El «atasco» era que, con el vídeo terminado, saltar lo dejaba en pausa: #295 hace que siga solo. Probado en Linux el 17 dic con pausas de 2 y 5 min y un vídeo de 2,3 GB. Es un fallo de funcionamiento, no de seguridad, pero toca el mismo plazo. |
 
 ### Fuera de la 0.1
 

@@ -1,6 +1,6 @@
 # 015 · Papelera
 
-- Estado: aprobada (Paulo, 2026-11-12)
+- Estado: hecha (aprobada por Paulo el 2026-11-12; fusionada en `develop` y publicada en la 0.1.0-alfa)
 - Fase: F2
 
 ## Qué y por qué
