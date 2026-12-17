@@ -2,10 +2,12 @@
 # Aparta la libva de la AppImage para que MNEMOS use la del sistema y pueda
 # decodificar vídeo por hardware (ver apps/desktop/src-tauri/src/entorno_linux.rs).
 #
-# La libva de Ubuntu 22.04 no carga los drivers VA de sistemas más nuevos
-# («iHD_drv_video.so has no function __vaDriverInit_1_0»), así que sale de
-# usr/lib. No se borra: la libavcodec que decodifica por software la necesita
-# para cargar, y en equipos sin libva la app la busca en usr/lib/libva-respaldo.
+# La libva que va dentro es la de la distribución donde se monta la AppImage
+# (Ubuntu 24.04) y puede ser más vieja que los drivers VA del sistema; con la
+# de Ubuntu 22.04 fallaba («iHD_drv_video.so has no function
+# __vaDriverInit_1_0»). Por eso sale de usr/lib. No se borra: la libavcodec
+# que decodifica por software la necesita para cargar, y en equipos sin libva
+# la app la busca en usr/lib/libva-respaldo.
 #
 # Uso: empaquetado/appimage-libva.sh MNEMOS.AppImage
 # Necesita squashfs-tools y patchelf. Rehace la AppImage en su sitio con el

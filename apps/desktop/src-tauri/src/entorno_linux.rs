@@ -32,9 +32,11 @@
 //! **Decodificación por hardware.** Los vídeos HEVC 4K no llegan a tiempo
 //! real decodificados por software en equipos como un ThinkPad T480: van a
 //! tirones y el audio se descuadra. GStreamer trae decodificadores VA-API
-//! (`vah264dec`, `vah265dec`…), pero en la versión que lleva la AppImage (1.20)
-//! vienen con rango `NONE` y no se usan nunca. Además, la `libva` de Ubuntu
-//! 22.04 que iba dentro no sirve para los drivers de sistemas más nuevos
+//! (`vah264dec`, `vah265dec`…), pero no siempre con rango suficiente para que
+//! se elijan (en la 1.20 que llevaba la AppImage montada en Ubuntu 22.04
+//! venían con rango `NONE`). Además, la `libva` que va dentro es la de la
+//! distribución donde se monta la AppImage (hoy Ubuntu 24.04) y puede ser más
+//! vieja que los drivers del sistema; con la de Ubuntu 22.04 fallaba
 //! («iHD_drv_video.so has no function __vaDriverInit_1_0»).
 //!
 //! Por eso el CI saca `libva` de `usr/lib` y la deja en `usr/lib/libva-respaldo`
