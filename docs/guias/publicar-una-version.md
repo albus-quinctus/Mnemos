@@ -155,7 +155,8 @@ El nombre tiene que empezar por `v`: es lo que dispara el flujo (el filtro es
    - Windows: `MNEMOS.exe` (sin instalador).
    - macOS: `MNEMOS.app` universal (Intel y Apple Silicon).
 2. **zip**: junta los tres ejecutables con `empaquetado/LEEME.txt`,
-   `empaquetado/mnemos-portatil.json` y `empaquetado/MNEMOS.sh` en
+   `empaquetado/mnemos-portatil.json`, `empaquetado/MNEMOS.sh`,
+   `empaquetado/AVISOS.txt` y la licencia (`LICENSE.txt`) en
    `MNEMOS-portatil-0.1.0-alfa.zip` (el nombre sale de la etiqueta sin la
    `v`, sufijo incluido, no de los archivos), lo sube como artefacto
    `MNEMOS-portatil` y crea un **borrador** de versión marcado como
@@ -170,7 +171,8 @@ El borrador no es público hasta que alguien lo publica a mano.
 2. Descarga el zip del borrador y comprueba:
    - que el nombre lleva la etiqueta correcta (`MNEMOS-portatil-0.1.0-alfa.zip`);
    - que dentro están `MNEMOS-linux.AppImage`, `MNEMOS.exe`, `MNEMOS.app/`,
-     `MNEMOS.sh`, `LEEME.txt` y `mnemos-portatil.json`;
+     `MNEMOS.sh`, `LEEME.txt`, `mnemos-portatil.json`, `LICENSE.txt` y
+     `AVISOS.txt`;
    - que se abre desde la raíz de un disco de prueba, al menos en Linux, y que
      Ajustes enseña `MNEMOS 0.1.0` (el número, sin sufijo). Nunca con la
      biblioteca real (regla 3).

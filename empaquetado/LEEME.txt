@@ -55,7 +55,8 @@ Linux Mint 21 no arranca.
    ejecuta (muchos lo abren como texto), prueba clic derecho > "Ejecutar"
    o, en una terminal:
        ./MNEMOS-linux.AppImage
-   También vale "sh MNEMOS.sh", que abre la AppImage de su misma carpeta.
+   También vale "sh MNEMOS.sh", que abre la AppImage de su misma carpeta
+   y avisa si el sistema es demasiado antiguo para MNEMOS.
 2. Si no se abre y dice que falta FUSE:
        ./MNEMOS-linux.AppImage --appimage-extract-and-run
 3. Para abrirlo desde el menú de aplicaciones la próxima vez: dentro de
@@ -65,4 +66,5 @@ Linux Mint 21 no arranca.
 
 
 Código fuente y ayuda: https://github.com/albus-quinctus/Mnemos
-Licencia: GPL-3.0-or-later
+Licencia: GPL-3.0-or-later (texto en LICENSE.txt). Componentes y datos de
+terceros que van dentro, con sus licencias: AVISOS.txt.
