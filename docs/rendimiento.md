@@ -1,6 +1,33 @@
 # Rendimiento
 
-Mediciones de la spec 002 (tarea 15) y de la búsqueda de la spec 003 (tarea 3) con bibliotecas sintéticas. Nunca se usa una biblioteca real.
+Casi todas las mediciones de este documento se hicieron con bibliotecas sintéticas en un contenedor con disco rápido. La excepción es la primera sección: 10 000 fotos reales en el disco duro externo, que es el criterio de salida de la F1 y de la 0.1.0-alfa.
+
+## Equipo real: 10 000 fotos desde el HDD (2026-12-17)
+Criterio de salida de la F1 (`docs/roadmap.md`): **10 000 fotos reales fluidas desde el HDD externo**. Cumplido.
+
+Equipo: ThinkPad T480 con Linux y Sway, disco duro USB en exFAT, AppImage de `develop` (`f01fdb5`, WebKitGTK). Biblioteca de prueba `FOTOS/prueba-10k`, fuera de la biblioteca real: 10 000 JPEG reales de móvil (1 363 originales copiados en 8 vueltas con la huella cambiada), 11 GB de fotos y 1,3 GB de `.mnemos/`. Tiempos tomados con el registro de la spec 030 (`MNEMOS_REGISTRO_TIEMPOS=1`) siguiendo `docs/guias/medir-en-el-equipo-real.md`. «En frío» es con el disco recién enchufado; «templado», con la caché del sistema ya llena.
+
+| Medida | En frío | Templado |
+|---|---|---|
+| Abrir la biblioteca (incluye `quick_check`) | 3 866 ms | 138 ms |
+| Primera página de la cuadrícula (500 fotos) | 10 ms | 14 ms (86 ms desde la apertura) |
+| Primera cuadrícula pintada, desde la apertura | 1 727 ms | 384 ms |
+| Visor, primera foto nítida (6,2–6,6 MB) | 296 ms | 75 ms; las siguientes, 6 ms |
+| Buscar «WA0004» (191 resultados) | < 0,5 s | < 0,3 s |
+| Explorar | < 0,5 s | < 0,5 s |
+| Memoria (app + WebKitWebProcess) | 240 + 430 MB | 232–252 + 406–620 MB, sin crecer sin parar |
+
+| Trabajo de una vez | Tiempo |
+|---|---|
+| Copiar la réplica al disco | 5 min 18 s |
+| `mnemos index` (10 000 nuevas) | 5 min 26 s |
+| `mnemos miniaturas` (un hilo) | 19 min 24 s, 0 fallidas |
+
+- **Desplazamiento:** a ritmo normal (unos 25 pasos de rueda por segundo) va sin trabas; muy rápido (unos 100 por segundo) deja celdas vacías un momento; saltar con la barra de fechas llena la pantalla en menos de 1 s. En frío, 2 de 15 capturas tenían huecos aún por llenar.
+- **Fotogramas por segundo:** no se pudieron medir; `WEBKIT_SHOW_FPS=1` no pinta nada en este WebKitGTK.
+- **Abrir en frío** son casi 4 s porque el disco tiene que despertar y leer la base entera; después, todo va como en templado.
+- Un vídeo de 2,3 GB en el HDD tarda a veces unos 10 s en arrancar tras saltar a otro punto (4 de 12 intentos); parece la espera del disco.
+- Falta medirlo en Windows (WebView2) y macOS (WKWebView), y con fotos de cámara de 12 a 24 MP y RAW.
 
 ## Cómo repetirlas
 - Núcleo: `cargo test --release -p mnemos-core --test rendimiento -- --ignored --nocapture`. `MNEMOS_FOTOS=50000` cambia el tamaño.
@@ -92,7 +119,7 @@ Spec 022, tarea 6. `Library::open` hace `PRAGMA quick_check` antes de migrar. Ba
 | `quick_check` | 7 ms |
 | Abrir la biblioteca (con `quick_check`) | 8 ms |
 
-Falta medirlo en el HDD con la caché fría: `quick_check` lee la base entera, unos 4,4 MB.
+En el HDD con la caché fría, abrir la biblioteca de 10 000 fotos (con `quick_check`) tardó 3 866 ms y templada 138 ms: ver «Equipo real» arriba.
 
 ### Interfaz, 10 000 fotos
 | Medida | Resultado | Objetivo |
@@ -134,8 +161,8 @@ Imagen del visor (lado mayor de 2560 px) y miniatura de una foto sintética de 2
 - Casi todo el tiempo se va en el filtro de reducción de `image` (unos 200 ms para pasar de 3000 a 2560 px). Si hace falta bajar más, la opción es una librería de reducción con SIMD (como `fast_image_resize`), que sería una dependencia nueva a revisar.
 
 ## Pendiente
-- Repetir el indexado y las miniaturas desde un HDD externo con fotos reales de cámara de 12 a 24 MP. Las sintéticas son pequeñas y el disco del contenedor es rápido, así que las miniaturas reales tardarán más por foto.
-- Medir el visor dentro de la aplicación Tauri (WebView2, WKWebView, WebKitGTK) y no solo en Chromium.
+- Repetir el indexado y las miniaturas desde un HDD externo con fotos reales de cámara de 12 a 24 MP. Con fotos de móvil ya está medido («Equipo real»: 10 000 en 5 min 26 s y 19 min 24 s); las de cámara pesan más y tardarán más por foto.
+- Medir el visor dentro de la aplicación Tauri en Windows (WebView2) y macOS (WKWebView). En Linux (WebKitGTK) ya está medido («Equipo real»).
 - Medir la relectura única del EXIF (orientación, fecha y cámara; decisión 010) en un HDD externo frío.
 
 ## Duplicados exactos (spec 010, 2026-11-03)
