@@ -35,3 +35,45 @@ export function aplicarAccion(video: HTMLVideoElement, accion: ReturnType<typeof
       break;
   }
 }
+
+/**
+ * Sigue reproduciendo al saltar en un vídeo que había terminado solo.
+ *
+ * Al llegar al final el motor web deja el vídeo en pausa; si luego se salta
+ * a otro punto (barra nativa o `Mayús` + flecha) se quedaría parado ahí. Esto
+ * lo arranca de nuevo, pero solo si terminó reproduciendo: un vídeo que el
+ * usuario pausó a mano sigue en pausa aunque salte.
+ *
+ * Devuelve los manejadores para `onplay`, `onpause`, `onended` y `onseeked`
+ * de un `<video>`.
+ */
+export function seguirTrasTerminar() {
+  // ¿Se estaba reproduciendo? (no basta con `paused`: al terminar ya es true)
+  let reproduciendo = false;
+  // Terminó reproduciendo y aún no ha vuelto a arrancar.
+  let terminado = false;
+  return {
+    alReproducir() {
+      reproduciendo = true;
+      terminado = false;
+    },
+    alPausar(video: HTMLVideoElement) {
+      // La pausa que llega por terminar trae `ended`; la del usuario, no.
+      if (!video.ended) {
+        reproduciendo = false;
+        terminado = false;
+      }
+    },
+    alTerminar() {
+      terminado = reproduciendo;
+      reproduciendo = false;
+    },
+    alSaltar(video: HTMLVideoElement) {
+      // Saltar al final mismo no lo arranca: volvería a empezar desde 0.
+      if (terminado && video.paused && !video.ended) {
+        terminado = false;
+        void video.play().catch(() => {});
+      }
+    },
+  };
+}
