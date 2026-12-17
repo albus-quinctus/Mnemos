@@ -331,7 +331,11 @@ mod tests {
         assert_eq!(lib.album(a).unwrap().unwrap().updated_at, 1);
     }
 
+    // Mide tiempo real: en los ejecutores compartidos de Windows a veces pasa
+    // del segundo sin que el código haya cambiado. Se ejecuta a mano con
+    // `cargo test -p mnemos-core -- --ignored anade_y_quita_10000_fotos`.
     #[test]
+    #[ignore = "depende de la velocidad del equipo; ejecutar con --ignored"]
     fn anade_y_quita_10000_fotos_en_menos_de_un_segundo() {
         let (_dir, mut lib) = library(10_000);
         let a = lib.create_album("Todo").unwrap();
