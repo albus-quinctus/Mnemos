@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             args: --bundles appimage
           - os: windows-latest
             args: --no-bundle
@@ -62,6 +62,9 @@ jobs:
         working-directory: apps/desktop
       - run: pnpm tauri build ${{ matrix.args }}
         working-directory: apps/desktop
+        env:
+          # El strip de linuxdeploy no entiende las bibliotecas de Ubuntu 24.04.
+          NO_STRIP: ${{ runner.os == 'Linux' && 'true' || '' }}
       # La libva de la AppImage impide decodificar vídeo por hardware: se aparta
       # para que se use la del sistema (entorno_linux.rs).
       - name: Apartar la libva de la AppImage

@@ -47,6 +47,10 @@ macOS 11 o posterior
 
 Linux (x86_64)
 --------------
+Necesita un sistema de 2024 o posterior (glibc 2.39 o más nueva): Ubuntu
+24.04, Debian 13, Fedora 40, Linux Mint 22... En Ubuntu 22.04, Debian 12 o
+Linux Mint 21 no arranca.
+
 1. Doble clic en MNEMOS-linux.AppImage. Si tu gestor de archivos no lo
    ejecuta (muchos lo abren como texto), prueba clic derecho > "Ejecutar"
    o, en una terminal:
