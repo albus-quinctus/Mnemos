@@ -205,6 +205,22 @@ Prueba en el ThinkPad T480 (Debian Trixie + Sway) con clics simulados desde Sway
 | Otros | ⚠️ La miniatura de la tira del visor sale rota tras guardar una edición o cambiar de versión; el filtro de fechas vacío enseña la fecha de hoy; archivar una foto ya archivada la vuelve a archivar en vez de sacarla; con la ventana a media pantalla el botón «Exportar» queda fuera; en pantalla completa el diálogo de elegir carpeta queda oculto; `Ctrl+A` en la cuadrícula selecciona el texto de la página y no las fotos. |
 | No probado | F (no hay fotos con movimiento en la biblioteca), K4 (no hay copias exactas), el botón de diapositivas de un recuerdo, el punto «ajustes» de K1 (el brillo y el color van en otra spec) y la AppImage del CI de `54cf94d`. |
 
+## Resultados del 16–17 dic 2026 (camino a la 0.1 alfa)
+
+ThinkPad T480 (Debian Trixie + Sway), `develop` en `eadff40` y luego `f01fdb5`, AppImage montada en el portátil como la del CI. Lo que cambia datos, en una copia de la biblioteca en el disco interno; en FOTOS solo se creó `prueba-10k/`.
+
+| Punto | Resultado |
+|---|---|
+| Registro de GStreamer (#290) | ✅ En el segundo arranque «Registry cache has not changed» y ningún escáner; `/run/user/<uid>/mnemos` pasa de 775 a 700. |
+| Pausa larga (#293) | ✅ El vídeo de 2,3 GB sigue tras pausas de 2 y 5 min. |
+| «Atasco en 3:02» (#295) | ✅ Era el vídeo terminado, que quedaba en pausa al saltar al medio. Ahora sigue solo (12 de 12); pausado a mano, se queda en pausa. En 4 de 12 tarda ~10 s en arrancar desde el HDD. |
+| K4 | ✅ Con una copia exacta, el editor avisa de que la edición se comparte («Seguir editando / Guardar como copia aparte / Aplicar a las dos»). |
+| F1–F4 | ✅ Con una pareja `IMG_9001.JPG` + `.MP4` hecha a mano: insignia y vídeo escondido, reproducir el movimiento, separar (no se vuelve a emparejar) y exportar con movimiento (archivos idénticos a los originales). |
+| L, exportar dentro del disco (#294) | ✅ A `Exportadas/` funciona; a `Originales/` y `.mnemos/` se rechaza con aviso y sin escribir nada. |
+| R1, R2, R4 | ✅ Réplica de 10 000 fotos reales en `FOTOS/prueba-10k` (11 GB): indexar 5 min 26 s, miniaturas 19 min 24 s, abrir 138 ms, primera cuadrícula pintada 384 ms, visor 75 ms, buscar < 0,3 s, Explorar < 0,5 s, memoria ~250 MB + 400–620 MB (WebKit) sin crecer. Desplazamiento sin trabas a ritmo normal; muy rápido deja celdas vacías un momento. fps no medibles (`WEBKIT_SHOW_FPS` no pinta nada). |
+| R3 | ✅ En frío (disco recién enchufado, `prueba-10k`): abrir 3 866 ms, primera página 10 ms, primera cuadrícula pintada 1 727 ms desde la apertura, visor 296 ms; desplazamiento sin trabas (2 de 15 capturas con huecos aún por llenar); memoria 240 MB + 430 MB. |
+| Sin probar | Windows y macOS; la AppImage del CI (se prueba con el zip del borrador de la versión); Live Photos reales; el botón de diapositivas de un recuerdo. |
+
 ---
 
 ### Orden sugerido para una tarde

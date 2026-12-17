@@ -2,18 +2,18 @@
 
 > Lo primero que se lee en cada sesión. Mantener corto: estado, siguiente paso y pendientes. El detalle de cada funcionalidad está en su spec (`docs/specs/`).
 
-## Estado (16 dic 2026)
-- **F0** cerrada el 2026-10-25. **F1** (0.1 alfa): specs 001–005 fusionadas; falta su criterio de salida (10 000 fotos reales fluidas desde el HDD, `docs/rendimiento.md`) y publicar la 0.1 alfa (`docs/guias/publicar-una-version.md`).
-- **F2 y F3**: specs 006–021 fusionadas. **022–028** implementadas en `develop`; faltan las pruebas de Paulo. **029** (fotos desaparecidas) y **030** (registro de tiempos) van en los PR de esta tanda.
-- `develop` en `376f6f0` va 961 commits por delante de `main` (`gh api repos/albus-quinctus/mnemos/compare/main...develop --jq .ahead_by`; `main` = commit inicial). Sin etiquetas; versión 0.0.1. CI: rust, frontend, cargo-deny y build en ubuntu-22.04 y macos-latest en verde; **build (windows-latest) falla**: `edits::tests::una_receta_de_mas_de_1_mib_no_se_lee`, sin espacio en el disco del ejecutor (error 112); lo arregla #253.
-- Seguridad: S-01 a S-10 fusionadas (S-07, informativo). Los restos de la revisión van en PR nuevos: lecturas restantes, restaurar exige el esquema, `raw_arg` en «Mostrar en la carpeta», carpeta del clip, bidi y huella en la CLI. Ver `docs/seguridad/2026-12-revision-0.5.md`, «Estado».
+## Estado (17 dic 2026)
+- **0.1 alfa en preparación** (plan en curso: arreglos, pruebas en el equipo real y versión). `develop` en `20a1f67`, ya con el número **0.1.0** (#296); la etiqueta será **`v0.1.0-alfa`** (decisión de Paulo, 16 dic). `main` sigue en el commit inicial (1 160 commits por detrás). CI en verde en los tres sistemas; los `build (macos-latest)` cancelados de estos días fueron por falta de ejecutor de GitHub, no por el código.
+- **F0** cerrada el 2026-10-25. **F1**: specs 001–005 fusionadas; criterio de salida medido con una **réplica de 10 000 fotos reales** en el HDD (abajo). **F2 y F3**: specs 006–030 fusionadas y probadas en el equipo real salvo lo que dice «Falta».
+- Seguridad: revisión de diciembre cerrada para la 0.1 (#289, estado en `docs/seguridad/2026-12-revision-0.5.md`, #291). Auditoría de dependencias limpia (17 dic: `cargo deny check` y `pnpm audit`).
 
-## Pruebas del 15–16 dic en el equipo real
-Detalle y puntos en `docs/guias/lista-de-pruebas.md`. Portátil T480 (Debian Trixie + Sway), disco FOTOS (exFAT) con la biblioteca en la raíz.
-- **Bien:** importar el Takeout con la biblioteca en la raíz (#276), copias y comprobar, carpeta movida a mano, papelera con la CLI, parecidas, lugares, copiar/descargar/guardar como, pilas, álbumes y etiquetas, exportar, diapositivas, carpetas, `F11` y tema oscuro. Originales intactos (1 518 archivos, 10 099 126 982 bytes).
-- **Arreglado:** vídeos en la AppImage de Linux (#277, servidor local), miniaturas negras (#278), registro de GStreamer (#280, #282), HEVC 4K por hardware (#283), foto editada que se ve sin editar (#285) y detalles de la interfaz (#286).
-- **Falta:** una AppImage del CI con todo junto (`portatil.yml` en `develop`), no probada aún en el equipo; Live Photos y aviso de edición compartida (K4), que no se pueden probar con esta biblioteca; cierre de F1 con 10 000 fotos reales (hoy 1 518); Windows y macOS.
-- **Decisiones de Paulo sin tomar:** exportar dentro del disco con la biblioteca en la raíz (`FOTOS/Exportadas/`), `MNEMOS.sh` nuevo y publicar la 0.1 alfa.
+## Camino a la 0.1 alfa (16–17 dic)
+- **Fusionado:** #290 (permisos de la carpeta de GStreamer), #291 (estado de seguridad), #292 (bases con `sqlite_stat1`), #293 (vídeo pausado más de 1 min ya no se corta), #294 (exportar y «Guardar como» dentro del disco FOTOS salvo `Originales/` y `.mnemos/`), #295 (al saltar en un vídeo terminado sigue reproduciendo; era el «atasco en 3:02»), #296 (número 0.1.0).
+- **Probado en el T480** (Debian Trixie + Sway, disco FOTOS exFAT con la biblioteca en la raíz): registro de GStreamer reutilizado y carpeta en 700; pausas de 2 y 5 min; aviso de edición compartida (K4); Live Photos F1–F4 con una pareja hecha a mano; #294 y #295.
+- **10 000 fotos (cierre de F1):** `FOTOS/prueba-10k`, 10 000 JPEG reales replicados (8 vueltas de 1 363, con huella distinta). Indexar 5 min 26 s; miniaturas 19 min 24 s; abrir 138 ms; primera cuadrícula pintada 384 ms; visor 75 ms; buscar < 0,3 s; Explorar < 0,5 s; memoria estable (~250 MB + 400–620 MB de WebKit); desplazamiento sin trabas a ritmo normal. Con el disco recién enchufado (en frío): abrir 3,9 s, primera cuadrícula 1,7 s después, visor 0,3 s; luego igual de fluido. Los fps no se pueden medir: `WEBKIT_SHOW_FPS` no pinta nada en ese WebKitGTK.
+- **Decisiones de Paulo (16 dic):** exportar dentro de FOTOS sí; `MNEMOS.sh` nuevo al instalar la 0.1; F1 con réplica; alfa con Windows y macOS solo compilados, dicho en las notas; nombre `v0.1.0-alfa`; Live Photos con pareja hecha a mano (las reales, si las pasa).
+- **Falta:** CHANGELOG (#297); fusionar `develop` en `main`, etiquetar y publicar (solo Paulo); probar la AppImage del CI con el zip del borrador; instalar la 0.1 en FOTOS y limpiar el portátil y `prueba-10k`.
+- **Conocido:** el vídeo de 2,3 GB tarda a veces ~10 s en arrancar tras saltar al medio desde el HDD (4 de 12).
 
 ## Cimientos y funciones inspiradas en Immich
 Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 0018, 0017, 0021, 0020, 0022, 0023.
@@ -28,31 +28,16 @@ Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 00
 | 027 | Duplicados parecidos | 0022 | Hecha salvo la prueba de Paulo |
 | 028 | Diapositivas, carpetas y archivos grandes | 0023 | Tareas 1–12 hechas (12 en #227); falta la prueba de Paulo (13) |
 
-## Sesión del 12–13 dic
-- #239–#252 fusionados el 12 dic (#252: `serde` retirado de crates.io y `rustix`).
-- Decisiones 005–012 aceptadas el 9 dic; cada una entra en un PR de esta tanda: 005 Ctrl+C (13), 006 deny (16), 007 Rust 1.94 con Tauri 2.13 (15), 008 abrir en Windows (17; «Abrir» ya cumplía desde S-01), 009 SvelteKit 3 (20 y 21), 010 EXIF tolerante (2), 011 Papelera por pila (10), 012 fotos desaparecidas (4). La 004 sigue aplazada.
-- PR en orden de fusión: #253 `test/archivos-grandes-windows`, #254 `fix/seguridad-lecturas-restantes`, #255 `feat/exif-tolerante`, #256 `feat/exif-rellena-vacios`, #257 `feat/fotos-desaparecidas` (029), #258 `docs/casillas-rendimiento`, #259 `test/criterios-sin-prueba`, #260 `feat/registro-tiempos` (030), #261 `docs/guia-registro-tiempos`, #262 `fix/seguridad-restaurar-esquema`, #263 `fix/papelera-plazo-por-pila`, #264 `fix/deshacer-desarchivar-fecha`.
-- Siguen: #265 `fix/cli-bidi-y-huellas`, #266 `feat/cli-ctrl-c`, #267 `feat/cli-vista-previa-raw`, #268 `chore/actualiza-tauri-2-13`, #269 `chore/deny-sin-mantener`, #270 `fix/windows-mostrar-en-carpeta`, #271 `fix/movimiento-carpeta-borrada`, #272 `refactor/tokens-editor-etiquetas`, #273 `chore/sveltekit-3`, #274 `refactor/alias-lib` y #275 `docs/progreso-13-dic` (este). Varias van encadenadas: cada PR dice tras cuál se fusiona. La 21 es la última de código: con ella `$lib` deja de compilar; lo que entre después con `$lib` hay que pasarlo a `#lib/…` con extensión.
-
-**Siguiente paso:** que Paulo fusione en ese orden y haga las pruebas en el equipo real con la guía `docs/guias/medir-en-el-equipo-real.md` (ahora con `MNEMOS_REGISTRO_TIEMPOS=1`, `mnemos vista-previa` y la copia de prueba). Después, publicar la 0.1 alfa.
-
 Decisiones de Paulo: 7 copias diarias de la base (23 nov); las acciones sobre una pila afectan a toda la pila (salvo dentro de ella); «Guardar como copia» apila la copia con su original; las palabras clave del XMP se importan como etiquetas; sin valoración con estrellas (6 dic).
 
-## Pruebas de Paulo pendientes (app real, HDD)
-- Vídeos por el servidor local (decisión 013, `fix/videos-servidor-local`) en Linux, Windows y macOS: reproducir en el visor, miniatura, clip de una foto con movimiento.
-- Vídeos en Sway (019, tarea 13: #135 y #136, sin probar) y copiar y descargar en Sway (020, tarea 8). Decide si hace falta una spec de `ffmpeg`.
-- 10 000 fotos reales (cierre de F1); Explorar (021, tarea 9); 022 (15), 023 (13), 024 (11), 025 (11), 026, 027 y 028 (13) con la biblioteca del disco, comparando con `capturas/`.
-- Espera del primer vídeo de cada sesión en la AppImage (registro de GStreamer propio, `perf/registro-gstreamer-appimage`): medir con la guía, «Primer vídeo de la sesión».
-- Miniaturas negras de vídeo en Linux: WebKitGTK no descodifica un `<video>` que no está en la página; el generador ahora lo pone en ella (1 px) y no guarda un fotograma todo negro (cuenta como fallo y se reintenta). Probado en el equipo de Paulo; falta la AppImage de CI (WebKit de Ubuntu 22.04).
-- Vídeos HEVC 4K por hardware en la AppImage (`fix/videos-hevc-aceleracion-hardware`): con la AppImage del CI, reproducir los 6 HEVC 4K del Takeout sin tirones ni audio descuadrado, con `MNEMOS_REGISTRO_VIDEO=1`; y comprobar que con `MNEMOS_SIN_ACELERACION_VIDEO=1` vuelven a ir por software.
-- Miniatura de vídeo en Linux, macOS y Windows tras #243 (cabecera `Origin`; se ve con `MNEMOS_REGISTRO_VIDEO=1`) y las medidas de la guía (#248).
-- F11 y tema oscuro (013), exportar varias (017), editor (009), ediciones compartidas (018), papelera (015), etiquetas y álbumes (016, 014), acceso directo (012), Takeout (007), portátil en Windows y macOS (005), AppImage en Sway.
-- Registro de tiempos (030); «Mostrar en la carpeta» en Windows real (también en la raíz de una unidad); fotos desaparecidas (029: filtro «Faltan / Dañadas», `mnemos olvidar`); relectura del EXIF con el HDD en frío.
+## Sin probar en equipo real
+- Windows y macOS (el zip compila en el CI; falta alguien con esos sistemas).
+- Live Photos y fotos con movimiento reales (Pixel, Samsung, iPhone); el botón de diapositivas de un recuerdo; acceso directo (012) en Linux y Windows; `MNEMOS_SIN_ACELERACION_VIDEO=1` con la AppImage del CI.
 
 ## Pendientes / ideas aparcadas
 - Interfaz: ~60 colores fijos de sombras, velos y blanco sobre foto. Unificarlos en tokens (`--sombra-menu`, `--sombra-dialogo`, `--velo`, `--sobre-foto`) cambia un poco el aspecto: decisión de diseño. Importaciones relativas sin extensión tras `#lib`.
 - Pruebas de componentes (028: empezar el pase desde cada sitio, `Esc`, volver a la última foto; 026: fila Lugares): necesitan un DOM en vitest (`happy-dom` o `jsdom` + `@testing-library/svelte`), dependencias nuevas a decidir. Sigue pendiente la decisión de producto sobre los rendimientos sin marcar (capturas, 60 fps).
-- Base y archivos: una base con `sqlite_stat1` (por un `ANALYZE` a mano) se trata como dañada; `open_current` no comprueba el esquema; `comprobacion.json.part` se escribe con `fs::write` (un FIFO ahí bloquearía); ventana entre comprobar y crear la carpeta del clip (sin `openat` en std).
+- Base y archivos: `open_current` no comprueba el esquema; `comprobacion.json.part` se escribe con `fs::write` (un FIFO ahí bloquearía); ventana entre comprobar y crear la carpeta del clip (sin `openat` en std).
 - Windows y CI: Ctrl+C sin prueba automática en Windows; la prueba de la cola necesita permiso de enlaces simbólicos; el trabajo de Windows tarda ~22 min (alternativa: solo `-p mnemos-desktop`, o el núcleo solo en `develop`).
 - Biblioteca: TIFF multicapa (haría falta decodificar por partes); las recetas y miniaturas de fotos olvidadas se conservan a propósito; las filas duplicadas antiguas no se fusionan. La rama `docs/guia-medir-equipo-real` quedó recreada en GitHub y se puede borrar.
 - Revelado de RAW (F3; hoy, vista previa incrustada). HEIC y AVIF (spec 002, tarea 14; decisión 004, aplazada). Caché en disco de vistas grandes si la precarga se queda corta.
