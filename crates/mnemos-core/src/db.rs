@@ -262,13 +262,38 @@ fn expected_schemas() -> Result<&'static [std::collections::BTreeSet<SchemaObjec
 /// tabla propia ni trae tablas, índices, vistas o disparadores ajenos (S-08).
 /// Una base más nueva que esta versión de MNEMOS no se puede comprobar: da
 /// `true` y se rechaza después por la versión.
+///
+/// Las tablas de estadísticas que crea `ANALYZE` (o `PRAGMA optimize`) no
+/// cuentan ([`ANALYZE_TABLES`]): son de SQLite, no de las migraciones, y una
+/// base analizada sigue siendo buena.
 pub(crate) fn schema_valid(conn: &Connection) -> Result<bool> {
     let version = schema_version(conn)?;
     if version > SCHEMA_VERSION {
         return Ok(true);
     }
-    Ok(schema_objects(conn)? == expected_schemas()?[version as usize])
+    let mut objects = schema_objects(conn)?;
+    objects.retain(|(ty, name, table, sql)| {
+        !(ty == "table"
+            && name == table
+            && ANALYZE_TABLES
+                .iter()
+                .any(|(n, s)| name == n && sql.as_deref() == Some(*s)))
+    });
+    Ok(objects == expected_schemas()?[version as usize])
 }
+
+/// Las tablas que `ANALYZE` crea en la base, con el SQL exacto con que SQLite
+/// las escribe en `sqlite_master` (`analyze.c`). Solo guardan estadísticas
+/// para el planificador: no ejecutan nada. `sqlite_stat4` existe si el SQLite
+/// que analizó la base se compiló con `SQLITE_ENABLE_STAT4`. Una tabla con
+/// ese nombre y otro SQL sigue siendo un objeto ajeno.
+const ANALYZE_TABLES: &[(&str, &str)] = &[
+    ("sqlite_stat1", "CREATE TABLE sqlite_stat1(tbl,idx,stat)"),
+    (
+        "sqlite_stat4",
+        "CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)",
+    ),
+];
 
 fn configure(conn: &Connection) -> Result<()> {
     harden(conn)?;
@@ -1453,6 +1478,65 @@ mod tests {
                 "{sql}"
             );
         }
+    }
+
+    #[test]
+    fn una_base_analizada_se_abre_y_migra() {
+        // `ANALYZE` (o `PRAGMA optimize` desde otra herramienta) deja
+        // `sqlite_stat1`: la base sigue siendo buena, en la última versión y
+        // en una antigua que hay que migrar.
+        for version in [None, Some(1)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("mnemos.db");
+            match version {
+                None => drop(open(&path).unwrap()),
+                Some(v) => {
+                    let conn = Connection::open(&path).unwrap();
+                    conn.execute_batch(FIRST_MIGRATION).unwrap();
+                    conn.pragma_update(None, "user_version", v).unwrap();
+                }
+            }
+            {
+                let conn = Connection::open(&path).unwrap();
+                conn.execute(
+                    "INSERT INTO photos (rel_path, size_bytes, modified_at, imported_at)
+                     VALUES ('a.jpg', 1, 1, 1)",
+                    [],
+                )
+                .unwrap();
+                conn.execute_batch("ANALYZE;").unwrap();
+                let stat: i64 = conn
+                    .query_row(
+                        "SELECT count(*) FROM sqlite_master WHERE name = 'sqlite_stat1'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(stat, 1);
+            }
+            let conn = open(&path).unwrap_or_else(|e| panic!("{version:?}: {e}"));
+            assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+            // Y se puede volver a abrir después de migrar.
+            drop(conn);
+            open(&path).unwrap();
+        }
+    }
+
+    #[test]
+    fn las_tablas_de_analyze_tienen_el_sql_de_sqlite() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE t (a); CREATE INDEX t_a ON t (a); INSERT INTO t VALUES (1); ANALYZE;",
+        )
+        .unwrap();
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name = 'sqlite_stat1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(sql, ANALYZE_TABLES[0].1);
     }
 
     /// `sqlite_master` tal cual, sin normalizar.
