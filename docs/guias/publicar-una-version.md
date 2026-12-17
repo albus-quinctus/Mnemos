@@ -2,10 +2,16 @@
 
 Pasos para sacar una versión de MNEMOS, empezando por la **0.1.0 alfa**. Una
 versión es: subir el número, cerrar el `CHANGELOG.md`, llevar `develop` a
-`main`, poner la etiqueta `vX.Y.Z` y revisar el borrador que deja el flujo
+`main`, poner la etiqueta y revisar el borrador que deja el flujo
 «Versión portátil». Las ramas y los commits siguen `docs/workflow.md`.
 
-En los ejemplos, `0.1.0` es la versión nueva y `0.0.1` la anterior.
+**Número y etiqueta no son lo mismo.** Los archivos llevan siempre el número
+solo (`X.Y.Z`); la etiqueta lleva `v` delante y, mientras la versión sea alfa
+o beta, el sufijo (`vX.Y.Z-alfa`, `vX.Y.Z-beta`). Una versión estable se
+etiqueta `vX.Y.Z`, sin sufijo.
+
+En los ejemplos, `0.1.0` es el número nuevo, `v0.1.0-alfa` su etiqueta y
+`0.0.1` el número anterior.
 
 ## 1. Antes de empezar
 
@@ -64,12 +70,13 @@ archivos y `git diff --stat` debe mostrar solo los cuatro.
 
 En `CHANGELOG.md`:
 
-1. Cambia `## [Sin publicar]` por `## [0.1.0] - AAAA-MM-DD` (fecha del día en
-   que se etiqueta) y deja encima un `## [Sin publicar]` vacío.
+1. Cambia `## [Sin publicar]` por `## [0.1.0-alfa] - AAAA-MM-DD` (el nombre de
+   la etiqueta sin la `v` y la fecha del día en que se etiqueta) y deja encima
+   un `## [Sin publicar]` vacío.
 2. Abajo, los enlaces:
    ```
-   [Sin publicar]: https://github.com/albus-quinctus/Mnemos/compare/v0.1.0...develop
-   [0.1.0]: https://github.com/albus-quinctus/Mnemos/releases/tag/v0.1.0
+   [Sin publicar]: https://github.com/albus-quinctus/Mnemos/compare/v0.1.0-alfa...develop
+   [0.1.0-alfa]: https://github.com/albus-quinctus/Mnemos/releases/tag/v0.1.0-alfa
    ```
 3. Repasa el apartado de pendientes: que diga lo que es cierto ese día.
 
@@ -131,11 +138,12 @@ La etiqueta va sobre el commit de `main` que se publica, anotada:
 
 ```
 git switch main && git pull --ff-only
-git tag -a v0.1.0 -m "MNEMOS 0.1.0"
-git push origin v0.1.0
+git tag -a v0.1.0-alfa -m "MNEMOS 0.1.0 alfa"
+git push origin v0.1.0-alfa
 ```
 
-El nombre tiene que empezar por `v`: es lo que dispara el flujo.
+El nombre tiene que empezar por `v`: es lo que dispara el flujo (el filtro es
+`v*`, así que el sufijo `-alfa` no estorba).
 
 ## 5. Qué hace el flujo «Versión portátil»
 
@@ -148,10 +156,11 @@ El nombre tiene que empezar por `v`: es lo que dispara el flujo.
    - macOS: `MNEMOS.app` universal (Intel y Apple Silicon).
 2. **zip**: junta los tres ejecutables con `empaquetado/LEEME.txt`,
    `empaquetado/mnemos-portatil.json` y `empaquetado/MNEMOS.sh` en
-   `MNEMOS-portatil-0.1.0.zip` (el número sale del nombre de la etiqueta, no
-   de los archivos), lo sube como artefacto `MNEMOS-portatil` y crea un
-   **borrador** de versión marcado como **prelanzamiento**:
-   `gh release create v0.1.0 <zip> --draft --prerelease --title "MNEMOS v0.1.0"`.
+   `MNEMOS-portatil-0.1.0-alfa.zip` (el nombre sale de la etiqueta sin la
+   `v`, sufijo incluido, no de los archivos), lo sube como artefacto
+   `MNEMOS-portatil` y crea un **borrador** de versión marcado como
+   **prelanzamiento**:
+   `gh release create v0.1.0-alfa <zip> --draft --prerelease --title "MNEMOS v0.1.0-alfa"`.
 
 El borrador no es público hasta que alguien lo publica a mano.
 
@@ -159,12 +168,13 @@ El borrador no es público hasta que alguien lo publica a mano.
 
 1. Los dos trabajos en verde en **Actions → Versión portátil**.
 2. Descarga el zip del borrador y comprueba:
-   - que el nombre lleva el número correcto (`MNEMOS-portatil-0.1.0.zip`);
+   - que el nombre lleva la etiqueta correcta (`MNEMOS-portatil-0.1.0-alfa.zip`);
    - que dentro están `MNEMOS-linux.AppImage`, `MNEMOS.exe`, `MNEMOS.app/`,
      `MNEMOS.sh`, `LEEME.txt` y `mnemos-portatil.json`;
    - que se abre desde la raíz de un disco de prueba, al menos en Linux, y que
-     Ajustes enseña `MNEMOS 0.1.0`. Nunca con la biblioteca real (regla 3).
-3. Sustituye las notas por las del `CHANGELOG.md` (el apartado `[0.1.0]`),
+     Ajustes enseña `MNEMOS 0.1.0` (el número, sin sufijo). Nunca con la
+     biblioteca real (regla 3).
+3. Sustituye las notas por las del `CHANGELOG.md` (el apartado `[0.1.0-alfa]`),
    añade cómo instalar (descomprimir en la raíz del disco) y los avisos de
    alfa: app sin firmar, pruebas en el equipo real pendientes.
 4. Deja marcada la casilla de prelanzamiento mientras sea alfa o beta.
@@ -180,11 +190,11 @@ El borrador no es público hasta que alguien lo publica a mano.
   borra el borrador (**Releases → Delete**) y la etiqueta, corrige en
   `develop` por PR, vuelve al paso 3 y etiqueta de nuevo:
   ```
-  git push origin :refs/tags/v0.1.0
-  git tag -d v0.1.0
+  git push origin :refs/tags/v0.1.0-alfa
+  git tag -d v0.1.0-alfa
   ```
 - **Ya estaba publicado:** no se mueve una etiqueta publicada. Se corrige en
-  `develop` y se saca la siguiente (`0.1.1`). Si la versión es peligrosa (por
+  `develop` y se saca la siguiente (`0.1.1`, etiqueta `v0.1.1-alfa`). Si la versión es peligrosa (por
   ejemplo, puede dañar una biblioteca), se marca en GitHub como no
   recomendada o se retira el zip, y se explica en las notas.
 - **`main` quedó mal tras la fusión** y aún no hay etiqueta publicada: como la

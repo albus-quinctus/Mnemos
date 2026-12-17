@@ -1,6 +1,6 @@
 {
   "name": "mnemos-desktop",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Aplicación de escritorio de MNEMOS",
   "type": "module",
   "imports": {
