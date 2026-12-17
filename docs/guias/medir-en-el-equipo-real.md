@@ -1,10 +1,13 @@
 # Medir en el equipo real
 
-Todas las cifras de `docs/rendimiento.md` salen de un contenedor con disco
-rápido y bibliotecas sintéticas. Para cerrar la F1 falta su criterio de salida
-(`docs/roadmap.md`): **10 000 fotos reales fluidas desde el HDD externo**. Esta
-guía junta todo lo que hay que medir en el equipo de Paulo, con el disco `FOTOS`
-en `/media/lilith/FOTOS` y la biblioteca en `/media/lilith/FOTOS/MNEMOS`.
+Casi todas las cifras de `docs/rendimiento.md` salen de un contenedor con disco
+rápido y bibliotecas sintéticas. El criterio de salida de la F1
+(`docs/roadmap.md`), **10 000 fotos reales fluidas desde el HDD externo**, se
+midió el 17 de diciembre de 2026 con esta guía (resultados en
+`docs/rendimiento.md`, «Equipo real»). Esta guía junta todo lo que hay que
+medir en el equipo de Paulo, con el disco `FOTOS` en `/media/lilith/FOTOS` y la
+biblioteca en la raíz del disco (`Originales/` y `.mnemos/` en
+`/media/lilith/FOTOS`).
 
 Orden recomendado: preparar (0), pruebas sintéticas (1), miniaturas y RAW
 reales (2 y 3), la app con la biblioteca del disco (4), una copia de prueba
@@ -21,7 +24,7 @@ pasos escribe en `Originales/`:
 | 1. Pruebas sintéticas | nada del disco externo | una carpeta temporal del disco interno (`TMPDIR`), que se borra al acabar |
 | 2 y 3. `medir_miniaturas` | las fotos de una carpeta | nada, o las miniaturas en la carpeta de salida que le des (en el disco interno) |
 | 4. App y `mnemos` | la biblioteca | solo `.mnemos/` de la biblioteca (base, miniaturas, copias diarias) |
-| 5. Copia de prueba | una muestra de `Originales/` | una carpeta aparte, fuera de `MNEMOS` (la copia y su `.mnemos/`) |
+| 5. Copia de prueba | una muestra de `Originales/` | una carpeta aparte, fuera de `Originales/` y `.mnemos/` de la biblioteca (la copia y su propio `.mnemos/`) |
 
 Lo único que la app borra son fotos de la Papelera: al abrir la biblioteca elimina
 para siempre las fotos que llevan más de 30 días en ella (spec 015). Antes de
@@ -33,7 +36,7 @@ en el disco interno (base, miniaturas y copias). Con ella se puede volver atrás
 de cualquier cosa de esta guía:
 
 ```bash
-rsync -a /media/lilith/FOTOS/MNEMOS/.mnemos/ ~/copia-mnemos-antes-de-medir/
+rsync -a /media/lilith/FOTOS/.mnemos/ ~/copia-mnemos-antes-de-medir/
 ```
 
 Los pasos 2 y 3 solo leen, así que se pueden hacer con el disco montado en solo
@@ -192,7 +195,7 @@ y reducir con tu CPU, no la lectura del HDD (eso se ve en el paso 4).
 Elige una carpeta con fotos de cámara de 12 a 24 MP y otra de móvil:
 
 ```bash
-cargo run --release -p mnemos-imaging --example medir_miniaturas -- /media/lilith/FOTOS/MNEMOS/Originales/2024/05 5 /tmp/mnemos-miniaturas
+cargo run --release -p mnemos-imaging --example medir_miniaturas -- /media/lilith/FOTOS/Originales/2024/05 5 /tmp/mnemos-miniaturas
 ```
 
 Anota la «suma de medianas» dividida entre el número de fotos y la más lenta.
@@ -209,14 +212,14 @@ sirve también para probarlo.
 Busca un RAW de cada tipo en la biblioteca (solo lee; tarda un rato):
 
 ```bash
-for ext in dng cr2 cr3 nef nrw arw raf orf rw2 pef srw; do find /media/lilith/FOTOS/MNEMOS/Originales -type f -iname "*.$ext" -print -quit; done
+for ext in dng cr2 cr3 nef nrw arw raf orf rw2 pef srw; do find /media/lilith/FOTOS/Originales -type f -iname "*.$ext" -print -quit; done
 ```
 
 Copia uno de cada marca a una carpeta del disco interno (`cp` solo lee el
 original):
 
 ```bash
-mkdir -p ~/mnemos-raw && cp -n "/media/lilith/FOTOS/MNEMOS/Originales/<ruta del RAW>" ~/mnemos-raw/
+mkdir -p ~/mnemos-raw && cp -n "/media/lilith/FOTOS/Originales/<ruta del RAW>" ~/mnemos-raw/
 ```
 
 ```bash
@@ -257,19 +260,17 @@ crea además `.mnemos-portatil/` en la raíz del disco.)
 Comprueba que la biblioteca tiene unas 10 000 fotos o más:
 
 ```bash
-"$CARGO_TARGET_DIR/release/mnemos" info /media/lilith/FOTOS/MNEMOS
+"$CARGO_TARGET_DIR/release/mnemos" info /media/lilith/FOTOS
 ```
 
 Y mira la Papelera: lo que lleve más de 30 días se eliminará al abrir la app.
 Si hay algo que quieras conservar, no sigas y avisa:
 
 ```bash
-"$CARGO_TARGET_DIR/release/mnemos" papelera /media/lilith/FOTOS/MNEMOS
+"$CARGO_TARGET_DIR/release/mnemos" papelera /media/lilith/FOTOS
 ```
 
 ### Medir
-
-El registro llega con el PR de `feat/registro-tiempos`; hasta que se fusione, se mide con cronómetro como antes.
 
 Lanza la app desde una terminal con `MNEMOS_REGISTRO_TIEMPOS=1`: escribe en la
 terminal (no en la biblioteca ni en ningún archivo) cuánto tarda cada paso, en
@@ -341,7 +342,7 @@ fotos reales desde el HDD, con la app cerrada, aparta las miniaturas dentro de
 primero las que se ven.
 
 ```bash
-mv /media/lilith/FOTOS/MNEMOS/.mnemos/miniaturas /media/lilith/FOTOS/MNEMOS/.mnemos/miniaturas-antes
+mv /media/lilith/FOTOS/.mnemos/miniaturas /media/lilith/FOTOS/.mnemos/miniaturas-antes
 ```
 
 Con `MNEMOS_REGISTRO_TIEMPOS=1`, la terminal dice cuántas hay por hacer al
@@ -359,14 +360,14 @@ Cuando acabe y todo se vea bien, `miniaturas-antes` se puede borrar.
 Volver a indexar sin cambios (lee las carpetas y las fechas de los archivos):
 
 ```bash
-time "$CARGO_TARGET_DIR/release/mnemos" index /media/lilith/FOTOS/MNEMOS
+time "$CARGO_TARGET_DIR/release/mnemos" index /media/lilith/FOTOS
 ```
 
 Comprobar la biblioteca (lee todos los originales: tarda; si se corta,
 continúa al relanzar):
 
 ```bash
-time "$CARGO_TARGET_DIR/release/mnemos" verificar /media/lilith/FOTOS/MNEMOS
+time "$CARGO_TARGET_DIR/release/mnemos" verificar /media/lilith/FOTOS
 ```
 
 ## 5. Indexar desde cero en una copia de prueba
@@ -377,24 +378,24 @@ falta una biblioteca nueva. El indexado completo lee cada foto entera (para su
 huella) y su EXIF, y luego busca Live Photos y pilas.
 
 **Nunca en la biblioteca real.** No borres ni apartes el `.mnemos/` de
-`MNEMOS` para esto: perderías álbumes, etiquetas, ediciones y la Papelera.
+la biblioteca real para esto: perderías álbumes, etiquetas, ediciones y la Papelera.
 
 ### Preparar la copia
 
 La copia es una carpeta aparte con una muestra de fotos en `Originales/`.
-Ponla en el mismo HDD, fuera de `MNEMOS`, para medir la lectura del disco. Si
+Ponla en el mismo HDD, fuera de `Originales/` y `.mnemos/`, para medir la lectura del disco. Si
 no cabe, ponla en el disco interno: entonces mide la CPU, no el HDD. Mira antes
 el espacio libre y lo que ocupa la muestra:
 
 ```bash
-df -h /media/lilith/FOTOS && du -sh /media/lilith/FOTOS/MNEMOS/Originales/2024
+df -h /media/lilith/FOTOS && du -sh /media/lilith/FOTOS/Originales/2024
 ```
 
 Copia unas 10 000 fotos (por ejemplo, uno o dos años). `rsync` solo lee los
 originales; `-a` conserva las fechas de los archivos:
 
 ```bash
-mkdir -p /media/lilith/FOTOS/mnemos-prueba/Originales && rsync -a /media/lilith/FOTOS/MNEMOS/Originales/2024 /media/lilith/FOTOS/mnemos-prueba/Originales/
+mkdir -p /media/lilith/FOTOS/mnemos-prueba/Originales && rsync -a /media/lilith/FOTOS/Originales/2024 /media/lilith/FOTOS/mnemos-prueba/Originales/
 ```
 
 Crea la biblioteca de prueba. `init` acepta una carpeta que ya tiene fotos:
@@ -427,7 +428,7 @@ Anota:
 - los errores, si los hay: cuántos y de qué tipo.
 
 Para repetir desde cero, borra **solo el `.mnemos/` de la copia** y vuelve a
-hacer `init`. Comprueba dos veces la ruta: es `mnemos-prueba`, no `MNEMOS`.
+hacer `init`. Comprueba dos veces la ruta: es `mnemos-prueba`, no la raíz del disco.
 
 ```bash
 rm -rf /media/lilith/FOTOS/mnemos-prueba/.mnemos
@@ -465,7 +466,7 @@ git fetch origin && git switch --detach origin/feat/exif-tolerante && cargo buil
    ```
 
 3. Quita la marca **en la copia** para provocar la pasada otra vez (hace falta
-   `sqlite3`: `sudo apt install sqlite3`). Nunca en `MNEMOS/.mnemos/mnemos.db`:
+   `sqlite3`: `sudo apt install sqlite3`). Nunca en el `.mnemos/mnemos.db` de la raíz del disco:
 
    ```bash
    sqlite3 /media/lilith/FOTOS/mnemos-prueba/.mnemos/mnemos.db "DELETE FROM library_meta WHERE key = 'orientacion_exif_tolerante'"
