@@ -79,6 +79,7 @@
     seguirTrasTerminar,
     sonido,
     vigilarAtascos,
+    type Vigilante,
   } from "./reproductor";
   import {
     archivarFoto,
@@ -307,31 +308,42 @@
     errorVideo = "";
   });
 
-  // Vigilante de atascos: si el vídeo se queda parado reproduciendo, se
-  // vuelve a crear el `<video>` (como cerrar y abrir) en el mismo punto.
+  // Vigilante de atascos: si el vídeo se queda parado reproduciendo, o en
+  // pausa tras pedirle `play()`, se vuelve a crear el `<video>` (como cerrar
+  // y abrir) en el mismo punto.
   let reaperturas = $state(0);
   let reanudarEn: number | null = null;
+  let vigilante: Vigilante | null = null;
   $effect(() => {
     const id = idVideo;
     if (id === undefined || !esVideo || noReproducible) return;
-    return vigilarAtascos(() => reproductor, {
+    const este = vigilarAtascos(() => reproductor, {
       reabrir(segundos, estado) {
-        registrarVideo(id, `atascado ${estado}; se reabre en ${segundos.toFixed(2)} s`);
+        registrarVideo(id, `${estado}; se reabre en ${segundos.toFixed(2)} s`);
         reanudarEn = segundos;
         reaperturas++;
       },
       rendirse(estado) {
-        registrarVideo(id, `sigue atascado ${estado}; se deja de intentar`);
+        registrarVideo(id, `sigue ${estado}; se deja de intentar`);
         errorVideo = "Se ha quedado parado y no se ha podido reanudar.";
         noReproducible = true;
       },
     });
+    vigilante = este;
+    return () => {
+      este.parar();
+      if (vigilante === este) vigilante = null;
+    };
   });
 
   function alTenerDatosVideo(video: HTMLVideoElement) {
     if (reanudarEn === null) return;
     video.currentTime = reanudarEn;
     reanudarEn = null;
+    // Reabierto por un atasco: se pide `play()` y se vigila que arranque.
+    const promesa = video.play();
+    vigilante?.arranque(promesa);
+    void promesa.catch(() => {});
   }
 
   function alFallarVideo() {
@@ -457,7 +469,7 @@
   const idVideo = $derived(foto?.id);
   const trasFin = $derived.by(() => {
     void idVideo;
-    return seguirTrasTerminar();
+    return seguirTrasTerminar((promesa) => vigilante?.arranque(promesa));
   });
 
   function alCambiarVolumen(video: HTMLVideoElement) {
@@ -1360,7 +1372,10 @@
               onloadstart={(e) => alCargarVideo(e.currentTarget)}
               onvolumechange={(e) => alCambiarVolumen(e.currentTarget)}
               onplay={() => trasFin.alReproducir()}
-              onpause={(e) => trasFin.alPausar(e.currentTarget)}
+              onpause={(e) => {
+                trasFin.alPausar(e.currentTarget);
+                vigilante?.alPausar();
+              }}
               onended={() => trasFin.alTerminar()}
               onseeked={(e) => trasFin.alSaltar(e.currentTarget)}
               onloadedmetadata={(e) => alTenerDatosVideo(e.currentTarget)}

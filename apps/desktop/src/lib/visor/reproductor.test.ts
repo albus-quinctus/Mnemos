@@ -73,6 +73,16 @@ describe("seguirTrasTerminar", () => {
     expect(v.plays).toBe(1);
   });
 
+  it("avisa del play() que pide, para vigilarlo", () => {
+    const v = video();
+    const pedidos: Promise<void>[] = [];
+    const t = seguirTrasTerminar((p) => pedidos.push(p));
+    t.alReproducir();
+    terminar(v, t);
+    saltar(v, t);
+    expect(pedidos).toHaveLength(1);
+  });
+
   it("pausado a mano y saltar: sigue en pausa", () => {
     const v = video();
     const t = seguirTrasTerminar();
@@ -128,6 +138,7 @@ describe("vigilarAtascos", () => {
       ended: false,
       seeking: false,
       currentTime,
+      duration: 365.8,
       readyState: 4,
       networkState: 2,
     };
@@ -135,11 +146,11 @@ describe("vigilarAtascos", () => {
   function vigilar(v: () => VideoVigilado | null) {
     const reabierto: number[] = [];
     let rendido = 0;
-    const parar = vigilarAtascos(v, {
+    const vigilante = vigilarAtascos(v, {
       reabrir: (s) => reabierto.push(s),
       rendirse: () => rendido++,
     });
-    return { reabierto, rendido: () => rendido, parar };
+    return { reabierto, rendido: () => rendido, parar: () => vigilante.parar(), vigilante };
   }
 
   it("atascado reproduciendo: reabre en el mismo punto", () => {
@@ -225,5 +236,86 @@ describe("vigilarAtascos", () => {
     r.parar();
     vi.advanceTimersByTime(20_000);
     expect(r.reabierto).toEqual([]);
+  });
+
+  it("cerca del final no reabre: cuenta como terminado", () => {
+    const v = { ...reproduciendo(365.79), readyState: 2 };
+    const r = vigilar(() => v);
+    vi.advanceTimersByTime(20_000);
+    v.currentTime = 365.3;
+    vi.advanceTimersByTime(20_000);
+    expect(r.reabierto).toEqual([]);
+    r.parar();
+  });
+
+  it("play() pedido y sigue en pausa: reabre en el mismo punto", () => {
+    const v = { ...reproduciendo(174), paused: true };
+    const r = vigilar(() => v);
+    vi.advanceTimersByTime(10_000);
+    expect(r.reabierto).toEqual([]);
+    r.vigilante.arranque(new Promise(() => {}));
+    vi.advanceTimersByTime(3000);
+    expect(r.reabierto).toEqual([]);
+    vi.advanceTimersByTime(1000);
+    expect(r.reabierto).toEqual([174]);
+    r.parar();
+  });
+
+  it("play() pedido y rechazado: reabre enseguida", async () => {
+    const v = { ...reproduciendo(182), paused: true };
+    const r = vigilar(() => v);
+    r.vigilante.arranque(Promise.reject(new Error("NotAllowedError")));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(r.reabierto).toEqual([182]);
+    r.parar();
+  });
+
+  it("play() pedido que arranca: nada, y una pausa después es del usuario", () => {
+    const v = { ...reproduciendo(100), paused: true };
+    const r = vigilar(() => v);
+    r.vigilante.arranque(Promise.resolve());
+    v.paused = false;
+    for (let i = 0; i < 3; i++) {
+      v.currentTime += 1;
+      vi.advanceTimersByTime(1000);
+    }
+    v.paused = true;
+    r.vigilante.alPausar();
+    vi.advanceTimersByTime(20_000);
+    expect(r.reabierto).toEqual([]);
+    r.parar();
+  });
+
+  it("pausa del usuario tras avanzar, antes de que el vigilante lo vea: nada", () => {
+    const v = { ...reproduciendo(100), paused: true };
+    const r = vigilar(() => v);
+    r.vigilante.arranque(Promise.resolve());
+    v.currentTime = 100.6;
+    r.vigilante.alPausar();
+    vi.advanceTimersByTime(20_000);
+    expect(r.reabierto).toEqual([]);
+    r.parar();
+  });
+
+  it("play() pedido en otro elemento (ya reabierto): no cuenta", () => {
+    let v = { ...reproduciendo(182), paused: true };
+    const r = vigilar(() => v);
+    r.vigilante.arranque(new Promise(() => {}));
+    v = { ...reproduciendo(182), paused: true };
+    vi.advanceTimersByTime(20_000);
+    expect(r.reabierto).toEqual([]);
+    r.parar();
+  });
+
+  it("en pausa tras play() también se rinde tras 2 reaperturas", () => {
+    let v = { ...reproduciendo(174), paused: true };
+    const r = vigilar(() => v);
+    for (let i = 0; i < 3; i++) {
+      r.vigilante.arranque(new Promise(() => {}));
+      vi.advanceTimersByTime(4000);
+      v = { ...reproduciendo(174), paused: true };
+    }
+    expect(r.reabierto).toEqual([174, 174]);
+    expect(r.rendido()).toBe(1);
   });
 });
