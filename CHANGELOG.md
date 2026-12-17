@@ -7,9 +7,11 @@ spec en `docs/specs/`. Cómo se publica una versión: `docs/guias/publicar-una-v
 
 ## [Sin publicar]
 
-Lo que hay hoy en `develop` y saldrá como **0.1.0 alfa**. Primera versión:
-todo es nuevo. Los originales nunca se modifican, mueven ni borran (salvo al
-vaciar la Papelera), y todo funciona sin conexión y sin cuentas.
+## [0.1.0-alfa] - 2026-12-17
+
+Primera versión, **alfa**: todo es nuevo. Los originales nunca se modifican,
+mueven ni borran (salvo al vaciar la Papelera), y todo funciona sin conexión y
+sin cuentas.
 
 ### Añadido
 
@@ -65,6 +67,47 @@ vaciar la Papelera), y todo funciona sin conexión y sin cuentas.
 - **028 · Diapositivas, carpetas y archivos grandes.** Pase de diapositivas
   (`F5`), vista por carpetas de la biblioteca y de origen, y colección
   «Archivos grandes».
+- **029 · Fotos desaparecidas.** Si una carpeta se mueve a mano dentro del
+  disco, sus fotos se reubican sin perder favoritos, álbumes ni pilas; las que
+  ya no están se pueden olvidar sin borrar ningún archivo.
+- **030 · Registro de tiempos.** Con `MNEMOS_REGISTRO_TIEMPOS=1` la app anota
+  cuánto tarda en abrir, pintar la cuadrícula y abrir el visor.
+- Las fotos con el EXIF dañado conservan las etiquetas que se pueden leer
+  (fecha, cámara).
+- En la terminal, `mnemos verificar` atiende `Ctrl+C` y `mnemos vista-previa`
+  guarda la vista previa JPEG de un RAW.
+
+### Arreglado (diciembre, tras las pruebas en el equipo real)
+
+- **Vídeos en Linux.** El reproductor de WebKit no leía `mnemos://`: los
+  vídeos se sirven ahora con un servidor local en `127.0.0.1` en los tres
+  sistemas, con clave por sesión y solo para la propia app (#277, #289). Ya no
+  se guardan miniaturas de vídeo negras (#278).
+- **Arranque de vídeo más rápido en la AppImage.** El registro de GStreamer se
+  conserva entre sesiones (#280, #282) y su carpeta de enlaces queda privada
+  (#290).
+- **HEVC 4K por hardware.** La AppImage usa VA-API cuando el sistema lo tiene
+  y vuelve a software si no; `MNEMOS_SIN_ACELERACION_VIDEO=1` lo desactiva
+  (#283).
+- Un vídeo en pausa varios minutos ya no se corta (#293), y al saltar en un
+  vídeo terminado sigue reproduciendo solo; si se había pausado a mano, se
+  queda en pausa (#295).
+- El visor enseña la edición al volver a abrir la foto en la misma sesión
+  (#285).
+- Detalles de la interfaz: miniatura de la tira tras editar, filtro de fechas
+  vacío (#286, #288), archivar una foto ya archivada, botón «Exportar» con la
+  ventana a media pantalla, diálogos ocultos en pantalla completa y `Ctrl+A`
+  en la cuadrícula (#286).
+- Una base de datos con las tablas de estadísticas de `ANALYZE` ya no se toma
+  por dañada (#292).
+- Importar una carpeta que está en el disco junto a `Originales/`, como el
+  Takeout, ya no se rechaza (#276).
+
+### Cambiado
+
+- Exportar y «Guardar como» pueden escribir dentro del disco de la
+  biblioteca, salvo en `Originales/` y `.mnemos/`, que se rechazan con un
+  aviso claro (#294).
 
 ### Seguridad
 
@@ -75,22 +118,43 @@ vaciar la Papelera), y todo funciona sin conexión y sin cuentas.
   archivo con `&` o `|` no puede ejecutar órdenes (S-01, #233).
 - Dependencias al día, con arreglos de seguridad en el lector EXIF
   (`kamadak-exif`) y en SvelteKit (#234).
-- Revisión completa en `docs/seguridad/2026-12-revision-0.5.md`.
+- Servidor de vídeos, arranque en Linux y empaquetado endurecidos: CSP más
+  estricta y navegación limitada a la propia app (#289).
+- Auditoría de dependencias de la versión (`cargo deny check` y `pnpm audit`,
+  17 dic): sin avisos de seguridad, licencias ni orígenes; solo crates
+  repetidas en distintas versiones, que se dejan como aviso.
+- Revisión completa y lo que queda fuera de la 0.1 en
+  `docs/seguridad/2026-12-revision-0.5.md` (#291).
 
 ### Pendiente y problemas conocidos
 
-- **Sin probar todavía en el equipo real** (disco y app de escritorio del
-  dueño): 005 (Windows y macOS), 007, 008, 009, 012 (Linux y Windows), 013,
-  014, 015, 016, 017, 018, 019 (vídeos en Sway), 020, 021, 022, 023, 024, 025
-  y 028. Las pruebas automáticas sí pasan.
-- **Criterio de salida de la 0.1:** 10 000 fotos reales fluidas desde el HDD
-  externo, aún sin medir.
+- **Windows y macOS: solo compilados, sin probar en un equipo real.** El CI
+  los compila y pasa las pruebas automáticas, pero nadie los ha abierto aún.
+  Si tienes uno de esos sistemas, descomprime el zip en la raíz de un disco de
+  prueba (nunca con tu biblioteca real) y cuéntanos qué pasa.
+- **Linux** se ha probado a mano en un ThinkPad T480 (Debian Trixie + Sway,
+  WebKitGTK 2.54) con el disco externo del dueño (exFAT). Lo probado está en
+  `docs/guias/lista-de-pruebas.md`. Falta: abrir la AppImage del CI de esta
+  misma versión desde el zip, el acceso directo en el menú de aplicaciones
+  (012), Live Photos de un móvil real (025 solo se probó con una pareja hecha a
+  mano) y el botón de diapositivas de un recuerdo.
+- **Criterio de salida de la 0.1 (F1):** medido con una réplica de 10 000
+  fotos reales (1 363 originales del dueño copiadas en 8 vueltas, 11 GB) en el
+  HDD externo, con caché templada: abrir la biblioteca 138 ms, primera
+  cuadrícula pintada 384 ms, visor 75 ms la primera foto y 6 ms las
+  siguientes, buscar entre las 10 000 en menos de 0,3 s, Explorar en menos de
+  0,5 s y memoria estable (230–250 MB la app más 400–620 MB el motor web).
+  Desplazarse a ritmo normal va sin trabas; muy rápido deja celdas vacías un
+  momento. Indexar las 10 000 tardó 5 min 26 s y sus miniaturas 19 min 24 s,
+  sin fallos. Los fps no se pudieron medir (`WEBKIT_SHOW_FPS` no pinta nada en
+  ese WebKitGTK). La medida en frío (disco recién enchufado) está pendiente.
+- Un vídeo muy grande (2,3 GB) en el HDD tarda a veces unos 10 s en arrancar
+  tras saltar a otro punto (4 de 12 intentos); parece la espera del disco.
 - HEIC y AVIF aplazados (decisión 004): no tienen miniatura.
 - Los RAW solo muestran su vista previa incrustada; no hay revelado.
-- Los vídeos dependen de lo que reproduzca el sistema; llevar `ffmpeg` dentro
-  se decidirá tras la prueba real.
+- Los vídeos usan lo que reproduzca el sistema (GStreamer dentro de la AppImage
+  en Linux); no se lleva `ffmpeg`.
 - La app no está firmada: Windows y macOS avisarán al abrirla la primera vez.
-- `mnemos verificar` no atiende `Ctrl+C` (retoma donde lo dejó al relanzarlo).
-- Las fotos que desaparecen del disco solo se cuentan.
 
-[Sin publicar]: https://github.com/albus-quinctus/Mnemos/commits/develop
+[Sin publicar]: https://github.com/albus-quinctus/Mnemos/compare/v0.1.0-alfa...develop
+[0.1.0-alfa]: https://github.com/albus-quinctus/Mnemos/releases/tag/v0.1.0-alfa
