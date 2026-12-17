@@ -37,9 +37,25 @@ const MAX_CABECERA: usize = 8 * 1024;
 /// Conexiones abiertas a la vez. El motor web abre unas pocas por vídeo.
 const MAX_CONEXIONES: usize = 64;
 
-/// Tiempo que se espera a que el cliente lea el vídeo antes de cerrar la
-/// conexión.
-const ESPERA_ESCRITURA: Duration = Duration::from_secs(60);
+/// Cada cuánto se mira si sigue ahí un cliente que ha dejado de leer el
+/// vídeo. Dejar de leer no es un fallo: con el vídeo en pausa, o con su
+/// búfer lleno, el motor web no pide más hasta que lo necesita, a veces
+/// durante minutos. Cortar entonces deja el vídeo parado donde se acabaron
+/// los datos (antes se cortaba a los 60 s).
+const ESPERA_ESCRITURA: Duration = if cfg!(test) {
+    Duration::from_millis(200)
+} else {
+    Duration::from_secs(30)
+};
+
+/// Lo más que puede durar una pausa sin leer nada. Solo es un tope para que
+/// una conexión olvidada no tenga el archivo abierto para siempre. No se
+/// aplica en Windows (ver `espera_escritura`).
+const PAUSA_MAXIMA: Duration = if cfg!(test) {
+    Duration::from_secs(2)
+} else {
+    Duration::from_secs(12 * 60 * 60)
+};
 
 /// Tiempo que una conexión puede estar sin pedir nada, antes de la primera
 /// petición y entre una y otra. El motor web vuelve a conectar si la necesita.
@@ -228,13 +244,13 @@ impl Read for ConPlazo {
 /// Atiende las peticiones de una conexión, una detrás de otra, hasta que el
 /// cliente la cierra o hay un error.
 fn atender_conexion(conexion: TcpStream, config: &Config) -> io::Result<()> {
-    conexion.set_write_timeout(Some(ESPERA_ESCRITURA))?;
+    conexion.set_write_timeout(espera_escritura())?;
     let _ = conexion.set_nodelay(true);
     let mut lector = BufReader::new(ConPlazo {
         conexion: conexion.try_clone()?,
         limite: Instant::now(),
     });
-    let mut escritor = conexion;
+    let mut escritor = Paciente::new(&conexion);
     loop {
         // Sin pedir nada durante un rato: se cierra.
         lector.get_mut().plazo(ESPERA_ENTRE_PETICIONES);
@@ -271,6 +287,79 @@ fn atender_conexion(conexion: TcpStream, config: &Config) -> io::Result<()> {
             return Ok(());
         }
     }
+}
+
+/// El tiempo de espera de escritura de las conexiones. En Windows, ninguno:
+/// allí un `send` que vence deja la conexión en un estado indefinido y no se
+/// puede seguir usando, así que se espera sin tope. Un cliente que cierra
+/// hace fallar la escritura igualmente.
+fn espera_escritura() -> Option<Duration> {
+    (!cfg!(windows)).then_some(ESPERA_ESCRITURA)
+}
+
+/// Escribe en la conexión sin rendirse porque el cliente deje de leer un
+/// rato: mientras la conexión siga abierta, espera (hasta `PAUSA_MAXIMA`).
+/// Si el cliente la cierra, la escritura falla sola: en `127.0.0.1` el
+/// sistema avisa enseguida.
+struct Paciente<'a> {
+    conexion: &'a TcpStream,
+    /// Desde cuándo no sale ni un byte.
+    parada: Option<Instant>,
+}
+
+impl<'a> Paciente<'a> {
+    fn new(conexion: &'a TcpStream) -> Self {
+        Self {
+            conexion,
+            parada: None,
+        }
+    }
+}
+
+impl Write for Paciente<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        loop {
+            match (&*self.conexion).write(buf) {
+                Ok(n) => {
+                    self.parada = None;
+                    return Ok(n);
+                }
+                // Venció `ESPERA_ESCRITURA` sin poder escribir nada.
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    let parada = *self.parada.get_or_insert_with(Instant::now);
+                    if parada.elapsed() >= PAUSA_MAXIMA || !sigue_abierta(self.conexion) {
+                        return Err(err);
+                    }
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        (&*self.conexion).flush()
+    }
+}
+
+/// Si el cliente no ha cerrado la conexión. Mira sin esperar ni consumir
+/// nada: si ha cerrado, hay un fin de lectura pendiente.
+fn sigue_abierta(conexion: &TcpStream) -> bool {
+    if conexion.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let mut byte = [0u8; 1];
+    let abierta = match conexion.peek(&mut byte) {
+        Ok(0) => false,
+        // Ya ha mandado la petición siguiente: sigue ahí.
+        Ok(_) => true,
+        Err(err) => err.kind() == io::ErrorKind::WouldBlock,
+    };
+    conexion.set_nonblocking(false).is_ok() && abierta
 }
 
 enum Lectura {
@@ -1062,6 +1151,128 @@ mod tests {
         assert!(r.starts_with("HTTP/1.1 416"), "{r}");
         assert!(r.contains(&format!("content-range: bytes */{total}\r\n")));
         assert!(r.contains("content-length: 0\r\n"));
+    }
+
+    /// Un vídeo mayor que lo que cabe en los búferes del sistema, para que
+    /// el servidor tenga que esperar de verdad a que el cliente lea.
+    fn video_enorme() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("VID_0002.mp4");
+        let data: Vec<u8> = (0..48 << 20)
+            .map(|i: usize| b'a' + (i % 26) as u8)
+            .collect();
+        std::fs::write(&path, &data).unwrap();
+        (dir, path, data)
+    }
+
+    /// Pide `range` (o nada), lee un poco, se para más de `ESPERA_ESCRITURA`
+    /// y luego lee el resto: tiene que llegar todo.
+    fn pausa_y_sigue(range: &str, desde: usize) {
+        let (_dir, path, data) = video_enorme();
+        let s = servidor_de_archivo(path);
+        let mut c = TcpStream::connect(host(&s)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        c.write_all(
+            format!(
+                "GET /{}/video/1 HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n{range}\r\n",
+                clave(&s),
+                host(&s)
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let mut leido = vec![0u8; 1 << 20];
+        c.read_exact(&mut leido).unwrap();
+        // En pausa: el servidor se queda sin poder escribir varias veces
+        // seguidas, pero menos que `PAUSA_MAXIMA`.
+        std::thread::sleep(ESPERA_ESCRITURA * 5);
+        c.read_to_end(&mut leido).unwrap();
+        let cabecera = leido.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        assert_eq!(leido.len() - cabecera, data.len() - desde);
+        assert!(leido[cabecera..] == data[desde..]);
+    }
+
+    /// Con 200 y el vídeo entero (GStreamer sin `Range`), una pausa larga no
+    /// corta la conexión: antes se cortaba a los 60 s y el vídeo se quedaba
+    /// parado donde se acababan los datos.
+    #[test]
+    fn una_pausa_larga_no_corta_el_video_entero() {
+        pausa_y_sigue("", 0);
+    }
+
+    /// Lo mismo tras saltar en la barra (`bytes=N-`).
+    #[test]
+    fn una_pausa_larga_no_corta_un_rango_abierto() {
+        pausa_y_sigue("Range: bytes=1000-\r\n", 1000);
+    }
+
+    /// Una conexión con el servidor esperando y otra punta conectada.
+    fn par_en_espera() -> (TcpStream, TcpStream) {
+        let escucha = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let cliente = TcpStream::connect(escucha.local_addr().unwrap()).unwrap();
+        let (servidor, _) = escucha.accept().unwrap();
+        servidor.set_write_timeout(espera_escritura()).unwrap();
+        (servidor, cliente)
+    }
+
+    /// Si el cliente se va mientras está en pausa, la escritura falla en
+    /// cuanto lo nota y la conexión se libera.
+    #[test]
+    fn un_cliente_que_se_va_en_pausa_libera_la_conexion() {
+        let (servidor, cliente) = par_en_espera();
+        let hilo = std::thread::spawn(move || {
+            let inicio = Instant::now();
+            // Por trozos, como `io::copy`: en Windows un solo `send` enorme
+            // se acepta entero aunque nadie lea.
+            let mut escritor = Paciente::new(&servidor);
+            let trozo = [b'x'; 64 << 10];
+            let r = loop {
+                if let Err(err) = escritor.write_all(&trozo) {
+                    break Err::<(), _>(err);
+                }
+                if inicio.elapsed() > PAUSA_MAXIMA * 5 {
+                    break Ok(());
+                }
+            };
+            (r, inicio.elapsed())
+        });
+        std::thread::sleep(ESPERA_ESCRITURA * 2);
+        drop(cliente);
+        let (r, tardado) = hilo.join().unwrap();
+        assert!(r.is_err());
+        assert!(tardado < PAUSA_MAXIMA, "{tardado:?}");
+    }
+
+    /// Un cliente que sigue conectado pero no lee nunca no retiene la conexión
+    /// más de `PAUSA_MAXIMA`. En Windows no hay tope (ver `espera_escritura`).
+    #[cfg(not(windows))]
+    #[test]
+    fn una_pausa_eterna_acaba_cortandose() {
+        let (servidor, _cliente) = par_en_espera();
+        let inicio = Instant::now();
+        let r = Paciente::new(&servidor).write_all(&vec![b'x'; 64 << 20]);
+        assert!(r.is_err());
+        assert!(inicio.elapsed() >= PAUSA_MAXIMA, "{:?}", inicio.elapsed());
+        assert!(
+            inicio.elapsed() < PAUSA_MAXIMA * 3,
+            "{:?}",
+            inicio.elapsed()
+        );
+    }
+
+    #[test]
+    fn sigue_abierta_distingue_un_cierre() {
+        let (servidor, mut cliente) = par_en_espera();
+        assert!(sigue_abierta(&servidor));
+        cliente.write_all(b"GET").unwrap();
+        assert!(sigue_abierta(&servidor));
+        // Mirar no consume nada ni deja la conexión sin bloqueo.
+        let mut leido = [0u8; 3];
+        (&servidor).read_exact(&mut leido).unwrap();
+        assert_eq!(&leido, b"GET");
+        drop(cliente);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!sigue_abierta(&servidor));
     }
 
     #[test]
