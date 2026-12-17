@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { accionVideo, aplicarAccion, seguirTrasTerminar } from "./reproductor";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  accionVideo,
+  aplicarAccion,
+  seguirTrasTerminar,
+  vigilarAtascos,
+  type VideoVigilado,
+} from "./reproductor";
 
 describe("accionVideo", () => {
   it("reconoce las teclas del vídeo", () => {
@@ -109,5 +115,115 @@ describe("seguirTrasTerminar", () => {
     Object.assign(v, { paused: false });
     saltar(v, t);
     expect(v.plays).toBe(1);
+  });
+});
+
+describe("vigilarAtascos", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function reproduciendo(currentTime = 182): VideoVigilado {
+    return {
+      paused: false,
+      ended: false,
+      seeking: false,
+      currentTime,
+      readyState: 4,
+      networkState: 2,
+    };
+  }
+  function vigilar(v: () => VideoVigilado | null) {
+    const reabierto: number[] = [];
+    let rendido = 0;
+    const parar = vigilarAtascos(v, {
+      reabrir: (s) => reabierto.push(s),
+      rendirse: () => rendido++,
+    });
+    return { reabierto, rendido: () => rendido, parar };
+  }
+
+  it("atascado reproduciendo: reabre en el mismo punto", () => {
+    const v = reproduciendo(182.4);
+    const r = vigilar(() => v);
+    vi.advanceTimersByTime(3000);
+    expect(r.reabierto).toEqual([]);
+    vi.advanceTimersByTime(2000);
+    expect(r.reabierto).toEqual([182.4]);
+    r.parar();
+  });
+
+  it("en pausa o terminado: nada", () => {
+    const v = { ...reproduciendo(), paused: true };
+    const r = vigilar(() => v);
+    vi.advanceTimersByTime(20_000);
+    Object.assign(v, { paused: true, ended: true });
+    vi.advanceTimersByTime(20_000);
+    expect(r.reabierto).toEqual([]);
+    expect(r.rendido()).toBe(0);
+    r.parar();
+  });
+
+  it("avance lento pero avance: nada", () => {
+    const v = reproduciendo(10);
+    const r = vigilar(() => v);
+    for (let i = 0; i < 30; i++) {
+      v.currentTime += 0.05;
+      vi.advanceTimersByTime(1000);
+    }
+    expect(r.reabierto).toEqual([]);
+    r.parar();
+  });
+
+  it("sin elemento (cambiando de vídeo): nada", () => {
+    const r = vigilar(() => null);
+    vi.advanceTimersByTime(20_000);
+    expect(r.reabierto).toEqual([]);
+    r.parar();
+  });
+
+  it("dos reaperturas sin avanzar y se rinde; el salto al reabrir no cuenta como avance", () => {
+    let v = reproduciendo(182);
+    const r = vigilar(() => v);
+    vi.advanceTimersByTime(5000);
+    expect(r.reabierto).toEqual([182]);
+    // El `<video>` nuevo empieza en 0, salta a 182 y se vuelve a quedar parado.
+    v = { ...reproduciendo(0) };
+    vi.advanceTimersByTime(1000);
+    v.currentTime = 182;
+    vi.advanceTimersByTime(5000);
+    expect(r.reabierto).toEqual([182, 182]);
+    v = reproduciendo(182);
+    vi.advanceTimersByTime(5000);
+    expect(r.rendido()).toBe(1);
+    vi.advanceTimersByTime(20_000);
+    expect(r.reabierto).toHaveLength(2);
+    expect(r.rendido()).toBe(1);
+  });
+
+  it("si tras reabrir avanza, vuelve a tener sus reintentos", () => {
+    let v = reproduciendo(182);
+    const r = vigilar(() => v);
+    vi.advanceTimersByTime(5000);
+    v = reproduciendo(182);
+    vi.advanceTimersByTime(1000);
+    for (let i = 0; i < 5; i++) {
+      v.currentTime += 1;
+      vi.advanceTimersByTime(1000);
+    }
+    // Más tarde, dos atascos más: se reabre en los dos, sin rendirse.
+    vi.advanceTimersByTime(5000);
+    v = reproduciendo(v.currentTime);
+    vi.advanceTimersByTime(5000);
+    expect(r.reabierto).toHaveLength(3);
+    expect(r.rendido()).toBe(0);
+    r.parar();
+  });
+
+  it("parar quita el reloj", () => {
+    const v = reproduciendo();
+    const r = vigilar(() => v);
+    r.parar();
+    vi.advanceTimersByTime(20_000);
+    expect(r.reabierto).toEqual([]);
   });
 });
