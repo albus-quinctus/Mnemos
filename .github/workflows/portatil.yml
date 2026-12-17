@@ -101,7 +101,11 @@ jobs:
           # Sin libva del sistema, con la de respaldo, libav tiene que cargar.
           LD_LIBRARY_PATH=squashfs-root/usr/lib/libva-respaldo \
             ldd squashfs-root/usr/lib/gstreamer-1.0/libgstlibav.so | tee ldd.txt
-          ! grep -q 'not found' ldd.txt
+          # «! grep» no aborta con bash -e: hay que salir a mano.
+          if grep -q 'not found' ldd.txt; then
+            echo "libgstlibav.so no encuentra alguna biblioteca con la libva de respaldo"
+            exit 1
+          fi
           du -sh squashfs-root
           rm -rf squashfs-root
       - uses: actions/upload-artifact@v4
@@ -125,7 +129,9 @@ jobs:
           [ "$GITHUB_REF_TYPE" = tag ] || version="dev-${GITHUB_SHA::7}"
           mkdir disco
           for t in artefactos/*/*.tar; do tar -xf "$t" -C disco; done
-          cp empaquetado/LEEME.txt empaquetado/mnemos-portatil.json empaquetado/MNEMOS.sh disco/
+          cp empaquetado/LEEME.txt empaquetado/mnemos-portatil.json empaquetado/MNEMOS.sh \
+            empaquetado/AVISOS.txt disco/
+          cp LICENSE disco/LICENSE.txt
           chmod +x disco/MNEMOS.sh
           ls -la disco
           (cd disco && zip -r -y "../MNEMOS-portatil-$version.zip" .)

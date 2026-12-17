@@ -1,0 +1,57 @@
+MNEMOS · avisos de licencias de terceros
+=======================================
+
+MNEMOS es software libre con licencia GPL-3.0-or-later (texto completo en el
+archivo LICENSE de esta misma carpeta). Código fuente:
+https://github.com/albus-quinctus/Mnemos
+
+Además de su propio código, la versión portátil lleva dentro componentes y
+datos de otros proyectos, cada uno con su licencia:
+
+
+GStreamer (solo en MNEMOS-linux.AppImage)
+-----------------------------------------
+Reproduce los vídeos en Linux. Van dentro la biblioteca y los complementos
+base, good, bad y libav de Ubuntu 24.04.
+Licencia: GNU LGPL 2.1 o posterior (algunos complementos, LGPL o GPL).
+https://gstreamer.freedesktop.org/
+
+
+FFmpeg (solo en MNEMOS-linux.AppImage)
+--------------------------------------
+Lo usa el complemento libav de GStreamer para decodificar H.264, HEVC y otros
+formatos de vídeo. Son las bibliotecas libavcodec, libavformat, libavutil y
+afines de Ubuntu 24.04.
+Licencia: GNU LGPL 2.1 o posterior (según la compilación, partes con GNU GPL 2
+o posterior).
+https://ffmpeg.org/
+
+
+WebKitGTK (solo en MNEMOS-linux.AppImage)
+-----------------------------------------
+Motor web que dibuja la interfaz de MNEMOS en Linux (webkit2gtk 4.1 de
+Ubuntu 24.04).
+Licencia: GNU LGPL 2.1 o posterior, y partes con licencia BSD.
+https://webkitgtk.org/
+
+Las bibliotecas de GStreamer, FFmpeg y WebKitGTK son las de los paquetes de
+Ubuntu 24.04 sin cambios. Su código fuente está en
+https://packages.ubuntu.com/ y se obtiene con "apt-get source <paquete>"
+(gstreamer1.0, gst-plugins-base1.0, gst-plugins-good1.0, gst-plugins-bad1.0,
+gst-libav1.0, ffmpeg, webkit2gtk). Puedes sustituirlas por otras versiones
+compatibles extrayendo la AppImage con --appimage-extract.
+
+
+GeoNames (todas las versiones)
+------------------------------
+Los nombres de ciudades y regiones que MNEMOS asigna a las fotos con
+coordenadas proceden de GeoNames (https://www.geonames.org/), ciudades con más
+de 1000 habitantes, a través de los paquetes npm all-the-cities y
+cities.json. Se han quitado barrios y lugares abandonados y se han redondeado
+coordenadas y habitantes.
+Licencia: Creative Commons Atribución 4.0 Internacional (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+
+
+Más detalles (incluidos otros datos y bibliotecas): docs/terceros.md en el
+repositorio.
