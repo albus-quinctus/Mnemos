@@ -1,5 +1,7 @@
 // Reproductor de vídeo del visor (spec 019): volumen y silencio que se
-// recuerdan durante la sesión, y teclas propias.
+// recuerdan durante la sesión, teclas propias y vigilante de atascos.
+
+import { invoke } from "@tauri-apps/api/core";
 
 export const sonido = { volumen: 1, silencio: false };
 
@@ -76,4 +78,84 @@ export function seguirTrasTerminar() {
       }
     },
   };
+}
+
+/** Lo que mira el vigilante de un `<video>`. */
+export type VideoVigilado = Pick<
+  HTMLVideoElement,
+  "paused" | "ended" | "seeking" | "currentTime" | "readyState" | "networkState"
+>;
+
+export const VIGILANTE = {
+  /** Cada cuánto se mira el vídeo. */
+  cadaMs: 1000,
+  /** Tiempo parado reproduciendo que cuenta como atasco. */
+  atascoMs: 4000,
+  /** Reaperturas seguidas sin que avance antes de rendirse. */
+  reintentos: 2,
+};
+
+/**
+ * Vigila que un vídeo que se está reproduciendo avance.
+ *
+ * Con el GStreamer antiguo de la AppImage, un vídeo grande puede quedarse
+ * parado tras un salto: sigue «reproduciendo», el tiempo no avanza y ni la
+ * pausa ni otro salto lo sacan; cerrarlo y abrirlo sí. Si `currentTime` no
+ * cambia en `atascoMs` mientras no está en pausa ni terminado, se llama a
+ * `reabrir` con el punto en el que estaba. Tras `reintentos` reaperturas sin
+ * que el vídeo avance, se llama a `rendirse` y se deja de vigilar.
+ *
+ * `video` da el elemento de ahora (cambia al reabrir), o `null`. Devuelve la
+ * función que para el vigilante.
+ */
+export function vigilarAtascos(
+  video: () => VideoVigilado | null,
+  avisos: {
+    reabrir: (segundos: number, estado: string) => void;
+    rendirse: (estado: string) => void;
+  },
+  opciones = VIGILANTE,
+): () => void {
+  let ultimo = -1;
+  let parado = 0;
+  let seguidos = 0;
+  const reloj = setInterval(() => {
+    const v = video();
+    if (!v || v.paused || v.ended) {
+      ultimo = -1;
+      parado = 0;
+      return;
+    }
+    if (v.currentTime !== ultimo) {
+      // Se mueve. Solo cuenta como avance el paso normal de la reproducción,
+      // no un salto (al reabrir, el vídeo salta al punto en que estaba).
+      const paso = v.currentTime - ultimo;
+      if (ultimo >= 0 && !v.seeking && paso > 0 && paso <= (2 * opciones.cadaMs) / 1000) {
+        seguidos = 0;
+      }
+      ultimo = v.currentTime;
+      parado = 0;
+      return;
+    }
+    parado += opciones.cadaMs;
+    if (parado < opciones.atascoMs) return;
+    const estado =
+      `en ${v.currentTime.toFixed(2)} s, readyState ${v.readyState}, ` +
+      `networkState ${v.networkState}${v.seeking ? ", buscando" : ""}`;
+    ultimo = -1;
+    parado = 0;
+    if (seguidos >= opciones.reintentos) {
+      clearInterval(reloj);
+      avisos.rendirse(estado);
+      return;
+    }
+    seguidos++;
+    avisos.reabrir(v.currentTime, estado);
+  }, opciones.cadaMs);
+  return () => clearInterval(reloj);
+}
+
+/** Escribe en el registro de errores con `MNEMOS_REGISTRO_VIDEO`; si no, nada. */
+export function registrarVideo(id: number, mensaje: string) {
+  invoke("registro_video_visor", { id, mensaje }).catch(() => {});
 }

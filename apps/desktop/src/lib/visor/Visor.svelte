@@ -72,7 +72,14 @@
     lineaMovimiento,
   } from "#lib/movimiento/movimiento.svelte.ts";
   import { describirErrorVideo } from "#lib/miniaturas-video/generador.ts";
-  import { accionVideo, aplicarAccion, seguirTrasTerminar, sonido } from "./reproductor";
+  import {
+    accionVideo,
+    aplicarAccion,
+    registrarVideo,
+    seguirTrasTerminar,
+    sonido,
+    vigilarAtascos,
+  } from "./reproductor";
   import {
     archivarFoto,
     enviarFotoAPapelera,
@@ -299,6 +306,33 @@
     noReproducible = false;
     errorVideo = "";
   });
+
+  // Vigilante de atascos: si el vídeo se queda parado reproduciendo, se
+  // vuelve a crear el `<video>` (como cerrar y abrir) en el mismo punto.
+  let reaperturas = $state(0);
+  let reanudarEn: number | null = null;
+  $effect(() => {
+    const id = idVideo;
+    if (id === undefined || !esVideo || noReproducible) return;
+    return vigilarAtascos(() => reproductor, {
+      reabrir(segundos, estado) {
+        registrarVideo(id, `atascado ${estado}; se reabre en ${segundos.toFixed(2)} s`);
+        reanudarEn = segundos;
+        reaperturas++;
+      },
+      rendirse(estado) {
+        registrarVideo(id, `sigue atascado ${estado}; se deja de intentar`);
+        errorVideo = "Se ha quedado parado y no se ha podido reanudar.";
+        noReproducible = true;
+      },
+    });
+  });
+
+  function alTenerDatosVideo(video: HTMLVideoElement) {
+    if (reanudarEn === null) return;
+    video.currentTime = reanudarEn;
+    reanudarEn = null;
+  }
 
   function alFallarVideo() {
     errorVideo = describirErrorVideo(reproductor?.error ?? null);
@@ -1312,24 +1346,27 @@
         {#if esVideo && !noReproducible}
           <!-- Controles nativos del motor web; se para solo al cambiar de
                elemento porque el `{#key}` lo vuelve a crear. -->
-          <!-- svelte-ignore a11y_media_has_caption -->
-          <video
-            class="video"
-            bind:this={reproductor}
-            src={videoUrl(foto.id)}
-            poster={miniaturaUrl(foto.id)}
-            controls
-            autoplay
-            playsinline
-            preload="auto"
-            onloadstart={(e) => alCargarVideo(e.currentTarget)}
-            onvolumechange={(e) => alCambiarVolumen(e.currentTarget)}
-            onplay={() => trasFin.alReproducir()}
-            onpause={(e) => trasFin.alPausar(e.currentTarget)}
-            onended={() => trasFin.alTerminar()}
-            onseeked={(e) => trasFin.alSaltar(e.currentTarget)}
-            onerror={alFallarVideo}
-          ></video>
+          {#key reaperturas}
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video
+              class="video"
+              bind:this={reproductor}
+              src={videoUrl(foto.id)}
+              poster={miniaturaUrl(foto.id)}
+              controls
+              autoplay
+              playsinline
+              preload="auto"
+              onloadstart={(e) => alCargarVideo(e.currentTarget)}
+              onvolumechange={(e) => alCambiarVolumen(e.currentTarget)}
+              onplay={() => trasFin.alReproducir()}
+              onpause={(e) => trasFin.alPausar(e.currentTarget)}
+              onended={() => trasFin.alTerminar()}
+              onseeked={(e) => trasFin.alSaltar(e.currentTarget)}
+              onloadedmetadata={(e) => alTenerDatosVideo(e.currentTarget)}
+              onerror={alFallarVideo}
+            ></video>
+          {/key}
         {:else if esVideo}
           <img class="miniatura apagada" src={miniaturaUrl(foto.id)} alt="" draggable="false" />
           <div class="no-reproducible" role="status">

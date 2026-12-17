@@ -320,6 +320,15 @@ fn guardar_miniatura_video(
     Ok(())
 }
 
+/// El visor ha visto un vídeo atascado y lo ha reabierto, o se ha rendido.
+/// Solo se escribe con `MNEMOS_REGISTRO_VIDEO`.
+#[tauri::command]
+fn registro_video_visor(id: i64, mensaje: String) {
+    if registro_video() {
+        eprintln!("MNEMOS vídeo {id}: {mensaje}");
+    }
+}
+
 /// La interfaz no ha podido sacar la miniatura de un vídeo (códec que este
 /// equipo no entiende, archivo dañado…). Solo avisa a la cuadrícula: no se
 /// anota, y se vuelve a intentar en la siguiente sesión.
@@ -979,6 +988,7 @@ pub fn run() {
             miniaturas_video_pendientes,
             guardar_miniatura_video,
             miniatura_video_fallida,
+            registro_video_visor,
             videos::datos_video,
             videos::abrir_con_otra_aplicacion,
             movimiento::separar_movimiento,
