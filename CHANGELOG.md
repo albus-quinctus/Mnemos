@@ -92,6 +92,12 @@ sin cuentas.
 - Un vídeo en pausa varios minutos ya no se corta (#293), y al saltar en un
   vídeo terminado sigue reproduciendo solo; si se había pausado a mano, se
   queda en pausa (#295).
+- **Vídeos grandes que se quedaban parados tras saltar en Linux.** El
+  reproductor de Ubuntu 22.04 que llevaba la AppImage (GStreamer 1.20) dejaba
+  el vídeo sin datos tras un salto. La AppImage se monta ahora en Ubuntu 24.04
+  (GStreamer 1.24, WebKitGTK 2.52): 24 de 24 saltos bien en un vídeo de
+  2,3 GB. Además, el visor reabre solo en el mismo punto un vídeo que se queda
+  parado más de 4 s (#299, #300).
 - El visor enseña la edición al volver a abrir la foto en la misma sesión
   (#285).
 - Detalles de la interfaz: miniatura de la tira tras editar, filtro de fechas
@@ -134,10 +140,13 @@ sin cuentas.
   prueba (nunca con tu biblioteca real) y cuéntanos qué pasa.
 - **Linux** se ha probado a mano en un ThinkPad T480 (Debian Trixie + Sway,
   WebKitGTK 2.54) con el disco externo del dueño (exFAT). Lo probado está en
-  `docs/guias/lista-de-pruebas.md`. Falta: abrir la AppImage del CI de esta
-  misma versión desde el zip, el acceso directo en el menú de aplicaciones
-  (012), Live Photos de un móvil real (025 solo se probó con una pareja hecha a
-  mano) y el botón de diapositivas de un recuerdo.
+  `docs/guias/lista-de-pruebas.md`, también la AppImage del CI, el acceso
+  directo en el menú de aplicaciones (012) y las diapositivas de un recuerdo.
+  Falta: Live Photos de un móvil real (025 solo se probó con una pareja hecha
+  a mano).
+- **La AppImage de Linux necesita glibc 2.39 o posterior** (Ubuntu 24.04,
+  Debian 13, Fedora 40 o más nuevos): no arranca en Ubuntu 22.04, Debian 12
+  ni Linux Mint 21. Si la necesitas en uno de esos, cuéntanoslo.
 - **Criterio de salida de la 0.1 (F1):** medido con una réplica de 10 000
   fotos reales (1 363 originales del dueño copiadas en 8 vueltas, 11 GB) en el
   HDD externo:
@@ -156,8 +165,6 @@ sin cuentas.
   las 10 000 tardó 5 min 26 s y sus miniaturas 19 min 24 s, sin fallos. Los
   fps no se pudieron medir (`WEBKIT_SHOW_FPS` no pinta nada en ese
   WebKitGTK).
-- Un vídeo muy grande (2,3 GB) en el HDD tarda a veces unos 10 s en arrancar
-  tras saltar a otro punto (4 de 12 intentos); parece la espera del disco.
 - HEIC y AVIF aplazados (decisión 004): no tienen miniatura.
 - Los RAW solo muestran su vista previa incrustada; no hay revelado.
 - Los vídeos usan lo que reproduzca el sistema (GStreamer dentro de la AppImage

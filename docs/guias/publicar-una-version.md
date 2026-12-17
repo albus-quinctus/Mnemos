@@ -150,7 +150,7 @@ El nombre tiene que empezar por `v`: es lo que dispara el flujo (el filtro es
 `.github/workflows/portatil.yml` se ejecuta al subir una etiqueta `v*`:
 
 1. **compilar**, en paralelo en los tres sistemas, con `pnpm tauri build`:
-   - Linux (Ubuntu 22.04): `MNEMOS-linux.AppImage`, con GStreamer dentro, y
+   - Linux (Ubuntu 24.04; necesita glibc 2.39 o posterior): `MNEMOS-linux.AppImage`, con GStreamer dentro, y
      comprueba que la AppImage lleva los complementos de vídeo (spec 019).
    - Windows: `MNEMOS.exe` (sin instalador).
    - macOS: `MNEMOS.app` universal (Intel y Apple Silicon).
