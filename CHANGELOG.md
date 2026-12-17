@@ -140,14 +140,22 @@ sin cuentas.
   mano) y el botón de diapositivas de un recuerdo.
 - **Criterio de salida de la 0.1 (F1):** medido con una réplica de 10 000
   fotos reales (1 363 originales del dueño copiadas en 8 vueltas, 11 GB) en el
-  HDD externo, con caché templada: abrir la biblioteca 138 ms, primera
-  cuadrícula pintada 384 ms, visor 75 ms la primera foto y 6 ms las
-  siguientes, buscar entre las 10 000 en menos de 0,3 s, Explorar en menos de
-  0,5 s y memoria estable (230–250 MB la app más 400–620 MB el motor web).
-  Desplazarse a ritmo normal va sin trabas; muy rápido deja celdas vacías un
-  momento. Indexar las 10 000 tardó 5 min 26 s y sus miniaturas 19 min 24 s,
-  sin fallos. Los fps no se pudieron medir (`WEBKIT_SHOW_FPS` no pinta nada en
-  ese WebKitGTK). La medida en frío (disco recién enchufado) está pendiente.
+  HDD externo:
+
+  | Medida | En frío (disco recién enchufado) | Con caché templada |
+  |---|---|---|
+  | Abrir la biblioteca | 3 866 ms | 138 ms |
+  | Primera página de la cuadrícula | 10 ms | 14 ms |
+  | Primera cuadrícula pintada, desde la apertura | 1 727 ms | 384 ms |
+  | Visor, primera foto (6,2–6,6 MB) | 296 ms | 75 ms (6 ms las siguientes) |
+  | Buscar entre las 10 000 y Explorar | < 0,5 s | < 0,3 s y < 0,5 s |
+  | Memoria (app + motor web) | 240 + 430 MB | 230–250 + 400–620 MB, estable |
+
+  Desplazarse a ritmo normal va sin trabas (en frío, 2 de 15 capturas con
+  huecos aún por llenar); muy rápido deja celdas vacías un momento. Indexar
+  las 10 000 tardó 5 min 26 s y sus miniaturas 19 min 24 s, sin fallos. Los
+  fps no se pudieron medir (`WEBKIT_SHOW_FPS` no pinta nada en ese
+  WebKitGTK).
 - Un vídeo muy grande (2,3 GB) en el HDD tarda a veces unos 10 s en arrancar
   tras saltar a otro punto (4 de 12 intentos); parece la espera del disco.
 - HEIC y AVIF aplazados (decisión 004): no tienen miniatura.
