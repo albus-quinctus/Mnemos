@@ -104,7 +104,7 @@ mod vista_previa {
     }
 
     #[test]
-    fn no_escribe_dentro_de_una_biblioteca() {
+    fn no_escribe_en_originales_ni_en_mnemos() {
         let dir = tempfile::tempdir().unwrap();
         let lib = dir.path().join("Biblioteca");
         Library::create(&lib).unwrap();
@@ -112,13 +112,16 @@ mod vista_previa {
         std::fs::write(&raw, dng(1, &jpeg(16, 16))).unwrap();
 
         for destino in [
-            lib.join("vista.jpg"),
             lib.join("Originales").join("vista.jpg"),
             lib.join(".mnemos").join("vista.jpg"),
         ] {
             let r = mnemos(&[&raw, &destino]);
             assert!(!r.status.success(), "{}", destino.display());
-            assert!(err(&r).contains("dentro de la biblioteca"), "{}", err(&r));
+            assert!(
+                err(&r).contains("dentro de Originales o .mnemos"),
+                "{}",
+                err(&r)
+            );
             assert!(!destino.exists(), "{}", destino.display());
         }
 
@@ -129,8 +132,41 @@ mod vista_previa {
         let salida = lib.join("Originales").join("nueva").join("sub");
         let r = mnemos(&[&raws, &salida]);
         assert!(!r.status.success());
-        assert!(err(&r).contains("dentro de la biblioteca"), "{}", err(&r));
+        assert!(
+            err(&r).contains("dentro de Originales o .mnemos"),
+            "{}",
+            err(&r)
+        );
         assert!(!lib.join("Originales").join("nueva").exists());
+
+        // Ni dando la vuelta con `..` por una carpeta que aún no existe.
+        let salida = lib.join("Nueva").join("..").join("Originales").join("x");
+        let r = mnemos(&[&raws, &salida]);
+        assert!(!r.status.success());
+        assert!(!lib.join("Nueva").exists());
+        assert!(!lib.join("Originales").join("x").exists());
+    }
+
+    #[test]
+    fn escribe_en_la_carpeta_de_la_biblioteca_fuera_de_originales() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("Biblioteca");
+        Library::create(&lib).unwrap();
+        let raw = dir.path().join("foto.cr2");
+        std::fs::write(&raw, dng(1, &jpeg(16, 16))).unwrap();
+
+        let destino = lib.join("vista.jpg");
+        let r = mnemos(&[&raw, &destino]);
+        assert!(r.status.success(), "{}", err(&r));
+        assert!(destino.is_file());
+
+        let raws = dir.path().join("raws");
+        std::fs::create_dir(&raws).unwrap();
+        std::fs::write(raws.join("a.arw"), dng(1, &jpeg(16, 16))).unwrap();
+        let salida = lib.join("Exportadas").join("RAW");
+        let r = mnemos(&[&raws, &salida]);
+        assert!(r.status.success(), "{}", err(&r));
+        assert!(salida.join("a.arw.jpg").is_file());
     }
 
     #[cfg(unix)]
@@ -146,7 +182,11 @@ mod vista_previa {
 
         let r = mnemos(&[&raw, &enlace.join("vista.jpg")]);
         assert!(!r.status.success());
-        assert!(err(&r).contains("dentro de la biblioteca"), "{}", err(&r));
+        assert!(
+            err(&r).contains("dentro de Originales o .mnemos"),
+            "{}",
+            err(&r)
+        );
         assert!(!lib.join("Originales").join("vista.jpg").exists());
     }
 

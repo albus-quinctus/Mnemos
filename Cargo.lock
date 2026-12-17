@@ -2079,6 +2079,7 @@ dependencies = [
  "kamadak-exif",
  "mnemos-imaging",
  "rusqlite",
+ "same-file",
  "serde",
  "serde_json",
  "tempfile",

@@ -51,8 +51,13 @@ de su barra de selección usando el mismo núcleo.
   `Originales/`. Sin migración.
 
 ## Casos límite
-- **Destino dentro de la biblioteca:** se rechaza («Elige una carpeta fuera de
-  la biblioteca»): la copia aparecería como una foto nueva al indexar.
+- **Destino dentro de `Originales/` o `.mnemos/`:** se rechaza («elige una
+  carpeta fuera de Originales y .mnemos»): en `Originales/` la copia aparecería
+  como una foto nueva al indexar, y `.mnemos/` es de la aplicación. El resto
+  de la carpeta de la biblioteca sí vale (decisión del 16 dic 2026: con la
+  biblioteca en la raíz del disco, exportar a `Exportadas/` en el mismo disco).
+  Se mira la ruta real (sin `..` ni enlaces) y la carpeta por identidad, no
+  por nombre, para que `originales/` en exFAT no se cuele.
 - **Original que falta en el disco:** «El archivo no está en el disco».
 - **Formato que aún no se puede decodificar** (HEIC, AVIF, RAW sin vista
   previa) en tamaño reducido: «Esta foto solo se puede exportar en tamaño

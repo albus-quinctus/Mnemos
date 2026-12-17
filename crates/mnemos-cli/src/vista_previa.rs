@@ -9,7 +9,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::mostrar;
@@ -80,6 +80,17 @@ fn carpeta(dir: &Path, salida: &Path) -> Result<bool, String> {
         .find(|a| a.exists())
         .unwrap_or(Path::new("."));
     fuera_de_biblioteca(existente)?;
+    // Lo que falta por crear no puede volver atrás con `..`: `Nueva/../Originales`
+    // pasaría la comprobación (`Nueva` aún no existe) y acabaría en `Originales/`.
+    if salida
+        .strip_prefix(existente)
+        .is_ok_and(|resto| resto.components().any(|c| c == Component::ParentDir))
+    {
+        return Err(format!(
+            "no se puede crear la carpeta {}: la parte que aún no existe no puede llevar «..»",
+            salida.display()
+        ));
+    }
     fs::create_dir_all(salida)
         .map_err(|e| format!("no se puede crear la carpeta {}: {e}", salida.display()))?;
 
@@ -180,18 +191,16 @@ fn escribir_nuevo(destino: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Falla si `dir` (que debe existir) es una biblioteca de MNEMOS o está
-/// dentro de una: alguna carpeta de las que la contienen tiene
-/// `.mnemos/mnemos.db`. Se comprueba la ruta real, sin enlaces simbólicos.
+/// Falla si `dir` (que debe existir) está dentro de `Originales/` o `.mnemos/`
+/// de una biblioteca de MNEMOS. El resto de la carpeta de la biblioteca se
+/// puede usar. Se comprueba la ruta real, sin `..` ni enlaces simbólicos.
 fn fuera_de_biblioteca(dir: &Path) -> Result<(), String> {
-    let real = fs::canonicalize(dir)
-        .map_err(|e| format!("no se puede usar la carpeta {}: {e}", dir.display()))?;
-    match real
-        .ancestors()
-        .find(|a| a.join(".mnemos").join("mnemos.db").is_file())
+    match mnemos_core::export::managed_library_of(dir)
+        .map_err(|e| format!("no se puede usar la carpeta {}: {e}", dir.display()))?
     {
         Some(biblioteca) => Err(format!(
-            "no se puede guardar en {}: está dentro de la biblioteca {}; elige una carpeta fuera",
+            "no se puede guardar en {}: está dentro de Originales o .mnemos de la biblioteca {}; \
+             elige una carpeta fuera de Originales y .mnemos",
             dir.display(),
             biblioteca.display()
         )),
