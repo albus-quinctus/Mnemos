@@ -1,6 +1,6 @@
 # 030 · Registro de tiempos
 
-- Estado: en curso (falta medir en un equipo real)
+- Estado: hecha (medida en un equipo real el 17 dic con 10 000 fotos: ver `docs/rendimiento.md`)
 - Fase: F4
 
 ## Qué y por qué
@@ -84,7 +84,8 @@ parte.
 - [x] «Cola vacía» solo se escribe sin trabajos en cola ni en curso (prueba
       de `unfinished` en `mnemos-core` y de la vigilancia en Tauri).
 - [x] Nada se escribe en la biblioteca, en otro archivo ni en la red.
-- [ ] Medido en un equipo real siguiendo `docs/guias/medir-en-el-equipo-real.md`.
+- [x] Medido en un equipo real siguiendo `docs/guias/medir-en-el-equipo-real.md`
+      (17 dic, ThinkPad T480 con disco duro USB y 10 000 fotos).
 - [x] Los originales no se modifican: el registro solo lee la base.
 
 ## Fuera de alcance
