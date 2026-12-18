@@ -3,6 +3,8 @@ import {
   buscarFotogramaConImagen,
   crearGenerador,
   describirErrorVideo,
+  esFotogramaVacio,
+  esLiso,
   esTodoNegro,
   medidasMiniatura,
   momentoFotograma,
@@ -127,6 +129,68 @@ describe("esTodoNegro", () => {
   });
 });
 
+/** Dibujo RGBA de `ancho`×`alto` con el color que dé `color(x, y)`. */
+function dibujo(
+  ancho: number,
+  alto: number,
+  color: (x: number, y: number) => [number, number, number],
+): Uint8ClampedArray {
+  const rgba = new Uint8ClampedArray(ancho * alto * 4);
+  for (let y = 0; y < alto; y++)
+    for (let x = 0; x < ancho; x++) {
+      const i = (y * ancho + x) * 4;
+      rgba.set([...color(x, y), 255], i);
+    }
+  return rgba;
+}
+
+/** Números pseudoaleatorios repetibles, para el ruido de las pruebas. */
+function aleatorio(semilla: number): () => number {
+  return () => {
+    semilla = (semilla * 1103515245 + 12345) % 2147483648;
+    return semilla / 2147483648;
+  };
+}
+
+describe("esFotogramaVacio", () => {
+  it("verde liso (un fotograma NV12 lleno de ceros) cuenta como vacío", () => {
+    const verde = dibujo(64, 36, () => [0, 135, 0]);
+    expect(esTodoNegro(verde)).toBe(false);
+    expect(esLiso(verde)).toBe(true);
+    expect(esFotogramaVacio(verde)).toBe(true);
+  });
+  it("gris liso, con o sin un poco de variación, cuenta como vacío", () => {
+    expect(esFotogramaVacio(dibujo(64, 36, () => [128, 128, 128]))).toBe(true);
+    const azar = aleatorio(1);
+    const casi = dibujo(64, 36, () => {
+      const v = 126 + Math.floor(azar() * 5);
+      return [v, v, v];
+    });
+    expect(esFotogramaVacio(casi)).toBe(true);
+  });
+  it("negro o sin pintar cuenta como vacío", () => {
+    expect(esFotogramaVacio(dibujo(64, 36, () => [0, 0, 0]))).toBe(true);
+    expect(esFotogramaVacio(new Uint8ClampedArray(64 * 36 * 4))).toBe(true);
+    expect(esFotogramaVacio([])).toBe(true);
+  });
+  it("un fotograma con imagen no", () => {
+    const degradado = dibujo(64, 36, (x) => [x * 4, 80, 255 - x * 4]);
+    expect(esFotogramaVacio(degradado)).toBe(false);
+    const mitades = dibujo(64, 36, (x) =>
+      x < 32 ? [30, 90, 200] : [200, 180, 40],
+    );
+    expect(esFotogramaVacio(mitades)).toBe(false);
+  });
+  it("un fotograma oscuro con ruido de compresión no", () => {
+    const azar = aleatorio(7);
+    const oscuro = dibujo(64, 36, () => {
+      const v = 10 + Math.floor(azar() * 30);
+      return [v, v + 2, v + 4];
+    });
+    expect(esFotogramaVacio(oscuro)).toBe(false);
+  });
+});
+
 describe("momentosFotograma", () => {
   it("prueba el habitual, el 25 % y la mitad, sin repetir", () => {
     expect(momentosFotograma(20)).toEqual([1, 5, 10]);
@@ -189,8 +253,28 @@ describe("buscarFotogramaConImagen", () => {
   it("todo negro es un fallo, no una miniatura", async () => {
     const v = video(Infinity);
     await expect(buscarFotogramaConImagen([1, 2.5], v.f)).rejects.toThrow(
-      "el fotograma sale negro (probados 1.0, 2.5 s y reproduciendo)",
+      "el fotograma sale negro o vacío (probados 1.0, 2.5 s y reproduciendo)",
     );
+  });
+
+  it("un primer dibujo liso se reintenta como uno negro", async () => {
+    const verde = dibujo(16, 9, () => [0, 135, 0]);
+    const imagen = dibujo(16, 9, (x) => [x * 15, 100, 200 - x * 10]);
+    const dibujos = [verde, imagen];
+    const pasos: string[] = [];
+    let lienzo = verde;
+    await buscarFotogramaConImagen([1, 5], {
+      ir: async (s) => void pasos.push(`ir ${s}`),
+      esperarImagen: async () => void pasos.push("esperar"),
+      reproducirUnMomento: async () => void pasos.push("reproducir"),
+      pintar: () => {
+        pasos.push("pintar");
+        lienzo = dibujos.shift() ?? imagen;
+        return !esFotogramaVacio(lienzo);
+      },
+    });
+    expect(pasos).toEqual(["ir 1", "pintar", "esperar", "pintar"]);
+    expect(lienzo).toBe(imagen);
   });
 });
 

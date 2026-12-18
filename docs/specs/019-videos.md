@@ -128,6 +128,13 @@ para H.264 ni HEVC. Tres caminos:
   tiene `libva`. Sin `libva` en el sistema usa la de respaldo y decodifica por
   software como antes. `MNEMOS_SIN_ACELERACION_VIDEO=1` lo desactiva si el
   driver de un equipo falla.
+  Con la aceleración se fija también `WEBKIT_GST_DISABLE_GL_SINK=1` (salvo
+  que el usuario ya la haya fijado): con el sumidero GL los fotogramas llegan
+  como DMA-BUF y el lienzo de la miniatura salía con ruido gris; sin él siguen
+  por hardware, en memoria normal (18 dic, probado en el T480). Además, un
+  fotograma negro o liso (todo casi del mismo color, como el verde de un NV12
+  a ceros que aún no está listo) no se guarda como miniatura: se reintenta en
+  otros momentos y, si sigue igual, en la siguiente sesión.
 
 ## Casos límite
 - Disco desconectado a mitad de reproducción: el visor enseña «El archivo no

@@ -55,6 +55,12 @@
 //! Si el usuario ya ha fijado el rango de algún decodificador VA en
 //! `GST_PLUGIN_FEATURE_RANK`, no se toca esa variable.
 //!
+//! Con la decodificación por hardware se fija también
+//! `WEBKIT_GST_DISABLE_GL_SINK=1`: con el sumidero GL de WebKitGTK los
+//! fotogramas llegan como DMA-BUF y el lienzo de las miniaturas sale con ruido
+//! gris. Sin él siguen por hardware, en memoria normal. Si el usuario ya ha
+//! fijado la variable, se respeta.
+//!
 //! Todo se hace en una sola nueva ejecución. Fuera de la AppImage no se hace
 //! nada.
 
@@ -87,6 +93,8 @@ const GST_REUTILIZAR: &str = "GST_REGISTRY_REUSE_PLUGIN_SCANNER";
 const GST_RANGOS: &str = "GST_PLUGIN_FEATURE_RANK";
 const SIN_ACELERACION: &str = "MNEMOS_SIN_ACELERACION_VIDEO";
 const LIBRERIAS: &str = "LD_LIBRARY_PATH";
+/// Variable de WebKitGTK para no usar el sumidero GL de GStreamer.
+const SIN_SUMIDERO_GL: &str = "WEBKIT_GST_DISABLE_GL_SINK";
 
 /// Decodificadores VA-API de GStreamer que se suben a rango `MAX`. Los que no
 /// existan en el equipo (según su GPU) se ignoran.
@@ -381,8 +389,9 @@ fn fija_rango_va(lista: &OsStr) -> bool {
 ///
 /// `respaldo` es la carpeta con la `libva` de la AppImage, si existe, y
 /// `libva_del_sistema`, si el sistema tiene la suya. Tras relanzar ya no
-/// devuelve ninguna variable: `LD_LIBRARY_PATH` lleva el respaldo o
-/// `GST_PLUGIN_FEATURE_RANK` los decodificadores VA.
+/// devuelve ninguna variable: `LD_LIBRARY_PATH` lleva el respaldo, o
+/// `GST_PLUGIN_FEATURE_RANK` los decodificadores VA y
+/// `WEBKIT_GST_DISABLE_GL_SINK` está fijada.
 fn variables_aceleracion(
     var: impl Fn(&str) -> Option<OsString>,
     respaldo: Option<&Path>,
@@ -425,6 +434,10 @@ fn variables_aceleracion(
             lista.push(actual);
         }
         variables.push((GST_RANGOS, lista));
+    }
+    // Con DMA-BUF el lienzo de las miniaturas de vídeo sale con ruido.
+    if definida(SIN_SUMIDERO_GL).is_none() {
+        variables.push((SIN_SUMIDERO_GL, OsString::from("1")));
     }
     (variables, true)
 }
@@ -692,10 +705,73 @@ mod tests {
             .to_owned()
     }
 
+    /// `WEBKIT_GST_DISABLE_GL_SINK=1`, que se fija con la aceleración.
+    const SIN_GL: (&str, &str) = (SIN_SUMIDERO_GL, "1");
+
+    fn sin_sumidero_gl() -> (&'static str, OsString) {
+        (SIN_SUMIDERO_GL, OsString::from("1"))
+    }
+
     #[test]
     fn con_libva_en_el_sistema_se_suben_los_decodificadores_va() {
         assert_eq!(
             aceleracion(&[APPIMAGE, APPDIR], true),
+            (
+                vec![(GST_RANGOS, OsString::from(rangos_va())), sin_sumidero_gl()],
+                true
+            )
+        );
+    }
+
+    #[test]
+    fn con_aceleracion_se_desactiva_el_sumidero_gl() {
+        // Rangos ya fijados: solo falta la variable de WebKitGTK.
+        assert_eq!(
+            aceleracion(&[APPIMAGE, APPDIR, (GST_RANGOS, &rangos_va())], true),
+            (vec![sin_sumidero_gl()], true)
+        );
+        // Ya relanzado: no hay nada que fijar.
+        assert_eq!(
+            aceleracion(
+                &[APPIMAGE, APPDIR, (GST_RANGOS, &rangos_va()), SIN_GL],
+                true
+            ),
+            (Vec::new(), true)
+        );
+    }
+
+    #[test]
+    fn sin_aceleracion_no_se_toca_el_sumidero_gl() {
+        let sin_gl = |(variables, _): (Vec<(&'static str, OsString)>, bool)| {
+            !variables.iter().any(|(n, _)| *n == SIN_SUMIDERO_GL)
+        };
+        assert!(sin_gl(aceleracion(&[APPIMAGE, APPDIR], false)));
+        assert!(sin_gl(aceleracion(
+            &[APPIMAGE, APPDIR, (SIN_ACELERACION, "1")],
+            true
+        )));
+        assert!(sin_gl(aceleracion(&[APPDIR], true)));
+    }
+
+    #[test]
+    fn el_sumidero_gl_del_usuario_se_respeta() {
+        for valor in ["0", "1"] {
+            assert_eq!(
+                aceleracion(
+                    &[
+                        APPIMAGE,
+                        APPDIR,
+                        (GST_RANGOS, &rangos_va()),
+                        (SIN_SUMIDERO_GL, valor)
+                    ],
+                    true
+                ),
+                (Vec::new(), true),
+                "{valor}"
+            );
+        }
+        assert_eq!(
+            aceleracion(&[APPIMAGE, APPDIR, (SIN_SUMIDERO_GL, "0")], true),
             (vec![(GST_RANGOS, OsString::from(rangos_va()))], true)
         );
     }
@@ -704,7 +780,10 @@ mod tests {
     fn los_rangos_del_usuario_se_respetan() {
         // Otros elementos: se añaden detrás, para que ganen los suyos.
         assert_eq!(
-            aceleracion(&[APPIMAGE, APPDIR, (GST_RANGOS, "avdec_h264:NONE")], true),
+            aceleracion(
+                &[APPIMAGE, APPDIR, (GST_RANGOS, "avdec_h264:NONE"), SIN_GL],
+                true
+            ),
             (
                 vec![(
                     GST_RANGOS,
@@ -715,11 +794,17 @@ mod tests {
         );
         // Algún decodificador VA: no se toca. Así tampoco se relanza en bucle.
         assert_eq!(
-            aceleracion(&[APPIMAGE, APPDIR, (GST_RANGOS, "vah265dec:NONE")], true),
+            aceleracion(
+                &[APPIMAGE, APPDIR, (GST_RANGOS, "vah265dec:NONE"), SIN_GL],
+                true
+            ),
             (Vec::new(), true)
         );
         assert_eq!(
-            aceleracion(&[APPIMAGE, APPDIR, (GST_RANGOS, &rangos_va())], true),
+            aceleracion(
+                &[APPIMAGE, APPDIR, (GST_RANGOS, &rangos_va()), SIN_GL],
+                true
+            ),
             (Vec::new(), true)
         );
     }

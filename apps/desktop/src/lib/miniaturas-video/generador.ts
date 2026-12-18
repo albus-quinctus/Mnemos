@@ -104,7 +104,47 @@ export function esTodoNegro(
 }
 
 /**
- * Segundos que se prueban, en orden, si el fotograma sale negro: el habitual
+ * Diferencia máxima (0–255) entre el píxel más claro y el más oscuro de cada
+ * canal para que un fotograma cuente como liso. Un vídeo real, aunque sea de
+ * una pared o de un cielo, tiene más variación que esto, y el ruido de
+ * compresión de un fotograma oscuro también.
+ */
+const TOLERANCIA_LISO = 6;
+
+/**
+ * Si todos los píxeles opacos de un dibujo RGBA son casi del mismo color. Es
+ * lo que sale cuando el motor web lee un fotograma que aún no está listo: con
+ * VA-API, un HEVC 4K salía verde liso, que es un fotograma NV12 lleno de
+ * ceros. Un dibujo sin ningún píxel opaco también cuenta como liso.
+ */
+export function esLiso(
+  rgba: ArrayLike<number>,
+  tolerancia = TOLERANCIA_LISO,
+): boolean {
+  const min = [255, 255, 255];
+  const max = [0, 0, 0];
+  for (let i = 0; i + 3 < rgba.length; i += 4) {
+    if (rgba[i + 3] === 0) continue;
+    for (let c = 0; c < 3; c++) {
+      const v = rgba[i + c];
+      if (v < min[c]) min[c] = v;
+      if (v > max[c]) max[c] = v;
+      if (max[c] - min[c] > tolerancia) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Si un dibujo RGBA no sirve como miniatura: todo negro, sin pintar o liso
+ * (todo casi del mismo color).
+ */
+export function esFotogramaVacio(rgba: ArrayLike<number>): boolean {
+  return esTodoNegro(rgba) || esLiso(rgba);
+}
+
+/**
+ * Segundos que se prueban, en orden, si el fotograma sale negro o vacío: el habitual
  * y, si el vídeo dura, el 25 % y la mitad (por si empieza en negro de verdad).
  */
 export function momentosFotograma(duracion: number): number[] {
@@ -134,10 +174,11 @@ export interface Fotograma {
 const INTENTOS_POR_MOMENTO = 3;
 
 /**
- * Deja en el lienzo un fotograma que no sea todo negro. Si el motor web lo
- * dibuja negro (o no lo dibuja), se espera al fotograma, se reintenta, se
- * prueba en otros momentos y, al final, reproduciendo un instante. Si todo sale negro, falla: una miniatura negra
- * no se guarda, para que se vuelva a intentar en la siguiente sesión.
+ * Deja en el lienzo un fotograma con imagen. Si el motor web lo dibuja negro,
+ * liso o no lo dibuja, se espera al fotograma, se reintenta, se prueba en
+ * otros momentos y, al final, reproduciendo un instante. Si todo sale negro o
+ * vacío, falla: una miniatura así no se guarda, para que se vuelva a intentar
+ * en la siguiente sesión.
  */
 export async function buscarFotogramaConImagen(
   momentos: number[],
@@ -153,7 +194,7 @@ export async function buscarFotogramaConImagen(
   await f.reproducirUnMomento();
   if (f.pintar()) return;
   throw new Error(
-    `el fotograma sale negro (probados ${momentos.map((m) => m.toFixed(1)).join(", ")} s y reproduciendo)`,
+    `el fotograma sale negro o vacío (probados ${momentos.map((m) => m.toFixed(1)).join(", ")} s y reproduciendo)`,
   );
 }
 
@@ -225,7 +266,7 @@ export async function sacarFotograma(id: number): Promise<Uint8Array> {
       pintar: () => {
         ctx.clearRect(0, 0, ancho, alto);
         ctx.drawImage(video, 0, 0, ancho, alto);
-        return !esTodoNegro(ctx.getImageData(0, 0, ancho, alto).data);
+        return !esFotogramaVacio(ctx.getImageData(0, 0, ancho, alto).data);
       },
     });
     const jpeg = await new Promise<Blob | null>((r) =>
