@@ -43,7 +43,7 @@ Marca cada punto con ✅ (va bien), ⚠️ (va, pero algo raro) o ❌ (falla).
 - [ ] **C2. Hora local (spec 022).** Busca una foto hecha de noche (23:00–01:00). *Esperado:* sale en el día que marcaba la cámara, no en el siguiente. *Captura:* `C2` visor con Detalles mostrando la hora.
 - [ ] **C3. Selección, favoritos y archivar (spec 006).** Selecciona varias, márcalas como favoritas, archívalas y deshaz. *Captura:* `C3` barra de selección.
 - [ ] **C4. Título de un día.** Pon título a un día y comprueba que se queda al reabrir. *Captura:* `C4`.
-- [ ] **C5. Búsqueda y filtros (spec 024).** Busca un texto y abre «Filtros»: tipo (solo vídeos), cámara, fechas, favoritos, álbum. *Esperado:* combina bien y responde al momento. No hay estrellas (las quitaste el 6 dic). *Captura:* `C5` panel de filtros con resultados.
+- [ ] **C5. Búsqueda y filtros (spec 024).** Busca un texto y abre «Filtros»: tipo (solo vídeos), cámara, fechas, favoritos, álbum. *Esperado:* combina bien y responde al momento; como la búsqueda, incluye las archivadas (spec 024). No hay estrellas (las quitaste el 6 dic). *Captura:* `C5` panel de filtros con resultados.
 - [ ] **C6. Fecha a mano (spec 011).** Cambia la fecha de una foto desde Detalles. *Esperado:* salta a su nuevo día. *Captura:* `C6`.
 
 ## D. Visor, copiar y guardar (spec 020)
@@ -128,7 +128,7 @@ Marca cada punto con ✅ (va bien), ⚠️ (va, pero algo raro) o ❌ (falla).
 ## P. Ajustes, tema y pantalla completa (013)
 
 - [ ] **P1. Tema Oscuro** en Ajustes, cierra y abre. *Esperado:* arranca en oscuro sin destello blanco. *Captura:* `P1`.
-- [ ] **P2. `F11` en Sway.** *Esperado:* pantalla completa y vuelta con `F11` o `Esc`. *Captura:* `P2`.
+- [ ] **P2. `F11` en Sway.** *Esperado:* pantalla completa y vuelta con `F11`. `Esc` no sale de pantalla completa: cierra el visor, la búsqueda o un menú (spec 013). *Captura:* `P2`.
 
 ## Q. Acceso directo (012) y versión portátil (005)
 
@@ -220,6 +220,27 @@ ThinkPad T480 (Debian Trixie + Sway), `develop` en `eadff40` y luego `f01fdb5`, 
 | R1, R2, R4 | ✅ Réplica de 10 000 fotos reales en `FOTOS/prueba-10k` (11 GB): indexar 5 min 26 s, miniaturas 19 min 24 s, abrir 138 ms, primera cuadrícula pintada 384 ms, visor 75 ms, buscar < 0,3 s, Explorar < 0,5 s, memoria ~250 MB + 400–620 MB (WebKit) sin crecer. Desplazamiento sin trabas a ritmo normal; muy rápido deja celdas vacías un momento. fps no medibles (`WEBKIT_SHOW_FPS` no pinta nada). |
 | R3 | ✅ En frío (disco recién enchufado, `prueba-10k`): abrir 3 866 ms, primera página 10 ms, primera cuadrícula pintada 1 727 ms desde la apertura, visor 296 ms; desplazamiento sin trabas (2 de 15 capturas con huecos aún por llenar); memoria 240 MB + 430 MB. |
 | Sin probar | Windows y macOS; la AppImage del CI (se prueba con el zip del borrador de la versión); Live Photos reales; el botón de diapositivas de un recuerdo. |
+
+## Resultados del 18–21 dic 2026 (candidatos a la 0.1 alfa)
+
+ThinkPad T480 (Debian 13 + Sway), con el zip de «Versión portátil» descomprimido en el disco interno. La biblioteca real de FOTOS se abrió solo para mirar; lo que cambia datos se hizo en copias. Primer candidato `6c9681e` (18 dic); tras #308, reensayo del candidato `4a543d6` (21 dic) en lo que tocaba: miniaturas y vídeo.
+
+| Punto | Resultado |
+|---|---|
+| R5 | ✅ Antes y después de cada tanda: 1 518 archivos y 10 099 126 982 bytes en `Originales`. |
+| Zip | ✅ 8 elementos, `MNEMOS.sh` y la AppImage ejecutables, `LEEME.txt` con glibc 2.39. `sh MNEMOS.sh` abre la app; con un `getconf` falso que dice glibc 2.35, aviso en español, código 1 y la app no se abre. |
+| Abrir, C1, C2, C5 | ✅ En frío, abrir 2,4 s y 1.ª cuadrícula 335 ms; en templado, 50–56 ms y 361–722 ms. Hora local bien. Los filtros combinan bien e incluyen las archivadas, como la búsqueda (spec 024). |
+| M1, M3, N1–N4 | ✅ Explorar, 43 lugares, diapositivas desde el visor, álbum, etiqueta, recuerdo y carpeta; Carpetas y Archivos grandes. |
+| D1, D2, #286, #288 | ✅ Copiar (PNG de 4160×3120), Descargar idéntica al original, `Ctrl+A`, barra a media pantalla, «Desarchivar», tira del visor tras editar, diálogo con `F11`, filtro de fechas vacío. |
+| Ajustes, P1, P2 | ✅ «MNEMOS 0.1.0»; oscuro sin destello; `F11` entra y sale (`Esc` no, por la spec 013). |
+| Vídeo | ✅ Vídeo de 2,3 GB: hasta el final, salto al medio y pausa de 2 min; 24 de 24 saltos sin atasco, con y sin aceleración, y el vigilante sin tener que actuar. HEVC 4K con `vah265dec` a velocidad normal; sin aceleración, ≈ 0,5–0,6× (esperado). |
+| B1/B3 | ❌ en `6c9681e`: con VA-API, las miniaturas de vídeo nuevas salían con ruido gris (H.264) o en verde liso (HEVC 4K). ✅ en `4a543d6` (#308): las 6 miniaturas de vídeo con imagen real, con y sin aceleración, sin reabrir y sin ningún fallo. |
+| F1–F4 | ✅ Insignia, reproducir manteniendo pulsado, separar sin que se vuelva a emparejar (el MP4 suelto ya con miniatura en `4a543d6`), exportar con movimiento. |
+| K1–K3, I1–I3, J2, J3, L2, O1, O2, B7 | ✅ Editor (original intacto por `sha256`), Papelera, Parecidas, exportar 49 con Cancelar (43 completas), copias de la base, comprobar biblioteca. Sin XMP en las copias de prueba. |
+| Q1 | ✅ `.desktop` válido y apuntando al `.AppImage`; abre desde el lanzador; «Quitar» lo borra. Abrir otra copia desde otra ruta lo redirige a esa (spec 012). |
+| R1, R4 | ✅ `prueba-10k`: en frío 4 413 / 2 028 / 88 ms; en templado 117 / 403 / 89 ms (abrir / 1.ª cuadrícula / visor). Memoria 224 MB + 385 MB de WebKit. |
+| Primer arranque | ✅ Sin biblioteca, sale la bienvenida («Abrir / Crear biblioteca…»), como dice la spec 005. |
+| Pendiente | Windows (guion W1–W11). Lo que no bloquea va a «Conocido» en `docs/progreso.md`. |
 
 ---
 

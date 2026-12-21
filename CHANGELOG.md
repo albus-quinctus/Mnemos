@@ -98,6 +98,11 @@ sin cuentas.
   (GStreamer 1.24, WebKitGTK 2.52): 24 de 24 saltos bien en un vídeo de
   2,3 GB. Además, el visor reabre solo en el mismo punto un vídeo que se queda
   parado más de 4 s (#299, #300).
+- **Miniaturas de vídeo con decodificación por hardware en Linux.** Con
+  VA-API, las miniaturas de los vídeos recién importados salían con ruido gris
+  o en verde liso. Ahora la AppImage fija `WEBKIT_GST_DISABLE_GL_SINK=1` (los
+  vídeos siguen por hardware) y un fotograma liso no se guarda como miniatura
+  (#308).
 - El visor enseña la edición al volver a abrir la foto en la misma sesión
   (#285).
 - Detalles de la interfaz: miniatura de la tira tras editar, filtro de fechas
@@ -170,6 +175,13 @@ sin cuentas.
 - Los vídeos usan lo que reproduzca el sistema (GStreamer dentro de la AppImage
   en Linux); no se lleva `ffmpeg`.
 - La app no está firmada: Windows y macOS avisarán al abrirla la primera vez.
+- Detalles que se arreglarán en la 0.1.1: una vez abierta una biblioteca no
+  hay forma visible de abrir otra; en el primer arranque la bienvenida no
+  propone la carpeta `MNEMOS/` junto al ejecutable; el clic derecho en la
+  cuadrícula enseña el menú del motor web, en inglés; «Volver al original»
+  solo está en el panel de versiones del visor; un clic simple en el icono de
+  movimiento de una Live Photo no la reproduce (sí manteniéndolo pulsado), y
+  una pareja separada no se puede volver a unir.
 
 [Sin publicar]: https://github.com/albus-quinctus/Mnemos/compare/v0.1.0-alfa...develop
 [0.1.0-alfa]: https://github.com/albus-quinctus/Mnemos/releases/tag/v0.1.0-alfa
