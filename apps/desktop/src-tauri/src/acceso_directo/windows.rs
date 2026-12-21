@@ -159,6 +159,20 @@ fn unir(rutas: &[&Path]) -> Result<String, String> {
     Ok(textos.join(&SEPARADOR.to_string()))
 }
 
+/// Texto que se manda a `powershell.exe -Command -`: el script terminado en
+/// una línea en blanco.
+///
+/// Leyendo de la entrada estándar, PowerShell solo ejecuta un bloque de varias
+/// líneas (como el `foreach { … }` con el que acaban los scripts) cuando le
+/// sigue una línea en blanco. Sin ella, el último bloque no se ejecuta y
+/// PowerShell sale sin salida y con código 0.
+#[cfg(any(windows, test))]
+fn entrada_powershell(script: &str) -> String {
+    let mut entrada = script.trim_end_matches(['\r', '\n']).to_owned();
+    entrada.push_str("\n\n");
+    entrada
+}
+
 /// Ejecuta un script de PowerShell sin ventana y devuelve su salida.
 #[cfg(windows)]
 fn powershell(script: &str, entorno: &[(&str, &str)]) -> Result<String, String> {
@@ -187,11 +201,12 @@ fn powershell(script: &str, entorno: &[(&str, &str)]) -> Result<String, String> 
         .spawn()
         .map_err(|e| format!("No se pudo ejecutar PowerShell: {e}"))?;
     // El script entra por la entrada estándar y no por la línea de órdenes,
-    // para no pelear con el entrecomillado de Windows.
+    // para no pelear con el entrecomillado de Windows. Al cerrarla (al salir
+    // de este bloque), PowerShell sabe que no viene nada más.
     if let Some(mut entrada) = hijo.stdin.take() {
         use std::io::Write;
         entrada
-            .write_all(script.as_bytes())
+            .write_all(entrada_powershell(script).as_bytes())
             .map_err(|e| format!("No se pudo ejecutar PowerShell: {e}"))?;
     }
     let salida = hijo
@@ -438,6 +453,52 @@ mod tests {
         }
         for script in [SCRIPT_CARPETAS, SCRIPT_LEER] {
             assert!(script.contains("[Console]::OutputEncoding"));
+        }
+    }
+
+    #[test]
+    fn la_entrada_de_powershell_acaba_en_una_linea_en_blanco() {
+        assert_eq!(
+            entrada_powershell("foreach ($a in 1) {\n}"),
+            "foreach ($a in 1) {\n}\n\n"
+        );
+        // No la duplica si ya estaba, ni deja líneas en blanco de más.
+        assert_eq!(entrada_powershell("x\n\n"), "x\n\n");
+        assert_eq!(entrada_powershell("x\r\n"), "x\n\n");
+        assert_eq!(entrada_powershell("x\n\n\n\n"), "x\n\n");
+        for script in [SCRIPT_CARPETAS, SCRIPT_LEER, SCRIPT_ESCRIBIR] {
+            let entrada = entrada_powershell(script);
+            assert!(entrada.ends_with("}\n\n"), "{entrada:?}");
+            assert_eq!(entrada_powershell(&entrada), entrada);
+        }
+    }
+
+    /// Los scripts acaban en un bloque `foreach`: si PowerShell no lo
+    /// ejecutara, la salida saldría vacía (spec 012, prueba en Windows 11).
+    #[cfg(windows)]
+    #[test]
+    fn en_windows_powershell_ejecuta_el_ultimo_bloque_del_script() {
+        let salida = powershell(
+            "$ErrorActionPreference = 'Stop'\nforeach ($x in 'uno', 'dos') {\n    Write-Output $x\n}",
+            &[],
+        )
+        .unwrap();
+        let lineas: Vec<&str> = salida
+            .lines()
+            .map(|l| l.trim_end_matches('\r'))
+            .filter(|l| !l.is_empty())
+            .collect();
+        assert_eq!(lineas, ["uno", "dos"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn en_windows_se_encuentran_el_menu_inicio_y_el_escritorio() {
+        let rutas = carpetas().unwrap();
+        assert_eq!(rutas.len(), 2, "{rutas:?}");
+        for ruta in &rutas {
+            assert!(ruta.is_absolute(), "{}", ruta.display());
+            assert_eq!(ruta.file_name(), Some(std::ffi::OsStr::new(NOMBRE)));
         }
     }
 
