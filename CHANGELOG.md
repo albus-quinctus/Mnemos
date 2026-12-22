@@ -7,7 +7,7 @@ spec en `docs/specs/`. Cómo se publica una versión: `docs/guias/publicar-una-v
 
 ## [Sin publicar]
 
-## [0.1.0-alfa] - 2026-12-17
+## [0.1.0-alfa] - 2026-12-22
 
 Primera versión, **alfa**: todo es nuevo. Los originales nunca se modifican,
 mueven ni borran (salvo al vaciar la Papelera), y todo funciona sin conexión y
