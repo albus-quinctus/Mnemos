@@ -2,7 +2,7 @@
 
 Biblioteca fotográfica personal, portátil y multiplataforma. Organiza, busca y edita tus fotos sin nube, directamente desde tu disco externo.
 
-> Estado: **0.1.0-alfa**, la primera versión. Se ha probado en Linux; en Windows y macOS compila y pasa las pruebas automáticas, pero aún no se ha probado en un equipo real.
+> Estado: **0.1.0-alfa**, la primera versión. Se ha probado a mano en Linux y en Windows 11; en macOS compila y pasa las pruebas automáticas, pero aún no se ha probado en un equipo real.
 
 ## Qué hace
 

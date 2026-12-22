@@ -7,7 +7,7 @@ spec en `docs/specs/`. Cómo se publica una versión: `docs/guias/publicar-una-v
 
 ## [Sin publicar]
 
-## [0.1.0-alfa] - 2026-12-17
+## [0.1.0-alfa] - 2026-12-22
 
 Primera versión, **alfa**: todo es nuevo. Los originales nunca se modifican,
 mueven ni borran (salvo al vaciar la Papelera), y todo funciona sin conexión y
@@ -152,7 +152,8 @@ sin cuentas.
   Mac, descomprime el zip en la raíz de un disco de prueba (nunca con tu
   biblioteca real) y cuéntanos qué pasa.
 - **Linux** se ha probado a mano en un ThinkPad T480 (Debian Trixie + Sway,
-  WebKitGTK 2.54) con el disco externo del dueño (exFAT). Lo probado está en
+  WebKitGTK 2.54 en el sistema; la AppImage lleva la 2.52 de Ubuntu 24.04)
+  con el disco externo del dueño (exFAT). Lo probado está en
   `docs/guias/lista-de-pruebas.md`, también la AppImage del CI, el acceso
   directo en el menú de aplicaciones (012) y las diapositivas de un recuerdo.
   Falta: Live Photos de un móvil real (025 solo se probó con una pareja hecha
@@ -180,8 +181,9 @@ sin cuentas.
   WebKitGTK).
 - HEIC y AVIF aplazados (decisión 004): no tienen miniatura.
 - Los RAW solo muestran su vista previa incrustada; no hay revelado.
-- Los vídeos usan lo que reproduzca el sistema (GStreamer dentro de la AppImage
-  en Linux); no se lleva `ffmpeg`.
+- Los vídeos usan lo que reproduzca el sistema. En Linux, la AppImage lleva
+  dentro GStreamer con las bibliotecas de FFmpeg (libav) de Ubuntu 24.04; no se
+  lleva el programa `ffmpeg`.
 - La app no está firmada: Windows y macOS avisarán al abrirla la primera vez.
 - Detalles que se arreglarán en la 0.1.1: una vez abierta una biblioteca no
   hay forma visible de abrir otra; en el primer arranque la bienvenida no
@@ -191,7 +193,15 @@ sin cuentas.
   movimiento de una Live Photo no la reproduce (sí manteniéndolo pulsado);
   una pareja separada no se puede volver a unir; en Windows, al arrancar con
   el tema oscuro se ve un destello blanco, y `Esc` no cierra el visor después
-  de pulsar la barra de un vídeo.
+  de pulsar la barra de un vídeo. Además: en el filtro de fechas, al escribir
+  una fecha a mano las partes no avanzan solas; `Ctrl+A` dentro del buscador
+  no selecciona su texto; en Windows, «Mostrar en la carpeta» abre la carpeta
+  correcta pero a veces no marca la foto; una vez, al exportar con movimiento,
+  salió «Error de entrada/salida (os error 2)» y no se ha podido repetir; las
+  miniaturas de vídeo con ruido guardadas con una versión de desarrollo
+  anterior no se rehacen solas.
+- El aviso de Windows SmartScreen no se ha podido comprobar con un zip bajado
+  desde el navegador: si sale, sigue los pasos de «Descargar y usar».
 
 [Sin publicar]: https://github.com/albus-quinctus/Mnemos/compare/v0.1.0-alfa...develop
 [0.1.0-alfa]: https://github.com/albus-quinctus/Mnemos/releases/tag/v0.1.0-alfa
