@@ -2,13 +2,19 @@ version: 2
 updates:
   - package-ecosystem: cargo
     directory: "/"
+    target-branch: develop
     schedule:
       interval: weekly
   - package-ecosystem: npm
     directory: "/apps/desktop"
+    target-branch: develop
     schedule:
       interval: weekly
   - package-ecosystem: github-actions
     directory: "/"
+    target-branch: develop
     schedule:
       interval: monthly
+    ignore:
+      # La ref de esta acción es la versión de Rust (MSRV 1.94), no la de la acción.
+      - dependency-name: "dtolnay/rust-toolchain"
