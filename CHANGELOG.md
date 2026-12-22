@@ -193,7 +193,15 @@ sin cuentas.
   movimiento de una Live Photo no la reproduce (sí manteniéndolo pulsado);
   una pareja separada no se puede volver a unir; en Windows, al arrancar con
   el tema oscuro se ve un destello blanco, y `Esc` no cierra el visor después
-  de pulsar la barra de un vídeo.
+  de pulsar la barra de un vídeo. Además: en el filtro de fechas, al escribir
+  una fecha a mano las partes no avanzan solas; `Ctrl+A` dentro del buscador
+  no selecciona su texto; en Windows, «Mostrar en la carpeta» abre la carpeta
+  correcta pero a veces no marca la foto; una vez, al exportar con movimiento,
+  salió «Error de entrada/salida (os error 2)» y no se ha podido repetir; las
+  miniaturas de vídeo con ruido guardadas con una versión de desarrollo
+  anterior no se rehacen solas.
+- El aviso de Windows SmartScreen no se ha podido comprobar con un zip bajado
+  desde el navegador: si sale, sigue los pasos de «Descargar y usar».
 
 [Sin publicar]: https://github.com/albus-quinctus/Mnemos/compare/v0.1.0-alfa...develop
 [0.1.0-alfa]: https://github.com/albus-quinctus/Mnemos/releases/tag/v0.1.0-alfa
