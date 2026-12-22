@@ -152,7 +152,8 @@ sin cuentas.
   Mac, descomprime el zip en la raíz de un disco de prueba (nunca con tu
   biblioteca real) y cuéntanos qué pasa.
 - **Linux** se ha probado a mano en un ThinkPad T480 (Debian Trixie + Sway,
-  WebKitGTK 2.54) con el disco externo del dueño (exFAT). Lo probado está en
+  WebKitGTK 2.54 en el sistema; la AppImage lleva la 2.52 de Ubuntu 24.04)
+  con el disco externo del dueño (exFAT). Lo probado está en
   `docs/guias/lista-de-pruebas.md`, también la AppImage del CI, el acceso
   directo en el menú de aplicaciones (012) y las diapositivas de un recuerdo.
   Falta: Live Photos de un móvil real (025 solo se probó con una pareja hecha
@@ -180,8 +181,9 @@ sin cuentas.
   WebKitGTK).
 - HEIC y AVIF aplazados (decisión 004): no tienen miniatura.
 - Los RAW solo muestran su vista previa incrustada; no hay revelado.
-- Los vídeos usan lo que reproduzca el sistema (GStreamer dentro de la AppImage
-  en Linux); no se lleva `ffmpeg`.
+- Los vídeos usan lo que reproduzca el sistema. En Linux, la AppImage lleva
+  dentro GStreamer con las bibliotecas de FFmpeg (libav) de Ubuntu 24.04; no se
+  lleva el programa `ffmpeg`.
 - La app no está firmada: Windows y macOS avisarán al abrirla la primera vez.
 - Detalles que se arreglarán en la 0.1.1: una vez abierta una biblioteca no
   hay forma visible de abrir otra; en el primer arranque la bienvenida no
