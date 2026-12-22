@@ -264,22 +264,24 @@ fn argumento_seleccionar(ruta: &Path) -> Result<OsString, String> {
 /// nombre no puede llevar `"`, así que una ruta con comillas o caracteres de
 /// control es sospechosa y se rechaza: cerraría las comillas antes de tiempo.
 ///
-/// Las barras invertidas del final se duplican, como hace std al citar: en la
-/// línea de órdenes de Windows, 2n barras antes de una comilla son n barras y
-/// fin de comillas, pero 2n + 1 dejan la comilla como literal (`"E:\"` no
-/// cerraría las comillas; `"E:\\"` sí).
+/// Las barras invertidas del final se quitan, salvo la de la raíz de una
+/// unidad (`E:\` se queda igual). `explorer` no lee su línea de órdenes con
+/// la regla de la CRT de C, donde `\"` escapa la comilla: `"E:\"` le abre
+/// la raíz, pero con las barras duplicadas (`"E:\\"`) abre Documentos.
+///
+/// La ruta llega de la interfaz como texto, así que pasarla a `String` no
+/// pierde nada.
 #[cfg(any(windows, test))]
 fn argumento_carpeta(ruta: &Path) -> Result<OsString, String> {
     let texto = ruta.to_string_lossy();
     if texto.chars().any(|c| c == '"' || c.is_control()) {
         return Err("La ruta tiene caracteres que no se pueden abrir".into());
     }
-    let barras_finales = texto.len() - texto.trim_end_matches('\\').len();
-    let mut argumento = OsString::from("\"");
-    argumento.push(ruta);
-    argumento.push("\\".repeat(barras_finales));
-    argumento.push("\"");
-    Ok(argumento)
+    let mut limpia = texto.trim_end_matches('\\').to_owned();
+    if limpia.ends_with(':') || (limpia.is_empty() && !texto.is_empty()) {
+        limpia.push('\\');
+    }
+    Ok(OsString::from(format!("\"{limpia}\"")))
 }
 
 #[cfg(test)]
@@ -317,13 +319,14 @@ mod tests {
     }
 
     #[test]
-    fn en_windows_las_barras_finales_no_escapan_la_comilla_de_cierre() {
-        // 2n barras antes de una comilla son n barras y fin de comillas;
-        // 2n + 1 dejarían la comilla como literal.
+    fn en_windows_la_carpeta_va_sin_barras_finales_salvo_en_la_raiz_de_una_unidad() {
+        // `explorer "E:\\"` abre Documentos; `explorer "E:\"`, la raíz.
         for (ruta, esperado) in [
-            (r"E:\", r#""E:\\""#),
-            (r"D:\Exportadas\lote 1\", r#""D:\Exportadas\lote 1\\""#),
-            (r"D:\Exportadas\lote 1\\", r#""D:\Exportadas\lote 1\\\\""#),
+            (r"E:\", r#""E:\""#),
+            (r"D:\Exportadas\lote 1\", r#""D:\Exportadas\lote 1""#),
+            (r"D:\Exportadas\lote 1\\", r#""D:\Exportadas\lote 1""#),
+            (r"D:\Exportadas\lote 1", r#""D:\Exportadas\lote 1""#),
+            (r"\\servidor\compartida\", r#""\\servidor\compartida""#),
         ] {
             let argumento = argumento_carpeta(Path::new(ruta)).unwrap();
             assert_eq!(argumento, OsString::from(esperado), "{ruta}");
