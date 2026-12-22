@@ -240,7 +240,23 @@ ThinkPad T480 (Debian 13 + Sway), con el zip de «Versión portátil» descompri
 | Q1 | ✅ `.desktop` válido y apuntando al `.AppImage`; abre desde el lanzador; «Quitar» lo borra. Abrir otra copia desde otra ruta lo redirige a esa (spec 012). |
 | R1, R4 | ✅ `prueba-10k`: en frío 4 413 / 2 028 / 88 ms; en templado 117 / 403 / 89 ms (abrir / 1.ª cuadrícula / visor). Memoria 224 MB + 385 MB de WebKit. |
 | Primer arranque | ✅ Sin biblioteca, sale la bienvenida («Abrir / Crear biblioteca…»), como dice la spec 005. |
-| Pendiente | Windows (guion W1–W11). Lo que no bloquea va a «Conocido» en `docs/progreso.md`. |
+| Windows | En el apartado siguiente. Lo que no bloquea va a «Conocido» en `docs/progreso.md`. |
+
+
+## Resultados del 22 dic 2026 (Windows)
+
+MiniPC con Windows 11 Home 26H2, con el zip de «Versión portátil» descomprimido en el disco del sistema (NTFS) y 20 fotos y 2 vídeos de prueba generados. La biblioteca real del disco FOTOS solo se leyó: 1 518 archivos y 10 099 126 982 bytes en `Originales`, antes y después. Primero el candidato `4a543d6` (guion W1–W11); tras #310, reensayo del candidato `351bef2` en W8, W9 y una prueba de humo. La raíz de una unidad se probó con una unidad virtual (`subst M:`).
+
+| Punto | Resultado |
+|---|---|
+| W1, W2 | ✅ 8 elementos; la ventana sale en 0,23 s con la bienvenida (spec 005). SmartScreen no salió, pero el zip no llevaba la marca de Internet: queda sin comprobar. |
+| W3, W4 | ✅ 20 fotos y 2 vídeos, 0 errores, copias idénticas por SHA-256; cuadrícula de 2015 a 2026 con miniaturas de vídeo reales. |
+| W5, W6, W7 | ✅ Visor, Detalles y `orientacion-6` en vertical; vídeos con sonido, saltos en ≤ 1 s hasta el final; la foto se pega en Paint a 2400 × 1600. |
+| W8 Mostrar en la carpeta | ❌ en `4a543d6`: tras exportar a `E:\` abría Documentos. ✅ en `351bef2` (#310): Descargas, raíz `M:\` con «Guardar como» y con «Exportar» (2 de 2) y subcarpeta. |
+| W9 Añadir a este equipo | ❌ en `4a543d6`: el botón no aparecía. ✅ en `351bef2` (#310): aviso, los dos `.lnk` con destino y carpeta correctos, abre desde el Escritorio y desde Inicio, y «Quitar» los borra. |
+| W10 | ✅ `F11` entra y sale (`Esc` no, por la spec 013). |
+| W11 | ⚠️ Se recuerda el tema oscuro y pone «MNEMOS 0.1.0», pero hay un destello blanco al arrancar (4 de 4). A «Conocido». |
+| Otros | ⚠️ `Esc` no cierra el visor tras pulsar la barra del vídeo. A «Conocido». |
 
 ---
 

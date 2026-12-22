@@ -103,6 +103,10 @@ sin cuentas.
   o en verde liso. Ahora la AppImage fija `WEBKIT_GST_DISABLE_GL_SINK=1` (los
   vídeos siguen por hardware) y un fotograma liso no se guarda como miniatura
   (#308).
+- **Windows: «Añadir a este equipo» y «Mostrar en la carpeta».** El botón
+  para crear los accesos directos no aparecía, y «Mostrar en la carpeta»
+  después de exportar a la raíz de una unidad (`E:\`) abría Documentos
+  (#310).
 - El visor enseña la edición al volver a abrir la foto en la misma sesión
   (#285).
 - Detalles de la interfaz: miniatura de la tira tras editar, filtro de fechas
@@ -139,10 +143,14 @@ sin cuentas.
 
 ### Pendiente y problemas conocidos
 
-- **Windows y macOS: solo compilados, sin probar en un equipo real.** El CI
-  los compila y pasa las pruebas automáticas, pero nadie los ha abierto aún.
-  Si tienes uno de esos sistemas, descomprime el zip en la raíz de un disco de
-  prueba (nunca con tu biblioteca real) y cuéntanos qué pasa.
+- **Windows** se ha probado a mano en un MiniPC con Windows 11: importar,
+  cuadrícula, visor, vídeos, copiar, exportar, «Mostrar en la carpeta», los
+  accesos directos y el tema. Lo probado está en
+  `docs/guias/lista-de-pruebas.md`.
+- **macOS: solo compilado, sin probar en un equipo real.** El CI lo compila y
+  pasa las pruebas automáticas, pero nadie lo ha abierto aún. Si tienes un
+  Mac, descomprime el zip en la raíz de un disco de prueba (nunca con tu
+  biblioteca real) y cuéntanos qué pasa.
 - **Linux** se ha probado a mano en un ThinkPad T480 (Debian Trixie + Sway,
   WebKitGTK 2.54) con el disco externo del dueño (exFAT). Lo probado está en
   `docs/guias/lista-de-pruebas.md`, también la AppImage del CI, el acceso
@@ -180,8 +188,10 @@ sin cuentas.
   propone la carpeta `MNEMOS/` junto al ejecutable; el clic derecho en la
   cuadrícula enseña el menú del motor web, en inglés; «Volver al original»
   solo está en el panel de versiones del visor; un clic simple en el icono de
-  movimiento de una Live Photo no la reproduce (sí manteniéndolo pulsado), y
-  una pareja separada no se puede volver a unir.
+  movimiento de una Live Photo no la reproduce (sí manteniéndolo pulsado);
+  una pareja separada no se puede volver a unir; en Windows, al arrancar con
+  el tema oscuro se ve un destello blanco, y `Esc` no cierra el visor después
+  de pulsar la barra de un vídeo.
 
 [Sin publicar]: https://github.com/albus-quinctus/Mnemos/compare/v0.1.0-alfa...develop
 [0.1.0-alfa]: https://github.com/albus-quinctus/Mnemos/releases/tag/v0.1.0-alfa
