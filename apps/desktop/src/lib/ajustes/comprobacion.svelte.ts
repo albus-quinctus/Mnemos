@@ -4,7 +4,6 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { avisarCambio } from "../cambios.svelte";
-import { importarCarpeta } from "../importacion/importacion.svelte";
 import { abrirEnExplorar } from "../navegacion.svelte";
 import {
   cancelarComprobacion,
@@ -13,6 +12,8 @@ import {
   diaCorto,
   type EventoComprobacion,
   hayProblemas,
+  incorporarSobrantes,
+  textoIncorporadas,
   type Resumen,
 } from "./comprobar";
 import { cerrarAjustes } from "./estado.svelte";
@@ -22,7 +23,10 @@ export const comprobacion = $state({
   evento: null as EventoComprobacion | null,
   /** La última vuelta guardada, terminada o a medias. */
   ultima: null as Resumen | null,
-  raiz: "",
+  /** «Importar» de los que sobran, en marcha. */
+  incorporando: false,
+  /** Lo que dejó el último «Importar», o "". */
+  incorporadas: "",
   error: "",
   /** Fotos reubicadas por la última vuelta terminada en esta sesión. */
   reubicadas: 0,
@@ -62,7 +66,6 @@ export async function cargarComprobacion(): Promise<void> {
     const estado = await comprobacionEstado();
     comprobacion.evento = estado.en_curso;
     comprobacion.ultima = estado.ultima;
-    comprobacion.raiz = estado.raiz;
   } catch {
     // Fuera de Tauri o sin biblioteca: la sección se queda como está.
   }
@@ -72,6 +75,7 @@ export async function cargarComprobacion(): Promise<void> {
 export async function empezarComprobacion(reiniciar: boolean): Promise<void> {
   comprobacion.error = "";
   comprobacion.reubicadas = 0;
+  comprobacion.incorporadas = "";
   try {
     await comprobar(reiniciar);
     comprobacion.evento ??= {
@@ -118,9 +122,22 @@ export function verProblemas(): void {
   });
 }
 
-/** «Importar» lo que sobra: el diálogo de importar de siempre, en `Originales/`. */
+/** «Importar» lo que sobra: se registra donde está, en `Originales/`. */
 export async function importarSobrantes(): Promise<void> {
-  const raiz = comprobacion.raiz;
-  cerrarAjustes();
-  await importarCarpeta(raiz ? `${raiz.replace(/[\\/]+$/, "")}/Originales` : undefined);
+  if (comprobacion.incorporando) return;
+  comprobacion.incorporando = true;
+  comprobacion.error = "";
+  comprobacion.incorporadas = "";
+  try {
+    const hecho = await incorporarSobrantes();
+    if (hecho.resumen) comprobacion.ultima = hecho.resumen;
+    comprobacion.reubicadas = hecho.reubicadas;
+    comprobacion.incorporadas = textoIncorporadas(hecho.anadidas, hecho.errores);
+    // Las cuadrículas abiertas se recargan.
+    avisarCambio();
+  } catch (e) {
+    comprobacion.error = String(e);
+  } finally {
+    comprobacion.incorporando = false;
+  }
 }

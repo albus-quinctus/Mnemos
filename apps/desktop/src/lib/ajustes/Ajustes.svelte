@@ -293,6 +293,9 @@
             <!-- Decisión 012: las que faltaban y estaban en otra ruta. -->
             <p class="pista">{textoReubicadas(comprobacion.reubicadas)}</p>
           {/if}
+          {#if comprobacion.incorporadas}
+            <p class="pista" role="status">{comprobacion.incorporadas}</p>
+          {/if}
           {#if ultima.sobran.length > 0}
             <details class="sobran">
               <summary>
@@ -311,9 +314,14 @@
                 <span class="pista">
                   Están en Originales/ pero no en la base, por ejemplo tras restaurar una copia.
                 </span>
-                <button type="button" class="boton" onclick={importarSobrantes}>
+                <button
+                  type="button"
+                  class="boton"
+                  onclick={importarSobrantes}
+                  disabled={comprobacion.incorporando}
+                >
                   <Icono nombre="importar" tamano={18} />
-                  Importar
+                  {comprobacion.incorporando ? "Importando…" : "Importar"}
                 </button>
               </div>
             </details>
