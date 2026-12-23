@@ -13,7 +13,7 @@ use mnemos_core::{Library, VerifyOptions, VerifyOverview, VerifyProgress};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{OpenLibrary, lock, with_library};
+use crate::{Importacion, OpenLibrary, Thumbnails, lock, lugares, with_library};
 
 /// Se avisa del avance como mucho a este ritmo.
 const INTERVALO: Duration = Duration::from_millis(250);
@@ -114,8 +114,67 @@ pub struct EstadoComprobacion {
     pub en_curso: Option<EventoComprobacion>,
     /// La última vuelta guardada, terminada o a medias.
     pub ultima: Option<Resumen>,
-    /// Carpeta de la biblioteca, para que «Importar» abra `Originales/`.
-    pub raiz: String,
+}
+
+/// Lo que deja «Importar» en los archivos que sobran.
+#[derive(Debug, Serialize)]
+pub struct Incorporacion {
+    pub anadidas: u64,
+    /// Fotos que faltaban y eran uno de los que sobraban (decisión 012).
+    pub reubicadas: u64,
+    pub errores: usize,
+    /// La última vuelta, con los que siguen sobrando.
+    pub resumen: Option<Resumen>,
+}
+
+/// «Importar» de los que sobran: los registra donde están, en `Originales/`,
+/// sin copiar nada. Cuenta como una importación: no puede haber otra a la vez.
+#[tauri::command]
+pub async fn incorporar_sobrantes(app: AppHandle) -> Result<Incorporacion, String> {
+    let root = with_library(&app.state::<OpenLibrary>(), |lib| {
+        Ok(lib.root().to_path_buf())
+    })?;
+    if lock(&app.state::<Comprobacion>().0).is_some() {
+        return Err("hay una comprobación en marcha".to_owned());
+    }
+    {
+        let importacion = app.state::<Importacion>();
+        let mut activa = lock(&importacion.0);
+        if activa.is_some() {
+            return Err("ya hay una importación en marcha".to_owned());
+        }
+        *activa = Some(Arc::new(AtomicBool::new(false)));
+    }
+    let emisor = app.clone();
+    let root_lugares = root.clone();
+    let resultado = tauri::async_runtime::spawn_blocking(move || {
+        let mut lib = Library::open(&root).map_err(|e| e.to_string())?;
+        let informe = lib.add_unregistered().map_err(|e| e.to_string())?;
+        // Las fotos nuevas aún no tienen miniatura: se encolan.
+        let queue = lock(&emisor.state::<Thumbnails>().0).clone();
+        if let Some(queue) = queue {
+            match lib.pending_thumbnails() {
+                Ok(jobs) => queue.push(jobs),
+                Err(e) => eprintln!("no se pudieron encolar las miniaturas nuevas: {e}"),
+            }
+        }
+        Ok(Incorporacion {
+            anadidas: informe.added,
+            reubicadas: informe.relocated,
+            errores: informe.errors.len(),
+            resumen: lib
+                .verify_overview()
+                .map_err(|e| e.to_string())?
+                .map(Resumen::from),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    lock(&app.state::<Importacion>().0).take();
+    // Las fotos nuevas pueden traer coordenadas.
+    lugares::procesar_lugares(&app, &root_lugares);
+    resultado
 }
 
 /// Qué pasa con la comprobación y con la última vuelta, para pintar Ajustes.
@@ -125,13 +184,10 @@ pub fn comprobacion_estado(
     comprobacion: State<'_, Comprobacion>,
 ) -> Result<EstadoComprobacion, String> {
     let en_curso = lock(&comprobacion.0).as_ref().map(|m| m.ultimo.clone());
-    let (ultima, raiz) = with_library(&estado, |lib| {
-        Ok((lib.verify_overview()?, lib.root().display().to_string()))
-    })?;
+    let ultima = with_library(&estado, |lib| lib.verify_overview())?;
     Ok(EstadoComprobacion {
         en_curso,
         ultima: ultima.map(Resumen::from),
-        raiz,
     })
 }
 

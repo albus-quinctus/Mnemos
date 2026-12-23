@@ -260,8 +260,9 @@ segundo `Ctrl+C` sale en el acto con código 130 (decisión 005).
   enviar a la Papelera como cualquier otra. La spec 029 añade el filtro
   «Todas · Faltan · Dañadas» y «Olvidar» para las que faltan.
 - Las que sobran se listan en un desplegable con su ruta y un botón
-  «Importar» que abre el diálogo de importar de siempre con `Originales/`.
-  No se importan solas.
+  «Importar» que las registra donde están, sin copiar ni mover nada y sin
+  abrir ningún diálogo (la importación normal rechaza `Originales/` como
+  origen). No se importan solas.
 
 ### 5. Diseño
 Capturas de la sección «Biblioteca» de Ajustes (con copias, lista de copias,

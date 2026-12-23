@@ -14,10 +14,10 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 vi.mock("./comprobar", async (original) => ({
   ...(await original<typeof import("./comprobar")>()),
+  incorporarSobrantes,
   comprobacionEstado: vi.fn(async () => ({
     en_curso: null,
     ultima: null,
-    raiz: "/disco/MNEMOS",
   })),
   comprobar: vi.fn(async (...a: unknown[]) => {
     llamadas.push(a);
@@ -27,7 +27,8 @@ vi.mock("./comprobar", async (original) => ({
   cancelarComprobacion: vi.fn(async () => {}),
 }));
 
-const { abrirEnExplorar, importarCarpeta } = vi.hoisted(() => ({
+const { abrirEnExplorar, importarCarpeta, incorporarSobrantes } = vi.hoisted(() => ({
+  incorporarSobrantes: vi.fn(),
   abrirEnExplorar: vi.fn(),
   importarCarpeta: vi.fn(async () => {}),
 }));
@@ -84,7 +85,8 @@ beforeEach(() => {
   comprobacion.evento = null;
   comprobacion.ultima = null;
   comprobacion.error = "";
-  comprobacion.raiz = "";
+  comprobacion.incorporando = false;
+  comprobacion.incorporadas = "";
   comprobacion.reubicadas = 0;
 });
 
@@ -106,7 +108,6 @@ describe("comprobar la biblioteca desde Ajustes", () => {
 
   it("los eventos mueven la barra y el final guarda el resultado y recarga las vistas", async () => {
     await cargarComprobacion();
-    expect(comprobacion.raiz).toBe("/disco/MNEMOS");
     alEvento?.({ payload: evento({ comprobadas: 4 }) });
     expect(comprobacion.evento?.comprobadas).toBe(4);
     const antes = cambios.version;
@@ -151,10 +152,28 @@ describe("comprobar la biblioteca desde Ajustes", () => {
     expect(abrirEnExplorar).not.toHaveBeenCalled();
   });
 
-  it("«Importar» abre el selector en Originales/ de la biblioteca", async () => {
-    comprobacion.raiz = "/disco/MNEMOS/";
+  it("«Importar» registra los que sobran, sin abrir ningún diálogo", async () => {
+    const despues = { ...resumen, sobran: [] };
+    incorporarSobrantes.mockResolvedValueOnce({
+      anadidas: 2,
+      reubicadas: 0,
+      errores: 0,
+      resumen: despues,
+    });
+    const antes = cambios.version;
     await importarSobrantes();
-    expect(importarCarpeta).toHaveBeenCalledWith("/disco/MNEMOS/Originales");
+    expect(importarCarpeta).not.toHaveBeenCalled();
+    expect(comprobacion.ultima).toEqual(despues);
+    expect(comprobacion.incorporadas).toBe("2 añadidas a la biblioteca");
+    expect(comprobacion.incorporando).toBe(false);
+    expect(cambios.version).toBe(antes + 1);
+  });
+
+  it("si «Importar» falla, enseña el error", async () => {
+    incorporarSobrantes.mockRejectedValueOnce("ya hay una importación en marcha");
+    await importarSobrantes();
+    expect(comprobacion.error).toBe("ya hay una importación en marcha");
+    expect(comprobacion.incorporando).toBe(false);
   });
 
   it("el subtítulo de la vista cuenta lo dañado y lo que falta", () => {

@@ -966,6 +966,7 @@ pub fn run() {
             comprobar::comprobacion_estado,
             comprobar::comprobar,
             comprobar::cancelar_comprobacion,
+            comprobar::incorporar_sobrantes,
             desaparecidas::olvidar_desaparecidas,
             copias::copias,
             copias::restaurar_copia,
