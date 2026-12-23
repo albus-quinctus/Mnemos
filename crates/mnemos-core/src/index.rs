@@ -71,6 +71,18 @@ struct Fresh {
 impl Library {
     /// Recorre `Originales/` y pone al día la base de datos.
     pub fn index(&mut self) -> Result<IndexReport> {
+        self.index_originals(false)
+    }
+
+    /// Registra donde están los archivos de `Originales/` que no tienen fila
+    /// («que sobran», spec 022), por ejemplo tras restaurar una copia de la
+    /// base. No copia ni mueve nada, y no toca las filas de los que ya
+    /// estaban: un original cambiado lo sigue señalando «Comprobar».
+    pub fn add_unregistered(&mut self) -> Result<IndexReport> {
+        self.index_originals(true)
+    }
+
+    fn index_originals(&mut self, only_new: bool) -> Result<IndexReport> {
         let known = known_files(&self.conn)?;
         let mut seen = HashSet::new();
         let mut fresh_files = Vec::new();
@@ -100,6 +112,10 @@ impl Library {
                     continue;
                 }
             };
+            if only_new && known.contains_key(rel.as_str()) {
+                seen.insert(rel.as_str().to_owned());
+                continue;
+            }
             match index_file(&tx, entry.path(), &rel, known.get(rel.as_str())) {
                 Ok(Outcome::New(fresh)) => fresh_files.push(*fresh),
                 Ok(Outcome::Updated) => report.updated += 1,
@@ -912,5 +928,41 @@ pub(crate) mod tests {
             )
             .unwrap();
         assert_eq!(fila, (1_577_959_200, 1_720_999_800, "manual".to_owned()));
+    }
+
+    #[test]
+    fn add_unregistered_registra_solo_lo_que_no_tiene_fila() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::create(dir.path()).unwrap();
+        let originales = dir.path().join(ORIGINALS_DIR);
+        let conocida = originales.join("2024/01/conocida.png");
+        write_png(&conocida, 1, 1, b"antes");
+        lib.index().unwrap();
+        let huella = |lib: &Library| -> String {
+            lib.connection()
+                .query_row(
+                    "SELECT content_hash FROM photos WHERE rel_path LIKE '%conocida.png'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        let antes = huella(&lib);
+
+        // Cambia un original ya registrado y aparece otro sin fila.
+        write_png(&conocida, 1, 1, b"cambiada despues");
+        let nueva = originales.join("2024/02/nueva.png");
+        write_png(&nueva, 1, 1, b"nueva");
+        let bytes = fs::read(&nueva).unwrap();
+
+        let informe = lib.add_unregistered().unwrap();
+        assert_eq!((informe.added, informe.updated, informe.missing), (1, 0, 0));
+        assert!(informe.errors.is_empty(), "{:?}", informe.errors);
+        // La huella guardada no se pisa: «Comprobar» aún ve el cambio.
+        assert_eq!(huella(&lib), antes);
+        // El archivo sigue donde estaba, igual.
+        assert_eq!(fs::read(&nueva).unwrap(), bytes);
+        assert_eq!(lib.info().unwrap().photos, 2);
+        assert_eq!(lib.add_unregistered().unwrap().added, 0);
     }
 }

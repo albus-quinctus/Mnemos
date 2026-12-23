@@ -30,9 +30,16 @@ export interface EventoComprobacion {
 export interface EstadoComprobacion {
   en_curso: EventoComprobacion | null;
   ultima: Resumen | null;
-  raiz: string;
 }
 
+export interface Incorporacion {
+  anadidas: number;
+  reubicadas: number;
+  errores: number;
+  resumen: Resumen | null;
+}
+
+export const incorporarSobrantes = (): Promise<Incorporacion> => invoke("incorporar_sobrantes");
 export const comprobacionEstado = (): Promise<EstadoComprobacion> => invoke("comprobacion_estado");
 export const comprobar = (reiniciar: boolean): Promise<void> => invoke("comprobar", { reiniciar });
 export const cancelarComprobacion = (): Promise<void> => invoke("cancelar_comprobacion");
@@ -119,4 +126,10 @@ export function textoLeido(e: Pick<EventoComprobacion, "bytes_leidos" | "bytes_t
 /** Porcentaje de 0 a 100 para la barra. */
 export function porcentaje(e: Pick<EventoComprobacion, "comprobadas" | "total">): number {
   return e.total === 0 ? 0 : Math.min(100, Math.round((e.comprobadas / e.total) * 100));
+}
+
+/** «2 añadidas a la biblioteca», con las que no se pudieron leer. */
+export function textoIncorporadas(anadidas: number, errores: number): string {
+  const texto = `${plural(anadidas, "añadida", "añadidas")} a la biblioteca`;
+  return errores > 0 ? `${texto} · ${numero(errores)} con error` : texto;
 }
