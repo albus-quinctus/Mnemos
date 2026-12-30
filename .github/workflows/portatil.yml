@@ -181,7 +181,7 @@ jobs:
           ls -l x264.mp4 miniatura.jpg mf.mp4 2>/dev/null || true
 
   zip:
-    needs: compilar
+    needs: [compilar, probar-ffmpeg-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -196,8 +196,13 @@ jobs:
           [ "$GITHUB_REF_TYPE" = tag ] || version="dev-${GITHUB_SHA::7}"
           mkdir disco
           for t in artefactos/*/*.tar; do tar -xf "$t" -C disco; done
+          # ffmpeg.exe va junto a MNEMOS.exe (spec 031): solo lo usa Windows.
+          cp artefactos/ffmpeg-windows/ffmpeg.exe disco/
           cp empaquetado/LEEME.txt empaquetado/mnemos-portatil.json empaquetado/MNEMOS.sh \
             empaquetado/AVISOS.txt disco/
+          # Versión, commits y opciones exactas de ffmpeg.exe, para su licencia.
+          { echo; echo "Compilación de ffmpeg.exe"; echo "------------------------";
+            cat artefactos/ffmpeg-windows/ffmpeg-compilacion.txt; } >> disco/AVISOS.txt
           cp LICENSE disco/LICENSE.txt
           chmod +x disco/MNEMOS.sh
           ls -la disco

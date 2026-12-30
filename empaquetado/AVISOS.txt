@@ -42,6 +42,20 @@ gst-libav1.0, ffmpeg, webkit2gtk). Puedes sustituirlas por otras versiones
 compatibles extrayendo la AppImage con --appimage-extract.
 
 
+FFmpeg y x264 (solo en Windows: ffmpeg.exe)
+--------------------------------------------
+ffmpeg.exe hace las copias de visionado de los vídeos que el motor web de
+Windows no sabe reproducir (por ejemplo, HEVC del móvil) y sus miniaturas.
+Es una compilación reducida, sin funciones de red, hecha a partir del código
+fuente sin cambios de FFmpeg y x264; al final de este archivo están la
+versión, los commits y las opciones exactas. El script que la compila es
+empaquetado/ffmpeg-windows.sh en el repositorio de MNEMOS.
+Licencia: GNU GPL 2 o posterior (FFmpeg compilado con x264).
+https://ffmpeg.org/ · https://www.videolan.org/developers/x264.html
+Código fuente: https://github.com/FFmpeg/FFmpeg y
+https://code.videolan.org/videolan/x264 (en los commits indicados abajo).
+
+
 GeoNames (todas las versiones)
 ------------------------------
 Los nombres de ciudades y regiones que MNEMOS asigna a las fotos con
