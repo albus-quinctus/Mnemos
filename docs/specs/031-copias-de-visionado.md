@@ -124,5 +124,5 @@ para.
 9. [x] Detalles: línea «Reproduciendo una copia de visionado».
 10. [x] `originales_intactos` con preparar, cancelar y borrar copias; docs
        (`arquitectura.md`, `progreso.md`).
-11. [ ] Capturas de diseño (preparando, error, Ajustes) para el OK de Paulo.
+11. [x] Capturas de diseño (preparando, error, Ajustes) para el OK de Paulo.
 12. [ ] Prueba de Paulo en Windows con los vídeos HEVC reales.

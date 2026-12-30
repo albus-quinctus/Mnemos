@@ -48,7 +48,7 @@ Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 00
 Decisiones de Paulo: 7 copias diarias de la base (23 nov); las acciones sobre una pila afectan a toda la pila (salvo dentro de ella); «Guardar como copia» apila la copia con su original; las palabras clave del XMP se importan como etiquetas; sin valoración con estrellas (6 dic).
 
 ## En estudio
-- **Spec 031, copias de visionado en Windows** (30 dic): WebView2 no reproduce HEVC sin la extensión de Microsoft; un ffmpeg reducido en la versión de Windows convierte a H.264 bajo demanda (decisión 014). Tareas 1–10 hechas: #349 (ffmpeg en el CI), #351 (zip), #352 (núcleo y servidor), #353 (visor), #354 (miniaturas y Ajustes) y el PR de documentación. Falta: el OK de las capturas (`capturas/031-*`), que el CI pruebe `ffmpeg.exe` en Windows (aún no ha corrido) y la prueba de Paulo con los HEVC reales (tarea 12). Sin confirmar que los que fallaban en Windows eran HEVC.
+- **Spec 031, copias de visionado en Windows** (30 dic): WebView2 no reproduce HEVC sin la extensión de Microsoft; un ffmpeg reducido en la versión de Windows convierte a H.264 bajo demanda (decisión 014). Tareas 1–10 hechas: #349 (ffmpeg en el CI), #351 (zip), #352 (núcleo y servidor), #353 (visor), #354 (miniaturas y Ajustes) y el PR de documentación. Capturas `capturas/031-*` aprobadas por Paulo (30 dic). Falta: que el CI pruebe `ffmpeg.exe` en Windows (aún no ha corrido) y la prueba de Paulo con los HEVC reales (tarea 12). Sin confirmar que los que fallaban en Windows eran HEVC.
 
 ## Sin probar en equipo real
 - Windows y macOS (el zip compila en el CI; falta alguien con esos sistemas).
