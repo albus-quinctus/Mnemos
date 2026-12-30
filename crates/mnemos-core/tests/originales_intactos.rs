@@ -58,6 +58,11 @@
 //! presente) solo cambian filas: ningún original cambia y en `.mnemos/` la
 //! receta y las miniaturas siguen igual.
 //!
+//! Spec 031, tarea 10: preparar la copia de visionado (bien, cancelada y
+//! fallida), sacar la miniatura con ffmpeg, contar y borrar las copias y
+//! eliminar para siempre (que borra también la copia) no tocan el original, y
+//! todo lo que se escribe queda dentro de `.mnemos/`.
+//!
 //! Decisión 010: la relectura única del EXIF (orientación, fecha, cámara y
 //! coordenadas) de las fotos ya indexadas solo lee los originales.
 
@@ -1630,4 +1635,113 @@ fn reubicar_y_olvidar_no_tocan_los_originales_ni_las_recetas() {
         lib.view_page(View::Photos, None, 100).unwrap().photos.len(),
         ids.len() - 1
     );
+}
+
+/// Un ffmpeg de mentira que copia el original en el destino (último
+/// argumento) o, sin destino, escribe un JPEG por la salida estándar. Con
+/// `ESPERA` se queda colgado para poder cancelarlo; con `FALLA`, falla.
+#[cfg(unix)]
+fn ffmpeg_falso(dir: &Path, modo: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let ruta = dir.join(format!("ffmpeg-{modo}"));
+    let cuerpo = match modo {
+        "bien" => {
+            r#"prev=""; for a; do [ "$prev" = "-i" ] && src="$a"; prev="$a"; dest="$a"; done
+if [ "$dest" = "pipe:1" ]; then printf JPEG; exit 0; fi
+cat "$src" > "$dest"; echo out_time_us=1; echo progress=end"#
+        }
+        "espera" => {
+            r#"for a; do dest="$a"; done; printf medio > "$dest"; echo out_time_us=1; exec sleep 30"#
+        }
+        _ => {
+            r#"for a; do dest="$a"; done; printf medio > "$dest"; echo "Invalid data" >&2; exit 1"#
+        }
+    };
+    fs::write(&ruta, format!("#!/bin/sh\n{cuerpo}\n")).unwrap();
+    fs::set_permissions(&ruta, fs::Permissions::from_mode(0o755)).unwrap();
+    ruta
+}
+
+#[cfg(unix)]
+#[test]
+fn las_copias_de_visionado_no_tocan_los_originales() {
+    use mnemos_core::viewing::{self, ViewingUsage};
+
+    let origen = tempfile::tempdir().unwrap();
+    fs::copy(
+        Path::new(FIXTURES).join("video-hevc.mp4"),
+        origen.path().join("video-hevc.mp4"),
+    )
+    .unwrap();
+    let raiz = tempfile::tempdir().unwrap();
+    let mut lib = Library::create(raiz.path()).unwrap();
+    lib.import_from(origen.path()).unwrap();
+    let id = lib.view_page(View::Photos, None, 10).unwrap().photos[0].id;
+    let trabajo = lib.viewing_job(id).unwrap().unwrap();
+    let herramientas = tempfile::tempdir().unwrap();
+    let antes = estado(raiz.path());
+
+    // Fallida y cancelada: no queda nada, ni en visionado/ ni en tmp/.
+    let falla = ffmpeg_falso(herramientas.path(), "falla");
+    assert!(matches!(
+        viewing::prepare(
+            &falla,
+            raiz.path(),
+            &trabajo,
+            &AtomicBool::new(false),
+            |_| {}
+        ),
+        Err(Error::ViewingFailed(_))
+    ));
+    let espera = ffmpeg_falso(herramientas.path(), "espera");
+    let cancelar = AtomicBool::new(false);
+    assert!(matches!(
+        viewing::prepare(&espera, raiz.path(), &trabajo, &cancelar, |_| {
+            cancelar.store(true, Ordering::Relaxed)
+        }),
+        Err(Error::ViewingCancelled)
+    ));
+    assert_eq!(lib.viewing_usage(), ViewingUsage::default());
+    let tmp = raiz.path().join(".mnemos/tmp");
+    assert!(fs::read_dir(&tmp).map_or(true, |mut d| d.next().is_none()));
+
+    // Bien: la copia queda en .mnemos/visionado/ y el original igual.
+    let bien = ffmpeg_falso(herramientas.path(), "bien");
+    let copia = viewing::prepare(
+        &bien,
+        raiz.path(),
+        &trabajo,
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert!(copia.starts_with(raiz.path().join(".mnemos/visionado/v1")));
+    assert_eq!(lib.viewing_usage().videos, 1);
+    assert_eq!(
+        viewing::extract_thumbnail(&bien, raiz.path(), &trabajo).unwrap(),
+        b"JPEG"
+    );
+    lib.clean_partial_viewing();
+    assert_eq!(estado(raiz.path()), antes, "se ha tocado un original");
+
+    // Borrar las copias solo borra la copia.
+    lib.clear_viewing_copies().unwrap();
+    assert!(!copia.exists());
+    assert_eq!(estado(raiz.path()), antes, "se ha tocado un original");
+
+    // Eliminar para siempre borra el original (la única excepción, spec 015)
+    // y también su copia de visionado.
+    viewing::prepare(
+        &bien,
+        raiz.path(),
+        &trabajo,
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    lib.send_to_trash(&[id]).unwrap();
+    assert!(copia.exists(), "la Papelera no borra la copia");
+    lib.delete_permanently(&[id], |_, _| {}).unwrap();
+    assert!(!copia.exists(), "la copia de un vídeo eliminado se queda");
+    assert!(estado(raiz.path()).is_empty());
 }
