@@ -43,6 +43,7 @@ pub mod thumbnails;
 pub mod timeline;
 pub mod trash;
 pub mod verify;
+pub mod viewing;
 
 pub use albums::{Album, MAX_ALBUM_NAME};
 pub use backups::{BackupInfo, BackupKind, RestoreReport, list_backups, restore_backup};

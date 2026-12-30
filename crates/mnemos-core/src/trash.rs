@@ -441,8 +441,8 @@ fn refuse(rel_path: &str, why: &str) -> Error {
     Error::Io(io::Error::other(format!("no se borra {rel_path}: {why}")))
 }
 
-/// Borra la receta y todas las miniaturas (la del original y las editadas)
-/// de una huella que ya no tiene ninguna foto. Son datos de `.mnemos/`, no
+/// Borra la receta, la copia de visionado (spec 031) y todas las miniaturas
+/// (la del original y las editadas) de una huella que ya no tiene ninguna foto. Son datos de `.mnemos/`, no
 /// originales; un fallo no importa, como en las demás cachés.
 ///
 /// La huella viene de la base de datos, que no es de fiar: si no es válida,
@@ -452,6 +452,7 @@ fn remove_hash_files(root: &Path, hash: &str) {
         return;
     };
     let _ = fs::remove_file(root.join(recipe));
+    crate::viewing::remove_viewing_copy(root, hash);
     let thumbnail = root.join(thumbnail);
     let _ = fs::remove_file(&thumbnail);
     let Some(dir) = thumbnail.parent() else {
