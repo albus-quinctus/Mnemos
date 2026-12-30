@@ -143,6 +143,31 @@ const PERMITIDAS: &[(&str, &str, &str)] = &[
         "fs::remove_file(&thumb)",
         "miniatura del original hecha con otra orientación (caché, decisión 010)",
     ),
+    (
+        "viewing.rs",
+        "fs::remove_file(entry.path())",
+        "copias de visionado a medias .mnemos/tmp/visionado-* (spec 031)",
+    ),
+    (
+        "viewing.rs",
+        "fs::remove_file(path)",
+        "borrar copias: solo <huella>.mp4 dentro de .mnemos/visionado/v1/",
+    ),
+    (
+        "viewing.rs",
+        "fs::remove_file(root.join(rel))",
+        "copia de visionado de una huella eliminada (ruta por huella válida)",
+    ),
+    (
+        "viewing.rs",
+        "fs::remove_file(&part)",
+        "copia de visionado temporal en .mnemos/tmp/",
+    ),
+    (
+        "viewing.rs",
+        "fs::rename(&part, &dest)",
+        "copia de visionado temporal a .mnemos/visionado/v1/",
+    ),
 ];
 
 const LLAMADAS: &[&str] = &["remove_file(", "remove_dir(", "remove_dir_all(", "rename("];
