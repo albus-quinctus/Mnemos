@@ -63,7 +63,7 @@ opciones=(
   --enable-parser=hevc,h264,mpeg4video,mpegvideo,vp8,vp9,av1,vc1,aac,mpegaudio,ac3,opus,vorbis,h263
   --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata
   --enable-encoder=libx264,h264_mf,aac,mjpeg
-  --enable-muxer=mp4,mov,image2,null
+  --enable-muxer=mp4,mov,image2,image2pipe,null
   --enable-filter=scale,transpose,hflip,vflip,rotate,format,fps,aformat,aresample,anull,null,setsar,setpts,select,thumbnail,hwdownload,pad,crop
 )
 

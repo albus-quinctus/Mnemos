@@ -41,10 +41,21 @@
   } from "./comprobar";
   import { numero } from "./copias";
   import { CREDITO_LUGARES } from "../explorar/explorar";
+  import {
+    cancelarBorrarVisionado,
+    cargarVisionado,
+    confirmarBorrarVisionado,
+    pedirBorrarVisionado,
+    resumenVisionado,
+    visionado,
+  } from "./visionado.svelte";
 
   // Al abrir se pregunta cómo va la comprobación (puede seguir de antes).
   $effect(() => {
-    if (ajustes.abierta) void cargarComprobacion();
+    if (ajustes.abierta) {
+      void cargarComprobacion();
+      void cargarVisionado();
+    }
   });
 
   const ev = $derived(comprobacion.evento);
@@ -64,6 +75,7 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       if (ajustes.pendiente) cancelarRestaurar();
+      else if (visionado.confirmando) cancelarBorrarVisionado();
       else cerrarAjustes();
     }
   }
@@ -332,6 +344,32 @@
         {/if}
       </section>
 
+      {#if visionado.disponible}
+        <section>
+          <h3>Vídeos</h3>
+          <div class="fila">
+            <div class="texto">
+              <span>Copias de visionado</span>
+              <span class="pista">
+                {resumenVisionado(visionado.uso)}. Son los vídeos que este equipo no sabe reproducir,
+                ya preparados. Se rehacen solas cuando hacen falta.
+              </span>
+            </div>
+            <button
+              type="button"
+              class="boton"
+              disabled={!visionado.uso || visionado.uso.videos === 0 || visionado.borrando}
+              onclick={pedirBorrarVisionado}
+            >
+              Borrar copias
+            </button>
+          </div>
+          {#if visionado.error}
+            <p class="error" role="alert">{visionado.error}</p>
+          {/if}
+        </section>
+      {/if}
+
       <section>
         <h3>Acerca de</h3>
         <p class="pista creditos">{CREDITO_LUGARES}</p>
@@ -340,6 +378,46 @@
       <footer>MNEMOS {version}</footer>
       {/if}
     </div>
+
+    {#if visionado.confirmando}
+      <div class="velo" role="presentation">
+        <div
+          class="dialogo"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="visionado-titulo"
+          aria-describedby="visionado-texto"
+        >
+          <h2 id="visionado-titulo">¿Borrar las copias de visionado?</h2>
+          <div id="visionado-texto">
+            <p>
+              Se liberan {visionado.uso ? resumenVisionado(visionado.uso).split(", ")[1] : ""} del
+              disco. Los vídeos no se tocan: la próxima vez que abras uno de ellos se volverá a
+              preparar.
+            </p>
+          </div>
+          <div class="acciones">
+            <button
+              type="button"
+              class="texto-boton"
+              disabled={visionado.borrando}
+              onclick={cancelarBorrarVisionado}
+              {@attach enfocar}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              class="primario"
+              disabled={visionado.borrando}
+              onclick={confirmarBorrarVisionado}
+            >
+              {visionado.borrando ? "Borrando…" : "Borrar copias"}
+            </button>
+          </div>
+        </div>
+      </div>
+    {/if}
 
     {#if ajustes.pendiente}
       <div class="velo" role="presentation">

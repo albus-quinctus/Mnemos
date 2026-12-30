@@ -374,6 +374,121 @@ pub fn prepare(
     Err(last_error)
 }
 
+/// Cuánto se espera, como mucho, a que ffmpeg saque un fotograma.
+const THUMBNAIL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Segundo del fotograma de la miniatura: el 1, o la mitad si dura menos de
+/// 2 s (como la interfaz, spec 019).
+fn thumbnail_second(duration_ms: Option<u64>) -> f64 {
+    match duration_ms {
+        Some(d) if d > 0 && d < 2000 => d as f64 / 2000.0,
+        Some(0) => 0.0,
+        _ => 1.0,
+    }
+}
+
+/// Argumentos de ffmpeg para sacar la miniatura de `source` en el segundo
+/// `second`: un JPEG de 360 px de alto (como mucho 1080 de ancho), con el giro
+/// aplicado, por la salida estándar.
+pub fn thumbnail_args(source: &Path, second: f64) -> Vec<OsString> {
+    let alto = mnemos_imaging::THUMBNAIL_HEIGHT;
+    let ancho = mnemos_imaging::THUMBNAIL_MAX_WIDTH;
+    let scale = format!("scale=w='min({ancho},trunc({alto}*iw/ih/2)*2)':h=-2");
+    let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-loglevel", "error", "-ss"]
+        .iter()
+        .map(OsString::from)
+        .collect();
+    args.push(format!("{second:.3}").into());
+    args.push("-i".into());
+    args.push(source.as_os_str().to_owned());
+    args.extend(
+        [
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-vf",
+            &scale,
+            "-pix_fmt",
+            "yuvj420p",
+            "-c:v",
+            "mjpeg",
+            "-q:v",
+            "3",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ]
+        .map(OsString::from),
+    );
+    args
+}
+
+/// Saca con ffmpeg la miniatura del vídeo de `job`, para cuando la interfaz
+/// no puede (el motor web no entiende el códec). Devuelve el JPEG; no guarda
+/// nada. Solo lee el original.
+pub fn extract_thumbnail(ffmpeg: &Path, root: &Path, job: &ViewingJob) -> Result<Vec<u8>> {
+    let source = job.rel_path.to_path(root);
+    if !is_regular_file(&source) {
+        return Err(Error::OriginalMissing(job.rel_path.as_str().to_owned()));
+    }
+    if !is_regular_file(ffmpeg) {
+        return Err(Error::FfmpegMissing);
+    }
+    let segundos = thumbnail_second(job.duration_ms);
+    let mut child = spawn(ffmpeg, &thumbnail_args(&source, segundos))?;
+    let lector = |pipe: Option<Box<dyn Read + Send>>, max: usize| {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(pipe) = pipe {
+                let _ = pipe.take(max as u64).read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let salida = lector(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        4 << 20,
+    );
+    let errores = lector(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        MAX_STDERR,
+    );
+    let limite = std::time::Instant::now() + THUMBNAIL_TIMEOUT;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if std::time::Instant::now() > limite {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::ViewingFailed(
+                "ffmpeg tarda demasiado en sacar la miniatura".into(),
+            ));
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let jpeg = salida.join().unwrap_or_default();
+    let mensaje = String::from_utf8_lossy(&errores.join().unwrap_or_default()).into_owned();
+    if !status.success() || jpeg.is_empty() {
+        let motivo = mensaje
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("ffmpeg no ha sacado ningún fotograma")
+            .trim()
+            .to_owned();
+        return Err(Error::ViewingFailed(motivo));
+    }
+    Ok(jpeg)
+}
+
 /// Lanza ffmpeg sin ventana de consola.
 fn spawn(ffmpeg: &Path, args: &[OsString]) -> std::io::Result<Child> {
     let mut command = Command::new(ffmpeg);
@@ -536,6 +651,41 @@ mod tests {
         assert!(!args.contains(&"-hwaccel".to_owned()));
         let mf = ffmpeg_args(Path::new("a"), Path::new("b"), Encoder::MediaFoundation);
         assert!(mf.iter().any(|a| a == "h264_mf"));
+    }
+
+    #[test]
+    fn la_miniatura_sale_del_segundo_1_o_de_la_mitad() {
+        assert_eq!(thumbnail_second(Some(42_000)), 1.0);
+        assert_eq!(thumbnail_second(Some(630)), 0.315);
+        assert_eq!(thumbnail_second(None), 1.0);
+        let args = thumbnail_args(Path::new("v.mp4"), 0.315);
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args[args.iter().position(|a| a == "-ss").unwrap() + 1],
+            "0.315"
+        );
+        assert_eq!(args.last().unwrap(), "pipe:1");
+        assert!(
+            args.iter()
+                .any(|a| a.contains("min(1080,trunc(360*iw/ih/2)*2)"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn la_miniatura_es_lo_que_ffmpeg_saca() {
+        let (dir, lib, video, _) = library_with_video();
+        let job = lib.viewing_job(video).unwrap().unwrap();
+        let ff = ffmpeg_falso(dir.path(), "printf JPEG");
+        assert_eq!(extract_thumbnail(&ff, lib.root(), &job).unwrap(), b"JPEG");
+        let mudo = ffmpeg_falso(dir.path(), "echo 'Output file is empty' >&2");
+        match extract_thumbnail(&mudo, lib.root(), &job).unwrap_err() {
+            Error::ViewingFailed(m) => assert!(m.contains("empty")),
+            otro => panic!("{otro:?}"),
+        }
     }
 
     #[test]

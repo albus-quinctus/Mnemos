@@ -36,7 +36,11 @@ describe("momentoFotograma", () => {
 });
 
 describe("crearGenerador", () => {
-  function biblioteca(ids: number[], rotos: number[] = []) {
+  function biblioteca(
+    ids: number[],
+    rotos: number[] = [],
+    respaldo?: (id: number) => Promise<boolean>,
+  ) {
     const sinMiniatura = new Set(ids);
     const guardadas: number[] = [];
     const fallidas: number[] = [];
@@ -57,6 +61,13 @@ describe("crearGenerador", () => {
       fallida: async (id) => {
         fallidas.push(id);
       },
+      respaldo: respaldo
+        ? async (id) => {
+            const hecho = await respaldo(id);
+            if (hecho) sinMiniatura.delete(id);
+            return hecho;
+          }
+        : undefined,
     });
     return { gen, guardadas, fallidas, pedidas: () => pedidas };
   }
@@ -78,6 +89,17 @@ describe("crearGenerador", () => {
     // Otra vuelta no las repite.
     await b.gen.arrancar();
     expect(b.fallidas).toEqual(rotos);
+  });
+
+  it("lo que la interfaz no puede lo intenta el núcleo con ffmpeg (spec 031)", async () => {
+    const b = biblioteca([1, 2, 3], [1, 2], async (id) => {
+      if (id === 2) throw new Error("ffmpeg ha fallado");
+      return true;
+    });
+    await b.gen.arrancar();
+    expect(b.guardadas).toEqual([3]);
+    // El 1 lo hizo el respaldo; el 2 falló también con él.
+    expect(b.fallidas).toEqual([2]);
   });
 
   it("si se arranca mientras trabaja, da otra vuelta al terminar", async () => {

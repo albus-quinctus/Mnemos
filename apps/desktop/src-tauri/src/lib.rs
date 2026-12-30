@@ -982,6 +982,7 @@ pub fn run() {
             visionado::cancelar_visionado,
             visionado::uso_visionado,
             visionado::borrar_visionado,
+            visionado::miniatura_con_ffmpeg,
             comprobar::incorporar_sobrantes,
             desaparecidas::olvidar_desaparecidas,
             copias::copias,

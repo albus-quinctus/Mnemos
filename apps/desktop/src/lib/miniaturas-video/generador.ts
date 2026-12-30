@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { visionadoDisponible } from "#lib/visionado.ts";
 import { videoUrl } from "#lib/media.ts";
 
 // Miniaturas de vídeo (spec 019). El núcleo no descodifica vídeo: la interfaz
@@ -286,6 +287,11 @@ export interface Dependencias {
   sacar: (id: number) => Promise<Uint8Array>;
   guardar: (id: number, jpeg: Uint8Array) => Promise<void>;
   fallida: (id: number, motivo: string) => Promise<void>;
+  /**
+   * Si la interfaz no puede, que la saque y guarde el núcleo con ffmpeg
+   * (spec 031, solo en Windows). Devuelve si lo ha hecho.
+   */
+  respaldo?: (id: number) => Promise<boolean>;
 }
 
 /**
@@ -311,6 +317,7 @@ export function crearGenerador(deps: Dependencias) {
         try {
           await deps.guardar(id, await deps.sacar(id));
         } catch (e) {
+          if (await (deps.respaldo?.(id) ?? Promise.resolve(false)).catch(() => false)) continue;
           fallidas.add(id);
           await deps
             .fallida(id, e instanceof Error ? e.message : String(e))
@@ -352,6 +359,11 @@ const deTauri: Dependencias = {
   guardar: (id, jpeg) =>
     invoke("guardar_miniatura_video", jpeg, { headers: { id: String(id) } }),
   fallida: (id, motivo) => invoke("miniatura_video_fallida", { id, motivo }),
+  respaldo: async (id) => {
+    if (!(await visionadoDisponible())) return false;
+    await invoke("miniatura_con_ffmpeg", { id });
+    return true;
+  },
 };
 
 let actual: ReturnType<typeof crearGenerador> | null = null;
