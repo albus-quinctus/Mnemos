@@ -72,6 +72,9 @@
   }
 
   .titulo {
+    /* Sin ancho de partida: nunca baja a la línea oculta de la cabecera, sino
+       que ocupa lo que quede y se corta con «…». */
+    flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
     padding: 0;
@@ -108,6 +111,8 @@
   }
 
   .campo {
+    /* Como el título: nunca baja a la línea oculta, aunque el día sea estrecho. */
+    flex: 1 1 0;
     min-width: 0;
     width: 15rem;
     max-width: 100%;
