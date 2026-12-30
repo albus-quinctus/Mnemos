@@ -1,7 +1,7 @@
 # 014 · ffmpeg dentro de la versión de Windows para las copias de visionado
 
 - Fecha: 2026-12-30
-- Estado: propuesta
+- Estado: aceptada (30 dic 2026)
 
 ## Contexto
 WebView2, el motor web de MNEMOS en Windows, no reproduce HEVC salvo con GPU

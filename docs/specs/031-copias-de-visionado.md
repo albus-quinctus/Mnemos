@@ -1,6 +1,6 @@
 # 031 · Copias de visionado de vídeos en Windows
 
-- Estado: borrador
+- Estado: aprobada
 - Fase: F3
 
 ## Qué y por qué
