@@ -19,7 +19,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 imagesize = "0.15"
 jpeg-decoder = { version = "0.3", default-features = false }
 kamadak-exif = "0.6"
-quick-xml = { version = "0.42", default-features = false }
+quick-xml = { version = "0.43", default-features = false }
 rusqlite = { version = "0.44", features = ["backup", "bundled", "fallible_uint"] }
 same-file = "1"
 serde = { version = "1", features = ["derive"] }
