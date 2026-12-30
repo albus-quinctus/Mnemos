@@ -12,6 +12,7 @@ on:
     paths:
       - .github/workflows/portatil.yml
       - empaquetado/**
+      - tests/fixtures/video-hevc.mp4
       - apps/desktop/src-tauri/**
 
 permissions:
@@ -112,6 +113,72 @@ jobs:
         with:
           name: ejecutable-${{ runner.os }}
           path: ejecutable-${{ runner.os }}.tar
+
+  # ffmpeg.exe reducido de la versión de Windows (spec 031, decisión 014).
+  # Se compila desde Linux con mingw-w64 y se guarda en caché mientras el
+  # script no cambie.
+  ffmpeg-windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: ffmpeg-windows
+          key: ffmpeg-windows-${{ hashFiles('empaquetado/ffmpeg-windows.sh') }}
+      - name: Compilar ffmpeg.exe
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nasm pkg-config
+          empaquetado/ffmpeg-windows.sh ffmpeg-windows
+      - run: ls -l ffmpeg-windows && cat ffmpeg-windows/ffmpeg-compilacion.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-windows
+          path: ffmpeg-windows
+
+  # Que el ffmpeg.exe arranca en Windows y hace una copia de visionado de un
+  # HEVC girado (tests/fixtures/video-hevc.mp4).
+  probar-ffmpeg-windows:
+    needs: ffmpeg-windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffmpeg-windows
+          path: ffmpeg-windows
+      - name: Probar ffmpeg.exe
+        run: |
+          ff=ffmpeg-windows/ffmpeg.exe
+          "$ff" -hide_banner -version
+          encoders=$("$ff" -hide_banner -encoders)
+          for e in libx264 h264_mf aac mjpeg; do
+            grep -q " $e " <<< "$encoders" || { echo "Falta el codificador $e"; exit 1; }
+          done
+          if "$ff" -hide_banner -protocols | grep -qE '^ +(http|https|tcp)$'; then
+            echo "ffmpeg.exe no debe llevar protocolos de red"; exit 1
+          fi
+          convertir() { # <codificador> <salida>
+            "$ff" -hide_banner -nostdin -y -i tests/fixtures/video-hevc.mp4 \
+              -vf "scale=w=1920:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2" \
+              -c:v "$1" -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart \
+              -progress pipe:1 -nostats "$2"
+          }
+          convertir libx264 x264.mp4
+          # Ver que la copia se lee entera y sale en vertical (el giro aplicado).
+          "$ff" -hide_banner -i x264.mp4 -f null - 2>&1 | tee leer.txt
+          grep -q "Video: h264" leer.txt
+          grep -q "90x160" leer.txt
+          # h264_mf depende de Media Foundation, que puede faltar en Windows Server.
+          convertir h264_mf mf.mp4 || echo "::warning::h264_mf no funciona en este ejecutor"
+          "$ff" -hide_banner -nostdin -y -ss 0.5 -i tests/fixtures/video-hevc.mp4 \
+            -frames:v 1 -q:v 3 miniatura.jpg
+          ls -l x264.mp4 miniatura.jpg mf.mp4 2>/dev/null || true
 
   zip:
     needs: compilar
