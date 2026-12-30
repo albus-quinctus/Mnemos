@@ -904,6 +904,7 @@
   .cuadricula {
     position: relative;
     height: 100%;
+    overflow-x: hidden;
     overflow-y: auto;
     padding: 0 64px 24px 24px;
     contain: strict;
@@ -937,6 +938,25 @@
     font-size: 0.9rem;
     font-weight: 500;
     white-space: nowrap;
+    /* El título no pasa del sitio de su día: ni pisa el del día siguiente ni
+       la barra de meses, ni abre un desplazamiento lateral. Lo que no cabe
+       (el botón «Añadir título» de un día estrecho) baja a una segunda
+       línea que queda oculta. */
+    flex-wrap: wrap;
+    align-content: flex-start;
+    overflow: hidden;
+  }
+
+  /* Hace que la primera línea ocupe todo el alto del título, para que su
+     contenido siga centrado aunque haya una segunda línea oculta. */
+  .dia::before {
+    content: "";
+    height: 100%;
+  }
+
+  /* Con el título recortado, el contorno del foco va por dentro para que se vea. */
+  .dia :global(:focus-visible) {
+    outline-offset: -2px;
   }
 
   .fecha {
