@@ -59,7 +59,7 @@ para.
 - **Papelera (spec 015).** Eliminar para siempre un vídeo borra también su
   copia de visionado (es de `.mnemos/`, no un original).
 - **Detalles (spec 011).** Si se está viendo la copia, una línea más:
-  «Reproduciendo una copia de visionado (1080p)».
+  «Reproducción: Copia de visionado (hasta 1080p)».
 - **Lo demás no cambia:** Linux y macOS siguen como hoy, sin ffmpeg; duplicados,
   exportar, Comprobar y fotos con movimiento usan el original.
 
@@ -116,12 +116,12 @@ para.
        emite eventos, cancela matando el proceso y mueve el resultado.
 5. [x] Escritorio: el servidor local (decisión 013) sirve
        `…/visionado/<id>` con las mismas reglas que `…/video/<id>`.
-6. [ ] Interfaz: el visor pide la copia si existe, y si el vídeo falla muestra
+6. [x] Interfaz: el visor pide la copia si existe, y si el vídeo falla muestra
        la preparación con barra y «Cancelar»; cancelar al salir.
 7. [ ] Miniaturas de vídeo con ffmpeg cuando la interfaz no puede (Windows).
 8. [ ] Ajustes «Vídeos» (tamaño y «Borrar copias») y borrado de la copia al
        eliminar para siempre.
-9. [ ] Detalles: línea «Reproduciendo una copia de visionado».
+9. [x] Detalles: línea «Reproduciendo una copia de visionado».
 10. [ ] `originales_intactos` con preparar, cancelar y borrar copias; docs
        (`arquitectura.md`, `progreso.md`).
 11. [ ] Capturas de diseño (preparando, error, Ajustes) para el OK de Paulo.

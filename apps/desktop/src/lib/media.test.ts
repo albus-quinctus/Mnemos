@@ -4,7 +4,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (ruta: string, protocolo: string) => `${protocolo}://localhost/${ruta}`,
 }));
 
-import { fotoUrl, miniaturaUrl, movimientoUrl, originalUrl, videoUrl } from "./media";
+import { fotoUrl, miniaturaUrl, movimientoUrl, originalUrl, videoUrl, visionadoUrl } from "./media";
 
 const BASE = "http://127.0.0.1:41234/0123456789abcdef0123456789abcdef";
 
@@ -17,6 +17,7 @@ describe("URLs de medios (decisión 013)", () => {
     vi.stubGlobal("window", { __MNEMOS_MEDIOS__: BASE });
     expect(videoUrl(7)).toBe(`${BASE}/video/7`);
     expect(movimientoUrl(9)).toBe(`${BASE}/movimiento/9`);
+    expect(visionadoUrl(4)).toBe(`${BASE}/visionado/4`);
   });
 
   it("las imágenes siguen por mnemos://", () => {

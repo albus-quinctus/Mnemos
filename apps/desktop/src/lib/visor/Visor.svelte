@@ -63,7 +63,16 @@
   import { importadaEl, posicionDeOrigen, rutaOrigen } from "#lib/carpetas/carpetas.ts";
   import { abrirCarpeta, abrirEtiqueta, abrirLugar, abrirPila } from "#lib/navegacion.svelte.ts";
   import { lugarCompleto } from "#lib/explorar/explorar.ts";
-  import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl } from "#lib/media.ts";
+  import { fotoUrl, miniaturaUrl, movimientoUrl, videoUrl, visionadoUrl } from "#lib/media.ts";
+  import {
+    cancelarVisionado,
+    hayVisionado,
+    porcentaje,
+    prepararVisionado,
+    sePuedePreparar,
+    visionadoDisponible,
+    type EventoVisionado,
+  } from "#lib/visionado.ts";
   import { anotarRecarga, recargaDe } from "./recargas.svelte.ts";
   import { anotarTiempo } from "#lib/tiempos/tiempos.ts";
   import {
@@ -302,11 +311,83 @@
   let noReproducible = $state(false);
   let errorVideo = $state("");
   let abriendoFuera = $state(false);
+  // Copias de visionado (spec 031): solo en Windows, donde hay ffmpeg. Con
+  // copia, el `<video>` la reproduce a ella; sin copia y si el motor web no
+  // entiende el vídeo, se prepara con barra y «Cancelar».
+  let conVisionado = $state(false);
+  visionadoDisponible().then((si) => (conVisionado = si));
+  let usarCopia = $state(false);
+  let comprobandoCopia = $state(false);
+  let preparando = $state<number | null>(null);
   $effect(() => {
-    void foto?.id;
+    const id = foto?.id;
+    const video = esVideo;
     noReproducible = false;
     errorVideo = "";
+    usarCopia = false;
+    preparando = null;
+    if (id === undefined || !video || !conVisionado) {
+      comprobandoCopia = false;
+      return;
+    }
+    // Antes de cargar el original se mira si ya hay copia, para no pedir
+    // a WebView2 un vídeo que no va a poder leer.
+    let vigente = true;
+    comprobandoCopia = true;
+    hayVisionado(id)
+      .then((hay) => {
+        if (vigente) usarCopia = hay;
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (vigente) comprobandoCopia = false;
+      });
+    return () => {
+      vigente = false;
+      // Al pasar a otro elemento o cerrar el visor se cancela lo que haya.
+      if (preparando !== null) void cancelarVisionado(id).catch(() => {});
+    };
   });
+  onMount(() => {
+    let dejar: (() => void) | undefined;
+    let fuera = false;
+    listen<EventoVisionado>("visionado", ({ payload }) => alEventoVisionado(payload))
+      .then((f) => (fuera ? f() : (dejar = f)))
+      .catch(() => {});
+    return () => {
+      fuera = true;
+      dejar?.();
+    };
+  });
+
+  function alEventoVisionado(e: EventoVisionado) {
+    if (e.id !== foto?.id || preparando === null) return;
+    switch (e.estado) {
+      case "en_curso":
+        preparando = e.fraccion;
+        break;
+      case "lista":
+        preparando = null;
+        usarCopia = true;
+        noReproducible = false;
+        errorVideo = "";
+        break;
+      case "cancelada":
+        preparando = null;
+        noReproducible = true;
+        errorVideo = "Se ha cancelado la preparación.";
+        break;
+      case "fallida":
+        preparando = null;
+        noReproducible = true;
+        errorVideo = e.error ?? "";
+        break;
+    }
+  }
+
+  function cancelarPreparacion() {
+    if (foto && preparando !== null) void cancelarVisionado(foto.id).catch(() => {});
+  }
 
   // Vigilante de atascos: si el vídeo se queda parado reproduciendo, o en
   // pausa tras pedirle `play()`, se vuelve a crear el `<video>` (como cerrar
@@ -316,7 +397,8 @@
   let vigilante: Vigilante | null = null;
   $effect(() => {
     const id = idVideo;
-    if (id === undefined || !esVideo || noReproducible) return;
+    if (id === undefined || !esVideo || noReproducible || preparando !== null || comprobandoCopia)
+      return;
     const este = vigilarAtascos(() => reproductor, {
       reabrir(segundos, estado) {
         registrarVideo(id, `${estado}; se reabre en ${segundos.toFixed(2)} s`);
@@ -347,7 +429,19 @@
   }
 
   function alFallarVideo() {
-    errorVideo = describirErrorVideo(reproductor?.error ?? null);
+    const error = reproductor?.error ?? null;
+    if (foto && conVisionado && sePuedePreparar(error?.code, usarCopia)) {
+      const id = foto.id;
+      preparando = 0;
+      prepararVisionado(id).catch((e) => {
+        if (foto?.id !== id) return;
+        preparando = null;
+        errorVideo = String(e);
+        noReproducible = true;
+      });
+      return;
+    }
+    errorVideo = describirErrorVideo(error);
     noReproducible = true;
   }
 
@@ -1355,7 +1449,7 @@
   <div class="escenario" role="presentation" oncontextmenu={abrirContextual}>
     {#if foto}
       {#key foto.id}
-        {#if esVideo && !noReproducible}
+        {#if esVideo && !noReproducible && preparando === null && !comprobandoCopia}
           <!-- Controles nativos del motor web; se para solo al cambiar de
                elemento porque el `{#key}` lo vuelve a crear. -->
           {#key reaperturas}
@@ -1363,7 +1457,7 @@
             <video
               class="video"
               bind:this={reproductor}
-              src={videoUrl(foto.id)}
+              src={usarCopia ? visionadoUrl(foto.id) : videoUrl(foto.id)}
               poster={miniaturaUrl(foto.id)}
               controls
               autoplay
@@ -1382,6 +1476,21 @@
               onerror={alFallarVideo}
             ></video>
           {/key}
+        {:else if esVideo && comprobandoCopia}
+          <img class="miniatura" src={miniaturaUrl(foto.id)} alt="" draggable="false" />
+        {:else if esVideo && preparando !== null}
+          <img class="miniatura apagada" src={miniaturaUrl(foto.id)} alt="" draggable="false" />
+          <div class="no-reproducible" role="status">
+            <p>Preparando el vídeo para este equipo… {porcentaje(preparando)} %</p>
+            <progress class="barra-visionado" max="100" value={porcentaje(preparando)} aria-label="Preparación del vídeo"
+            ></progress>
+            <div class="acciones-visionado">
+              <button type="button" class="texto" onclick={cancelarPreparacion}>Cancelar</button>
+              <button type="button" class="texto" disabled={abriendoFuera} onclick={abrirFuera}>
+                Abrir con otra aplicación
+              </button>
+            </div>
+          </div>
         {:else if esVideo}
           <img class="miniatura apagada" src={miniaturaUrl(foto.id)} alt="" draggable="false" />
           <div class="no-reproducible" role="status">
@@ -1661,6 +1770,10 @@
           {/if}
           {#if esVideo}
             {@const ms = videoInfo?.duration_ms ?? info.duration_ms}
+            {#if usarCopia}
+              <dt>Reproducción</dt>
+              <dd>Copia de visionado (hasta 1080p)</dd>
+            {/if}
             {#if ms}<dt>Duración</dt><dd>{duracion(ms)}</dd>{/if}
             {#if videoInfo?.fps}
               <dt>Fotogramas</dt>
@@ -2350,6 +2463,17 @@
 
   .no-reproducible p {
     margin: 0;
+  }
+
+  .barra-visionado {
+    width: 240px;
+    height: 6px;
+    accent-color: var(--visor-acento);
+  }
+
+  .acciones-visionado {
+    display: flex;
+    gap: 16px;
   }
 
   .no-reproducible .detalle-error {
