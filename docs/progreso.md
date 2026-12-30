@@ -45,6 +45,9 @@ Las migraciones se aplican por posición: en `MIGRATIONS`, 0001…0016, 0019, 00
 
 Decisiones de Paulo: 7 copias diarias de la base (23 nov); las acciones sobre una pila afectan a toda la pila (salvo dentro de ella); «Guardar como copia» apila la copia con su original; las palabras clave del XMP se importan como etiquetas; sin valoración con estrellas (6 dic).
 
+## En estudio
+- **Spec 031, copias de visionado en Windows** (30 dic, borrador): WebView2 no reproduce HEVC sin la extensión de Microsoft; Paulo eligió llevar un ffmpeg reducido en la versión de Windows y convertir a H.264 bajo demanda (decisión 014, propuesta). Falta confirmar que los que fallan son HEVC y el OK de Paulo a la spec.
+
 ## Sin probar en equipo real
 - Windows y macOS (el zip compila en el CI; falta alguien con esos sistemas).
 - Live Photos y fotos con movimiento reales (Pixel, Samsung, iPhone); el botón de diapositivas de un recuerdo; acceso directo (012) en Linux y Windows; `MNEMOS_SIN_ACELERACION_VIDEO=1` con la AppImage del CI.
