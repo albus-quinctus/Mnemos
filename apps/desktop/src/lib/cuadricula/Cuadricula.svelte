@@ -145,7 +145,12 @@
   // volver a pedir la que antes dio 404. Las cargadas no se tocan.
   let versiones = $state.raw(new Map<number, number>());
   let fallidas = $state.raw(new Set<number>());
-  let cargadas = $state.raw(new Set<number>());
+  // Miniaturas ya pintadas. Se modifica en el sitio y `versionCargadas`
+  // avisa del cambio: copiar el conjunto en cada miniatura que llegaba
+  // costaba cada vez más al recorrer miles de fotos.
+  const cargadas = new Set<number>();
+  let versionCargadas = $state(0);
+  const estaCargada = (id: number) => versionCargadas >= 0 && cargadas.has(id);
 
   let contenedor = $state<HTMLDivElement>();
   let ancho = $state(0);
@@ -387,7 +392,7 @@
     );
     clearTimeout(temporizador);
     temporizador = setTimeout(() => {
-      const faltan = ids.filter((id) => !cargadas.has(id) && !fallidas.has(id));
+      const faltan = ids.filter((id) => !estaCargada(id) && !fallidas.has(id));
       if (faltan.length > 0) priorizarMiniaturas(faltan).catch(() => {});
     }, 150);
   });
@@ -409,7 +414,9 @@
   }
 
   function alCargar(id: number) {
-    if (!cargadas.has(id)) cargadas = new Set(cargadas).add(id);
+    if (cargadas.has(id)) return;
+    cargadas.add(id);
+    versionCargadas++;
   }
 
   // Registro de tiempos (spec 030): avisa una vez, un fotograma después de
@@ -425,7 +432,7 @@
       b.tipo === "fila" ? b.celdas.map((c) => fotos[c.indice]) : [],
     );
     const pintada = (f: FotoCuadricula) =>
-      cargadas.has(f.id) || fallidas.has(f.id) || f.thumbnail_failed || f.verify_problem === "falta";
+      estaCargada(f.id) || fallidas.has(f.id) || f.thumbnail_failed || f.verify_problem === "falta";
     if (!pantallaPintada(celdas, pintada)) return;
     medirPintado = false;
     requestAnimationFrame(() => anotarTiempo({ tipo: "cuadricula", miniaturas: celdas.length }));
@@ -644,7 +651,7 @@
                     alt={foto.name}
                     decoding="async"
                     draggable="false"
-                    class:lista={cargadas.has(foto.id)}
+                    class:lista={estaCargada(foto.id)}
                     onload={() => alCargar(foto.id)}
                   />
                 {/key}
