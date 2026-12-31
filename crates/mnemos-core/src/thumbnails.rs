@@ -112,8 +112,13 @@ impl Library {
     }
 
     /// Fotos sin miniatura en disco, sin contar las que ya fallaron con su
-    /// contenido actual, en el orden de la cuadrícula. Si dos fotos comparten
-    /// huella, solo sale una.
+    /// contenido actual, por ruta de la más nueva a la más vieja. Si dos fotos
+    /// comparten huella, solo sale una.
+    ///
+    /// Van por ruta y no en el orden de la cuadrícula para leer el disco casi
+    /// seguido: en un HDD, saltar entre carpetas lejanas cuesta más que
+    /// decodificar. `Originales/AAAA/MM/` deja las nuevas delante igualmente,
+    /// y las que se ven las adelanta la interfaz con `prioritize`.
     pub fn pending_thumbnails(&self) -> Result<Vec<ThumbnailJob>> {
         self.pending_where("1", &[])
     }
@@ -132,7 +137,7 @@ impl Library {
              LEFT JOIN thumbnail_failures f ON f.content_hash = p.content_hash
              WHERE p.content_hash IS NOT NULL AND f.content_hash IS NULL
                    AND p.media_kind = 'foto' AND {filter}
-             ORDER BY p.taken_local DESC, p.id DESC"
+             ORDER BY p.rel_path DESC"
         ))?;
         let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
             Ok((
@@ -779,6 +784,48 @@ mod tests {
         assert_eq!(fs::read_dir(tmp).map(|d| d.count()).unwrap_or(0), 0);
 
         assert_eq!(lib.generate_thumbnails().unwrap().written, 0);
+    }
+
+    #[test]
+    fn las_pendientes_van_por_ruta_aunque_las_fechas_se_crucen() {
+        let (dir, mut lib) = library();
+        let originals = dir.path().join("Originales");
+        for (n, rel) in [
+            "vuelta-1/a.png",
+            "vuelta-1/b.png",
+            "vuelta-2/a.png",
+            "vuelta-2/b.png",
+        ]
+        .iter()
+        .enumerate()
+        {
+            write_image(&originals.join(rel), 64, 48, n as u8);
+        }
+        lib.index().unwrap();
+        // Las copias de cada foto comparten fecha: por fecha se saltaría de
+        // una carpeta a otra en cada miniatura.
+        lib.conn
+            .execute(
+                "UPDATE photos SET taken_local = CASE WHEN rel_path LIKE '%a.png'
+                 THEN '2024-01-02T00:00:00' ELSE '2024-01-01T00:00:00' END",
+                [],
+            )
+            .unwrap();
+        let rutas: Vec<_> = lib
+            .pending_thumbnails()
+            .unwrap()
+            .into_iter()
+            .map(|j| j.rel_path.as_str().to_owned())
+            .collect();
+        assert_eq!(
+            rutas,
+            [
+                "Originales/vuelta-2/b.png",
+                "Originales/vuelta-2/a.png",
+                "Originales/vuelta-1/b.png",
+                "Originales/vuelta-1/a.png",
+            ]
+        );
     }
 
     #[test]
