@@ -217,6 +217,26 @@ export function visibles(bloques: Bloque[], desde: number, hasta: number): Bloqu
   return salida;
 }
 
+/**
+ * Índices de las fotos de `bloques` en el orden en que conviene generar sus
+ * miniaturas: primero las que se ven entre `desde` y `hasta`, luego las de
+ * debajo (hacia donde se suele seguir) y al final las de encima.
+ */
+export function ordenPrioridad(bloques: Bloque[], desde: number, hasta: number): number[] {
+  const vistas: number[] = [];
+  const debajo: number[] = [];
+  const encima: number[][] = [];
+  for (const b of bloques) {
+    if (b.tipo !== "fila") continue;
+    const indices = b.celdas.map((c) => c.indice);
+    if (b.y > hasta) debajo.push(...indices);
+    else if (b.y + b.alto < desde) encima.push(indices);
+    else vistas.push(...indices);
+  }
+  // Las filas de encima, de la más cercana a la más lejana.
+  return [...vistas, ...debajo, ...encima.reverse().flat()];
+}
+
 /** Mes de la marca que hay en `y`: el último que empieza antes. */
 export function mesEn(marcas: Marca[], y: number): string | undefined {
   let mes = marcas[0]?.mes;
