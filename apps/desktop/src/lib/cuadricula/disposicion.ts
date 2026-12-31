@@ -237,17 +237,26 @@ export function nombreMes(mes: string): string {
   return mayuscula(texto);
 }
 
+// Crear un formateador cuesta mucho más que usarlo, y la cuadrícula pide el
+// nombre de cada día que entra en pantalla: se crean una vez.
+const formatoDia = new Intl.DateTimeFormat("es", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+});
+const formatoDiaConAnio = new Intl.DateTimeFormat("es", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
 /** "2026-10-20" → "Lun, 20 oct"; de otros años, "Lun, 20 oct 2025". */
 export function nombreDia(dia: string, hoy = new Date()): string {
   const [anio, mes, numero] = dia.split("-").map(Number);
   const fecha = new Date(anio, mes - 1, numero);
-  const texto = fecha.toLocaleDateString("es", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    year: anio === hoy.getFullYear() ? undefined : "numeric",
-  });
-  return mayuscula(texto.replace(/\./g, ""));
+  const formato = anio === hoy.getFullYear() ? formatoDia : formatoDiaConAnio;
+  return mayuscula(formato.format(fecha).replace(/\./g, ""));
 }
 
 function mayuscula(texto: string): string {
