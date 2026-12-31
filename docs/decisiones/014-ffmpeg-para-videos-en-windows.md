@@ -63,7 +63,7 @@ eligió el 30 dic tras comparar estas opciones.
   gratuito el riesgo práctico es bajo (VLC, mpv o Kodi hacen lo mismo), pero no
   es cero. Usar `h264_mf` reduce la parte de codificar.
 - La primera vez que se abre un vídeo HEVC hay una espera (se mide en la prueba
-  real) y la biblioteca ocupa más (~10 MB por minuto a 1080p), con «Borrar
+  real) y la biblioteca ocupa más (unos 45 MB por minuto a 1080p, a 6 Mbit/s), con «Borrar
   copias» en Ajustes.
 - ffmpeg lee archivos que pueden venir de cualquier sitio: por eso va reducido,
   sin red, como proceso aparte y con versión fija que Dependabot no ve; hay que

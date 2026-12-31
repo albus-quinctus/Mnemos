@@ -1,6 +1,6 @@
 # 031 · Copias de visionado de vídeos en Windows
 
-- Estado: aprobada
+- Estado: en curso
 - Fase: F3
 
 ## Qué y por qué
@@ -122,7 +122,7 @@ para.
 8. [x] Ajustes «Vídeos» (tamaño y «Borrar copias») y borrado de la copia al
        eliminar para siempre.
 9. [x] Detalles: línea «Reproduciendo una copia de visionado».
-10. [ ] `originales_intactos` con preparar, cancelar y borrar copias; docs
+10. [x] `originales_intactos` con preparar, cancelar y borrar copias; docs
        (`arquitectura.md`, `progreso.md`).
-11. [ ] Capturas de diseño (preparando, error, Ajustes) para el OK de Paulo.
+11. [x] Capturas de diseño (preparando, error, Ajustes) para el OK de Paulo.
 12. [ ] Prueba de Paulo en Windows con los vídeos HEVC reales.
