@@ -26,6 +26,8 @@ Windows 10 / 11
    https://developer.microsoft.com/microsoft-edge/webview2/
 4. Para abrirlo desde Inicio o el escritorio la próxima vez: dentro de
    MNEMOS, "Añadir a este equipo" (abajo en el menú lateral).
+5. No borres ffmpeg.exe, que va junto a MNEMOS.exe: con él se ven los
+   vídeos que Windows no sabe reproducir (los HEVC del móvil).
 
 
 macOS 11 o posterior

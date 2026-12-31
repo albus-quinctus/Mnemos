@@ -163,25 +163,34 @@ jobs:
           if "$ff" -hide_banner -protocols | grep -qE '^ +(http|https|tcp)$'; then
             echo "ffmpeg.exe no debe llevar protocolos de red"; exit 1
           fi
-          convertir() { # <codificador> <salida>
-            "$ff" -hide_banner -nostdin -y -i tests/fixtures/video-hevc.mp4 \
-              -vf "scale=w=1920:h=1920:force_original_aspect_ratio=decrease:force_divisible_by=2" \
-              -c:v "$1" -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart \
-              -progress pipe:1 -nostats "$2"
+          # Los mismos argumentos que mnemos_core::viewing (ffmpeg_args y
+          # thumbnail_args): lado largo como mucho 1920 sin agrandar.
+          escala="scale=w='if(gte(iw,ih),trunc(min(1920,iw)/2)*2,-2)':h='if(gte(iw,ih),-2,trunc(min(1920,ih)/2)*2)'"
+          convertir() { # <salida> <argumentos del codificador...>
+            local salida=$1; shift
+            "$ff" -hide_banner -nostdin -loglevel error -y -i tests/fixtures/video-hevc.mp4 \
+              -map 0:v:0 -map '0:a:0?' -vf "$escala" "$@" -pix_fmt yuv420p -fpsmax 60 \
+              -c:a aac -b:a 160k -ac 2 -movflags +faststart -map_metadata -1 \
+              -progress pipe:1 -nostats -f mp4 "$salida"
           }
-          convertir libx264 x264.mp4
-          # Ver que la copia se lee entera y sale en vertical (el giro aplicado).
-          "$ff" -hide_banner -i x264.mp4 -f null - 2>&1 | tee leer.txt
+          convertir x264.mp4 -c:v libx264 -preset veryfast -crf 23 -maxrate 8M -bufsize 16M
+          # La copia se decodifica entera (sin el audio: el formato null pediría
+          # pcm_s16le, que no está), es H.264 y sale en vertical sin agrandar.
+          "$ff" -hide_banner -nostdin -i x264.mp4 -an -f null - 2>&1 | tee leer.txt
           grep -q "Video: h264" leer.txt
           grep -q "90x160" leer.txt
           # h264_mf depende de Media Foundation, que puede faltar en Windows Server.
-          convertir h264_mf mf.mp4 || echo "::warning::h264_mf no funciona en este ejecutor"
-          "$ff" -hide_banner -nostdin -y -ss 0.5 -i tests/fixtures/video-hevc.mp4 \
-            -frames:v 1 -q:v 3 miniatura.jpg
+          convertir mf.mp4 -c:v h264_mf -b:v 6M || echo "::warning::h264_mf no funciona en este ejecutor"
+          # Miniatura por la salida estándar, como extract_thumbnail.
+          "$ff" -hide_banner -nostdin -loglevel error -ss 0.500 -i tests/fixtures/video-hevc.mp4 \
+            -map 0:v:0 -frames:v 1 -vf "scale=w='min(1080,trunc(360*iw/ih/2)*2)':h=-2" \
+            -pix_fmt yuvj420p -c:v mjpeg -q:v 3 -f image2pipe pipe:1 > miniatura.jpg
+          test -s miniatura.jpg
+          [ "$(head -c 2 miniatura.jpg | od -An -tx1 | tr -d ' ')" = "ffd8" ]
           ls -l x264.mp4 miniatura.jpg mf.mp4 2>/dev/null || true
 
   zip:
-    needs: compilar
+    needs: [compilar, probar-ffmpeg-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -196,8 +205,13 @@ jobs:
           [ "$GITHUB_REF_TYPE" = tag ] || version="dev-${GITHUB_SHA::7}"
           mkdir disco
           for t in artefactos/*/*.tar; do tar -xf "$t" -C disco; done
+          # ffmpeg.exe va junto a MNEMOS.exe (spec 031): solo lo usa Windows.
+          cp artefactos/ffmpeg-windows/ffmpeg.exe disco/
           cp empaquetado/LEEME.txt empaquetado/mnemos-portatil.json empaquetado/MNEMOS.sh \
             empaquetado/AVISOS.txt disco/
+          # Versión, commits y opciones exactas de ffmpeg.exe, para su licencia.
+          { echo; echo "Compilación de ffmpeg.exe"; echo "------------------------";
+            cat artefactos/ffmpeg-windows/ffmpeg-compilacion.txt; } >> disco/AVISOS.txt
           cp LICENSE disco/LICENSE.txt
           chmod +x disco/MNEMOS.sh
           ls -la disco
