@@ -118,8 +118,8 @@ para.
        `…/visionado/<id>` con las mismas reglas que `…/video/<id>`.
 6. [x] Interfaz: el visor pide la copia si existe, y si el vídeo falla muestra
        la preparación con barra y «Cancelar»; cancelar al salir.
-7. [ ] Miniaturas de vídeo con ffmpeg cuando la interfaz no puede (Windows).
-8. [ ] Ajustes «Vídeos» (tamaño y «Borrar copias») y borrado de la copia al
+7. [x] Miniaturas de vídeo con ffmpeg cuando la interfaz no puede (Windows).
+8. [x] Ajustes «Vídeos» (tamaño y «Borrar copias») y borrado de la copia al
        eliminar para siempre.
 9. [x] Detalles: línea «Reproduciendo una copia de visionado».
 10. [ ] `originales_intactos` con preparar, cancelar y borrar copias; docs

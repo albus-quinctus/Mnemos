@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use mnemos_core::thumbnails::ThumbnailEvent;
 use mnemos_core::viewing::{self, ViewingUsage};
 use mnemos_core::{Library, PhotoMedia, RelPath};
 use serde::Serialize;
@@ -177,6 +178,32 @@ pub fn cancelar_visionado(id: i64, visionado: State<'_, Visionado>) {
     if let Some(m) = lock(&visionado.0).as_ref().filter(|m| m.id == id) {
         m.cancelar.store(true, Ordering::Relaxed);
     }
+}
+
+/// Saca con ffmpeg la miniatura de un vídeo que la interfaz no ha podido
+/// (spec 031, tarea 7), la guarda y avisa a la cuadrícula como la cola de
+/// miniaturas. Es asíncrono: ffmpeg corre fuera del hilo de la interfaz.
+#[tauri::command]
+pub async fn miniatura_con_ffmpeg(
+    id: i64,
+    app: AppHandle,
+    estado: State<'_, OpenLibrary>,
+) -> Result<(), String> {
+    let ffmpeg = ruta_ffmpeg().ok_or_else(|| mnemos_core::Error::FfmpegMissing.to_string())?;
+    let (root, trabajo) = with_library(&estado, |lib| {
+        Ok((lib.root().to_path_buf(), lib.viewing_job(id)?))
+    })?;
+    let trabajo = trabajo.ok_or("no es un vídeo de la biblioteca")?;
+    let jpeg = tauri::async_runtime::spawn_blocking(move || {
+        viewing::extract_thumbnail(&ffmpeg, &root, &trabajo)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    let copias = with_library(&estado, |lib| lib.save_video_thumbnail(id, &jpeg))?
+        .ok_or("no es un vídeo de la biblioteca")?;
+    let _ = app.emit("miniaturas", ThumbnailEvent::Ready { photo_ids: copias });
+    Ok(())
 }
 
 /// Cuántas copias de visionado hay y cuánto ocupan (Ajustes).
