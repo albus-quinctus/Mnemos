@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use mnemos_core::thumbnails::{DEFAULT_WORKERS, ThumbnailEvent};
+use mnemos_core::thumbnails::{ThumbnailEvent, default_workers};
 use mnemos_core::{
     EditSummary, ExportSize, ImportReport, Library, LibraryInfo, Month, PhotoDetails, Progreso,
     SearchFilters, SearchQuery, ThumbnailQueue, TimelineCursor, TimelinePage,
@@ -244,7 +244,7 @@ fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Re
     let emitter = app.clone();
     let recuento = tiempos::Recuento::nuevo().map(Arc::new);
     let contador = recuento.clone();
-    let queue = ThumbnailQueue::start(root, DEFAULT_WORKERS, move |event| {
+    let queue = ThumbnailQueue::start(root, default_workers(), move |event| {
         if let Some(contador) = &contador {
             contador.contar(&event);
         }
