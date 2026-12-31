@@ -43,6 +43,9 @@ pub enum Kind {
     Video,
     /// El clip incrustado de una foto con movimiento, por trozos (spec 025).
     Motion,
+    /// La copia de visionado de un vídeo (spec 031). Se sirve como un vídeo
+    /// más: ver `visionado::como_video`.
+    Viewing,
 }
 
 /// Lee `/miniatura/<id>` o `/foto/<id>`. La barra puede llegar codificada
@@ -59,6 +62,7 @@ pub fn parse(path: &str) -> Option<(Kind, i64)> {
         "original" => Kind::Original,
         "video" => Kind::Video,
         "movimiento" => Kind::Motion,
+        "visionado" => Kind::Viewing,
         _ => return None,
     };
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
@@ -87,7 +91,7 @@ pub fn respond(
             Kind::Thumbnail => "m",
             Kind::Photo => "f",
             Kind::Original => "o",
-            Kind::Video | Kind::Motion => "v",
+            Kind::Video | Kind::Motion | Kind::Viewing => "v",
         };
         match version {
             Some(v) => format!("\"{prefix}-e{v}-{h}\""),
@@ -119,7 +123,7 @@ pub fn respond(
         // Se atienden con `respond_video` y `respond_clip`, que necesitan la
         // cabecera `Range`.
         Kind::Video => respond_video(&media.rel_path.to_path(root), None),
-        Kind::Motion => status(StatusCode::NOT_FOUND),
+        Kind::Motion | Kind::Viewing => status(StatusCode::NOT_FOUND),
         Kind::Photo | Kind::Original => {
             let path = media.rel_path.to_path(root);
             if let Some(edit) = edit {
@@ -517,6 +521,7 @@ mod tests {
         assert_eq!(parse("/video/3"), Some((Kind::Video, 3)));
         assert_eq!(parse("/movimiento/5"), Some((Kind::Motion, 5)));
         assert_eq!(parse("/movimiento%2F5"), Some((Kind::Motion, 5)));
+        assert_eq!(parse("/visionado/8"), Some((Kind::Viewing, 8)));
         for bad in [
             "/",
             "/foto/",

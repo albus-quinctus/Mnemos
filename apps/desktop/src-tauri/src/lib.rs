@@ -26,6 +26,7 @@ mod portatil;
 mod servidor_medios;
 mod tiempos;
 mod videos;
+mod visionado;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -140,6 +141,8 @@ fn adoptar(
     // Primero se paran las colas anteriores, para no mezclar bibliotecas.
     lock(&miniaturas.0).take();
     lugares::cancelar(app);
+    // Copias de visionado a medias de una sesión anterior (spec 031).
+    lib.clean_partial_viewing();
     *lock(&estado.0) = Some(lib);
     start_thumbnails(app, &root, miniaturas)?;
     pilas::agrupar_al_abrir(app, &root);
@@ -696,7 +699,7 @@ fn registro_video() -> bool {
 }
 
 /// Atiende `mnemos://localhost/miniatura/<id>`, `…/foto/<id>`, `…/original/<id>`,
-/// `…/video/<id>` y `…/movimiento/<id>` (spec 025).
+/// `…/video/<id>`, `…/movimiento/<id>` (spec 025) y `…/visionado/<id>` (spec 031).
 fn serve(
     app: &AppHandle,
     request: &tauri::http::Request<Vec<u8>>,
@@ -737,6 +740,9 @@ fn serve(
         Some((root, Ok(Some(media)))) => (root, media),
         Some((_, Err(_))) => return media::status(StatusCode::INTERNAL_SERVER_ERROR),
         _ => return media::status(StatusCode::NOT_FOUND),
+    };
+    let Some((kind, media)) = visionado::como_video(kind, media) else {
+        return media::status(StatusCode::NOT_FOUND);
     };
     if matches!(kind, media::Kind::Video | media::Kind::Motion) {
         let range = request
@@ -862,6 +868,9 @@ fn servir_video_local(
         }
         _ => return media::status(StatusCode::NOT_FOUND).into(),
     };
+    let Some((kind, media)) = visionado::como_video(kind, media) else {
+        return media::status(StatusCode::NOT_FOUND).into();
+    };
     responder_video(
         app,
         kind,
@@ -953,6 +962,7 @@ pub fn run() {
         .manage(lugares::Lugares::default())
         .manage(parecidas::Parecidas::default())
         .manage(movimiento::ClipsTemporales::default())
+        .manage(visionado::Visionado::default())
         .plugin(tauri_plugin_dialog::init())
         // Solo desde Rust (spec 020): ningún permiso suyo en `capabilities/`.
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -966,6 +976,12 @@ pub fn run() {
             comprobar::comprobacion_estado,
             comprobar::comprobar,
             comprobar::cancelar_comprobacion,
+            visionado::visionado_disponible,
+            visionado::hay_visionado,
+            visionado::preparar_visionado,
+            visionado::cancelar_visionado,
+            visionado::uso_visionado,
+            visionado::borrar_visionado,
             comprobar::incorporar_sobrantes,
             desaparecidas::olvidar_desaparecidas,
             copias::copias,

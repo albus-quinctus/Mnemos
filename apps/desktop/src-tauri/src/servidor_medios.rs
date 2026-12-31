@@ -530,7 +530,7 @@ fn ruta(destino: &str, clave: &str) -> Option<(Kind, i64)> {
         return None;
     }
     match media::parse(resto)? {
-        (kind @ (Kind::Video | Kind::Motion), id) => Some((kind, id)),
+        (kind @ (Kind::Video | Kind::Motion | Kind::Viewing), id) => Some((kind, id)),
         _ => None,
     }
 }

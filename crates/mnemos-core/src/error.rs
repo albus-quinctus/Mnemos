@@ -126,6 +126,18 @@ pub enum Error {
 
     #[error("receta de edición: {0}")]
     Recipe(#[from] mnemos_imaging::recipe::RecipeError),
+
+    #[error("falta el componente de vídeo de MNEMOS (ffmpeg)")]
+    FfmpegMissing,
+
+    #[error("se ha cancelado la preparación del vídeo")]
+    ViewingCancelled,
+
+    #[error("no queda sitio en el disco")]
+    DiskFull,
+
+    #[error("no se ha podido preparar el vídeo: {0}")]
+    ViewingFailed(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

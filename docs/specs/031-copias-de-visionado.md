@@ -109,12 +109,12 @@ para.
 2. [ ] Empaquetado: `ffmpeg.exe` junto a `mnemos.exe` en el zip y como
        `externalBin`; `AVISOS.txt` con su licencia, versión, opciones de
        compilación y dónde está el código fuente.
-3. [ ] Núcleo: módulo `visionado` con la ruta por huella, limpieza de `tmp/`
+3. [x] Núcleo: módulo `viewing` con la ruta por huella, limpieza de `tmp/`
        al abrir, tamaño total y borrado; pruebas con `tests/fixtures/`.
-4. [ ] Escritorio: comando `preparar_visionado(id)` que lanza ffmpeg sin
+4. [x] Escritorio: comando `preparar_visionado(id)` que lanza ffmpeg sin
        consola (`CREATE_NO_WINDOW`), lee el progreso (`-progress pipe:1`),
        emite eventos, cancela matando el proceso y mueve el resultado.
-5. [ ] Escritorio: el servidor local (decisión 013) sirve
+5. [x] Escritorio: el servidor local (decisión 013) sirve
        `…/visionado/<id>` con las mismas reglas que `…/video/<id>`.
 6. [ ] Interfaz: el visor pide la copia si existe, y si el vídeo falla muestra
        la preparación con barra y «Cancelar»; cancelar al salir.
