@@ -174,8 +174,9 @@ jobs:
               -progress pipe:1 -nostats -f mp4 "$salida"
           }
           convertir x264.mp4 -c:v libx264 -preset veryfast -crf 23 -maxrate 8M -bufsize 16M
-          # La copia se decodifica entera, es H.264 y sale en vertical sin agrandar.
-          "$ff" -hide_banner -nostdin -i x264.mp4 -f null - 2>&1 | tee leer.txt
+          # La copia se decodifica entera (sin el audio: el formato null pediría
+          # pcm_s16le, que no está), es H.264 y sale en vertical sin agrandar.
+          "$ff" -hide_banner -nostdin -i x264.mp4 -an -f null - 2>&1 | tee leer.txt
           grep -q "Video: h264" leer.txt
           grep -q "90x160" leer.txt
           # h264_mf depende de Media Foundation, que puede faltar en Windows Server.
