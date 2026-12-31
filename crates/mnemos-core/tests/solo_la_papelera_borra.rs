@@ -149,6 +149,11 @@ const PERMITIDAS: &[(&str, &str, &str)] = &[
         "copias de visionado a medias .mnemos/tmp/visionado-* (spec 031)",
     ),
     (
+        "thumbnails.rs",
+        "fs::remove_file(&path)",
+        "miniatura a medias: ruta sacada de la huella dentro de .mnemos/miniaturas/",
+    ),
+    (
         "viewing.rs",
         "fs::remove_file(path)",
         "borrar copias: solo <huella>.mp4 dentro de .mnemos/visionado/v1/",

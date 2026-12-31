@@ -21,7 +21,6 @@ use mnemos_imaging::recipe::Geometry;
 use crate::db;
 use crate::edits::StoredRecipe;
 use crate::error::Result;
-use crate::files::write_synced;
 use crate::library::{DATA_DIR, DB_FILE, Library, TMP_DIR};
 use crate::paths::{RelPath, is_content_hash};
 
@@ -279,8 +278,46 @@ fn make_thumbnail_reading(
     Ok(Outcome::Written)
 }
 
-/// Escribe una miniatura en `.mnemos/tmp/` y la mueve a `dest`, para que un
-/// corte nunca deje una a medias.
+/// Si una miniatura está entera: empieza y acaba como un JPEG.
+///
+/// Las miniaturas se escriben sin `fsync` (es caché: llevar cada una al disco
+/// costaba 39 ms en un HDD exFAT, casi la mitad del tiempo), así que tras un
+/// corte de luz puede quedar alguna vacía o a medias. Quien la lee la
+/// comprueba con esta función, la borra y se vuelve a generar.
+pub fn is_complete_thumbnail(jpeg: &[u8]) -> bool {
+    jpeg.len() >= 4 && jpeg.starts_with(&[0xFF, 0xD8]) && jpeg.ends_with(&[0xFF, 0xD9])
+}
+
+/// Lee la miniatura de esta huella (y versión editada) de la biblioteca de
+/// `root`. Si está a medias, la borra (es caché de `.mnemos/miniaturas/`) y
+/// responde como si no estuviera, para que se rehaga. La ruta sale siempre de
+/// la huella, así que nunca puede apuntar a un original.
+pub fn read_thumbnail(
+    root: &Path,
+    content_hash: &str,
+    edit_version: Option<u32>,
+) -> io::Result<Vec<u8>> {
+    let Some(rel) = thumbnail_rel_path_for(content_hash, edit_version) else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "la huella no es válida",
+        ));
+    };
+    let path = root.join(rel);
+    let jpeg = mnemos_imaging::read_regular_limited(&path, mnemos_imaging::MAX_THUMBNAIL_FILE)?;
+    if is_complete_thumbnail(&jpeg) {
+        return Ok(jpeg);
+    }
+    let _ = fs::remove_file(&path);
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "la miniatura estaba a medias",
+    ))
+}
+
+/// Escribe una miniatura en `.mnemos/tmp/` y la mueve a `dest`: mientras la
+/// app funciona, nadie ve una a medias. No se lleva al disco con `fsync`
+/// (ver [`is_complete_thumbnail`]).
 fn write_thumbnail(root: &Path, dest: &Path, content_hash: &str, jpeg: &[u8]) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let tmp_dir = root.join(DATA_DIR).join(TMP_DIR);
@@ -291,7 +328,7 @@ fn write_thumbnail(root: &Path, dest: &Path, content_hash: &str, jpeg: &[u8]) ->
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let written = write_synced(&part, jpeg)
+    let written = fs::write(&part, jpeg)
         .and_then(|()| fs::create_dir_all(dest.parent().unwrap_or(root)))
         .and_then(|()| fs::rename(&part, dest));
     if let Err(err) = written {
@@ -368,6 +405,7 @@ impl Library {
             return Ok(None);
         };
         let valid = jpeg.len() <= MAX_VIDEO_THUMBNAIL
+            && is_complete_thumbnail(jpeg)
             && mnemos_imaging::jpeg_size(jpeg).is_some_and(|(w, h)| {
                 (1..=mnemos_imaging::THUMBNAIL_MAX_WIDTH).contains(&w)
                     && (1..=mnemos_imaging::THUMBNAIL_HEIGHT).contains(&h)
@@ -741,6 +779,46 @@ mod tests {
         assert_eq!(fs::read_dir(tmp).map(|d| d.count()).unwrap_or(0), 0);
 
         assert_eq!(lib.generate_thumbnails().unwrap().written, 0);
+    }
+
+    #[test]
+    fn reconoce_una_miniatura_a_medias() {
+        assert!(is_complete_thumbnail(&[0xFF, 0xD8, 0xFF, 0xD9]));
+        assert!(!is_complete_thumbnail(&[]));
+        assert!(!is_complete_thumbnail(&[0; 4096]));
+        assert!(!is_complete_thumbnail(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 16]));
+    }
+
+    #[test]
+    fn una_miniatura_a_medias_se_borra_al_leerla_y_se_rehace() {
+        let (dir, mut lib) = library();
+        write_image(&dir.path().join("Originales/a.png"), 800, 600, 1);
+        lib.index().unwrap();
+        assert_eq!(lib.generate_thumbnails().unwrap().written, 1);
+        let (id, hash): (i64, String) = lib
+            .conn
+            .query_row("SELECT id, content_hash FROM photos", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        let thumb = lib.thumbnail_path(&hash).unwrap();
+        let entera = fs::read(&thumb).unwrap();
+        assert!(is_complete_thumbnail(&entera));
+        assert_eq!(read_thumbnail(dir.path(), &hash, None).unwrap(), entera);
+
+        // Como tras un corte de luz: el archivo está, pero cortado.
+        fs::write(&thumb, &entera[..entera.len() / 2]).unwrap();
+        let err = read_thumbnail(dir.path(), &hash, None).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert!(!thumb.exists());
+
+        // Vuelve a estar pendiente y se genera igual que antes.
+        assert_eq!(
+            lib.pending_thumbnail(id).unwrap().map(|j| j.photo_id),
+            Some(id)
+        );
+        assert_eq!(lib.generate_thumbnails().unwrap().written, 1);
+        assert_eq!(fs::read(&thumb).unwrap(), entera);
     }
 
     #[test]

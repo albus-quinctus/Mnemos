@@ -281,10 +281,26 @@ fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Re
     Ok(())
 }
 
-/// Adelanta las miniaturas de las fotos que se ven en pantalla.
+/// Adelanta las miniaturas de las fotos que se ven en pantalla. Las que no
+/// están en la cola (por ejemplo, una que estaba a medias y se ha borrado al
+/// servirla) se añaden.
 #[tauri::command]
-fn priorizar_miniaturas(ids: Vec<i64>, miniaturas: State<'_, Thumbnails>) {
+fn priorizar_miniaturas(
+    ids: Vec<i64>,
+    miniaturas: State<'_, Thumbnails>,
+    estado: State<'_, OpenLibrary>,
+) {
+    // Primero la biblioteca y luego la cola, sin tener los dos cerrojos a la vez.
+    let faltan = with_library(&estado, |lib| {
+        let mut jobs = Vec::new();
+        for &id in &ids {
+            jobs.extend(lib.pending_thumbnail(id)?);
+        }
+        Ok(jobs)
+    })
+    .unwrap_or_default();
     if let Some(queue) = lock(&miniaturas.0).as_ref() {
+        queue.push(faltan);
         queue.prioritize(&ids);
     }
 }

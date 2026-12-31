@@ -33,7 +33,7 @@ Quiero ver mis fotos en la aplicación: recorrer toda la biblioteca en una cuadr
 - Para crear una miniatura nunca se decodifica la foto completa si se puede evitar: de un JPEG se decodifica una versión reducida y de un RAW solo se extrae su vista previa.
 - Se generan en segundo plano después de importar o indexar, y también cuando falta alguna al abrir la biblioteca. Las fotos que hay en pantalla van primero.
 - Se trabaja con pocos hilos, 2 por defecto, porque en un HDD leer muchos archivos a la vez es más lento que leerlos en orden.
-- Una miniatura se escribe primero en `.mnemos/tmp/` y luego se mueve a su sitio, así que un corte nunca deja una miniatura a medias.
+- Una miniatura se escribe primero en `.mnemos/tmp/` y luego se mueve a su sitio, así que mientras la app funciona nadie ve una a medias. No se lleva al disco con `fsync`: es caché, y en un HDD exFAT costaba 39 ms por miniatura, casi la mitad del tiempo (decisión de Paulo, 31 dic 2026). Tras un corte de luz puede quedar alguna vacía o cortada: al servirla (o al calcular Parecidas) se comprueba que empieza y acaba como un JPEG; si no, se borra y se vuelve a generar.
 - Si una foto no se puede decodificar, se anota el error y se muestra el marcador. No se reintenta en cada arranque, solo cuando cambia el archivo.
 
 ### Servir imágenes a la interfaz
