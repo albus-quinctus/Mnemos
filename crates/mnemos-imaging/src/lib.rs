@@ -44,8 +44,8 @@ pub use thumbnail::{
     EXPORT_MAX_SIDE, EXPORT_QUALITY, export_image, export_image_edited, export_size,
 };
 pub use thumbnail::{
-    THUMBNAIL_HEIGHT, THUMBNAIL_MAX_WIDTH, THUMBNAIL_QUALITY, Thumbnail, ThumbnailError, thumbnail,
-    thumbnail_edited, thumbnail_size,
+    Source, THUMBNAIL_HEIGHT, THUMBNAIL_MAX_WIDTH, THUMBNAIL_QUALITY, Thumbnail, ThumbnailError,
+    read_source, thumbnail, thumbnail_edited, thumbnail_of_source, thumbnail_size,
 };
 pub use video::{VIDEO_EXTENSIONS, VideoInfo, is_video, video_info};
 pub use xmp::{XMP_MAX_BYTES, XmpData, parse_xmp, read_xmp, read_xmp_sidecar};

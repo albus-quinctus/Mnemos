@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
-use mnemos_core::thumbnails::DEFAULT_WORKERS;
+use mnemos_core::thumbnails::default_workers;
 use mnemos_core::{
     Library, Scope, SearchQuery, ThumbnailEvent, ThumbnailQueue, TimelineCursor, View,
 };
@@ -91,11 +91,11 @@ fn biblioteca_de_10000_fotos() {
     assert_eq!(informe.unchanged as usize, total);
 
     // Miniaturas con la misma cola y los mismos hilos que la aplicación.
-    let ((), _) = medir(&format!("miniaturas ({DEFAULT_WORKERS} hilos)"), || {
+    let ((), _) = medir(&format!("miniaturas ({} hilos)", default_workers()), || {
         let trabajos = lib.pending_thumbnails().unwrap();
         assert_eq!(trabajos.len(), total);
         let (tx, rx) = mpsc::channel();
-        let cola = ThumbnailQueue::start(&raiz, DEFAULT_WORKERS, move |evento| {
+        let cola = ThumbnailQueue::start(&raiz, default_workers(), move |evento| {
             let _ = tx.send(evento);
         })
         .unwrap();

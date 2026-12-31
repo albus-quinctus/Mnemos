@@ -9,7 +9,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
@@ -29,8 +29,13 @@ use crate::paths::{RelPath, is_content_hash};
 /// tamaño o su calidad, para regenerarlas todas.
 pub const THUMBNAILS_DIR: &str = ".mnemos/miniaturas/v1";
 
-/// Hilos por defecto: en un HDD leer muchos archivos a la vez es más lento.
-pub const DEFAULT_WORKERS: usize = 2;
+/// Hilos por defecto: uno por núcleo, entre 2 y 4. Lo que más cuesta es
+/// decodificar el JPEG, que va por núcleos; la lectura del disco va de una en
+/// una (ver `Shared::reading`), así que un HDD no salta entre varios archivos
+/// aunque haya más hilos.
+pub fn default_workers() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4))
+}
 
 /// Foto cuya miniatura falta.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,12 +168,37 @@ impl Library {
         Ok(jobs)
     }
 
-    /// Genera ahora, en este hilo, todas las miniaturas que faltan.
+    /// Genera ahora todas las miniaturas que faltan, con
+    /// [`default_workers`] hilos, y espera a que acaben.
     pub fn generate_thumbnails(&self) -> Result<ThumbnailReport> {
+        let jobs = self.pending_thumbnails()?;
+        let root = &self.root;
+        let next = AtomicUsize::new(0);
+        let reading = Mutex::new(());
+        let gone = AtomicBool::new(false);
+        let done = Mutex::new(Vec::with_capacity(jobs.len()));
+        std::thread::scope(|s| {
+            for _ in 0..default_workers().min(jobs.len()) {
+                s.spawn(|| {
+                    while !gone.load(Ordering::Relaxed) {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(job) = jobs.get(i) else { break };
+                        let outcome = make_thumbnail_reading(root, job, Some(&reading));
+                        if outcome.is_err() && !root.join(DATA_DIR).is_dir() {
+                            gone.store(true, Ordering::Relaxed);
+                        }
+                        lock(&done).push((i, outcome));
+                    }
+                });
+            }
+        });
+        let mut done = done.into_inner().unwrap_or_else(|e| e.into_inner());
+        done.sort_by_key(|(i, _)| *i);
         let mut report = ThumbnailReport::default();
-        for job in self.pending_thumbnails()? {
+        for (i, outcome) in done {
+            let job = &jobs[i];
             let path = job.rel_path.as_str().to_owned();
-            match make_thumbnail(&self.root, &job) {
+            match outcome {
                 Ok(Outcome::Written) => report.written += 1,
                 Ok(Outcome::AlreadyThere) => {}
                 Ok(Outcome::Failed(message)) => {
@@ -204,6 +234,16 @@ pub struct ThumbnailReport {
 /// `.mnemos/ediciones/`; si esa versión ya no existe o la receta está dañada,
 /// el trabajo falla (y no se anota: la miniatura del original sigue).
 pub fn make_thumbnail(root: &Path, job: &ThumbnailJob) -> io::Result<Outcome> {
+    make_thumbnail_reading(root, job, None)
+}
+
+/// Como [`make_thumbnail`]; si hay `reading`, el original se lee con ese
+/// cerrojo tomado, para que varios hilos no lean del disco a la vez.
+fn make_thumbnail_reading(
+    root: &Path,
+    job: &ThumbnailJob,
+    reading: Option<&Mutex<()>>,
+) -> io::Result<Outcome> {
     let Some(rel) = job.rel_path_of_thumbnail() else {
         return Ok(Outcome::Failed("la huella de la foto no es válida".into()));
     };
@@ -223,7 +263,13 @@ pub fn make_thumbnail(root: &Path, job: &ThumbnailJob) -> io::Result<Outcome> {
         },
     };
     let path = job.rel_path.to_path(root);
-    let thumb = match mnemos_imaging::thumbnail_edited(&path, job.orientation, &geometry) {
+    let source = {
+        let _turn = reading.map(lock);
+        mnemos_imaging::read_source(&path)
+    };
+    let thumb = match source
+        .and_then(|source| mnemos_imaging::thumbnail_of_source(source, job.orientation, &geometry))
+    {
         Ok(thumb) => thumb,
         Err(mnemos_imaging::ThumbnailError::Io(err)) => return Err(err),
         Err(err) => return Ok(Outcome::Failed(err.to_string())),
@@ -414,6 +460,9 @@ struct Shared {
     wake: Condvar,
     /// Conexión propia para anotar fallos y saber qué fotos comparten huella.
     conn: Mutex<Connection>,
+    /// Turno para leer del disco: los hilos decodifican a la vez, pero leen
+    /// los originales de uno en uno.
+    reading: Mutex<()>,
     on_event: Box<dyn Fn(ThumbnailEvent) + Send + Sync>,
 }
 
@@ -438,6 +487,7 @@ impl ThumbnailQueue {
             jobs: Mutex::new(Jobs::default()),
             wake: Condvar::new(),
             conn: Mutex::new(conn),
+            reading: Mutex::new(()),
             on_event: Box::new(on_event),
         });
         let workers = (0..workers.max(1))
@@ -533,7 +583,7 @@ fn work(shared: &Shared) {
                 jobs = shared.wake.wait(jobs).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let event = match make_thumbnail(&shared.root, &job) {
+        let event = match make_thumbnail_reading(&shared.root, &job, Some(&shared.reading)) {
             Ok(Outcome::Written | Outcome::AlreadyThere) => ThumbnailEvent::Ready {
                 photo_ids: sharing(shared, &job),
             },
@@ -755,7 +805,7 @@ mod tests {
 
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
-        let queue = ThumbnailQueue::start(dir.path(), DEFAULT_WORKERS, move |event| {
+        let queue = ThumbnailQueue::start(dir.path(), default_workers(), move |event| {
             lock(&tx).send(event).unwrap();
         })
         .unwrap();
@@ -808,7 +858,7 @@ mod tests {
         lib.index().unwrap();
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
-        let queue = ThumbnailQueue::start(dir.path(), DEFAULT_WORKERS, move |event| {
+        let queue = ThumbnailQueue::start(dir.path(), default_workers(), move |event| {
             lock(&tx).send(event).unwrap();
         })
         .unwrap();

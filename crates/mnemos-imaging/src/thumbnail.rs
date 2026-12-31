@@ -80,13 +80,7 @@ pub fn thumbnail_edited(
     orientation: u16,
     geometry: &Geometry,
 ) -> Result<Thumbnail, ThumbnailError> {
-    generate(
-        path,
-        orientation,
-        geometry,
-        thumbnail_size,
-        THUMBNAIL_QUALITY,
-    )
+    thumbnail_of_source(read_source(path)?, orientation, geometry)
 }
 
 /// Lado mayor de las imágenes que se generan para el visor.
@@ -255,12 +249,50 @@ pub(crate) fn decode(
     orientation: u16,
     size: Cover,
 ) -> Result<Decoded, ThumbnailError> {
+    decode_source(read_source(path)?, orientation, size)
+}
+
+/// Lo que hay que leer del disco para hacer la miniatura de una foto: la
+/// imagen entera o, en un RAW, su vista previa. Separar la lectura de la
+/// decodificación deja que la cola lea los archivos de uno en uno (un HDD
+/// pierde mucho saltando entre varios) y decodifique con varios hilos.
+pub struct Source {
+    bytes: Vec<u8>,
+    is_raw: bool,
+}
+
+/// Lee del disco lo que necesita [`thumbnail_of_source`].
+pub fn read_source(path: &Path) -> Result<Source, ThumbnailError> {
     let is_raw = crate::is_raw(path);
     let bytes = if is_raw {
         crate::raw_preview(path)?.ok_or(ThumbnailError::Unsupported)?
     } else {
         read_image(path)?
     };
+    Ok(Source { bytes, is_raw })
+}
+
+/// Como [`thumbnail_edited`], con el archivo ya leído por [`read_source`].
+pub fn thumbnail_of_source(
+    source: Source,
+    orientation: u16,
+    geometry: &Geometry,
+) -> Result<Thumbnail, ThumbnailError> {
+    let cover = |w: u32, h: u32| cover_size(w, h, geometry, thumbnail_size);
+    render(
+        decode_source(source, orientation, &cover)?,
+        orientation,
+        geometry,
+        thumbnail_size,
+        THUMBNAIL_QUALITY,
+    )
+}
+
+fn decode_source(
+    Source { bytes, is_raw }: Source,
+    orientation: u16,
+    size: Cover,
+) -> Result<Decoded, ThumbnailError> {
     if !is_raw && !bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
         if reader.format().is_none() {
