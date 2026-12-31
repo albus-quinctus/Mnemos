@@ -147,7 +147,8 @@ impl Library {
                 break;
             }
             // Con una huella no válida no hay miniatura de la que partir.
-            let thumb = self.thumbnail_path(&p.content_hash).filter(|t| t.is_file());
+            // Una miniatura a medias se borra y cuenta como que aún no está.
+            let thumb = crate::thumbnails::read_thumbnail(&self.root, &p.content_hash, None).ok();
             let failure: Option<String> = self
                 .conn
                 .query_row(
@@ -159,7 +160,7 @@ impl Library {
             let result = if let Some(message) = failure {
                 Some(Err(message))
             } else if let Some(thumb) = thumb {
-                Some(mnemos_imaging::perceptual_hash_file(&thumb).map_err(|e| e.to_string()))
+                Some(mnemos_imaging::perceptual_hash_bytes(thumb).map_err(|e| e.to_string()))
             } else if p.edited {
                 Some(self.hash_from_original(&p))
             } else {

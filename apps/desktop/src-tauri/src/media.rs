@@ -29,7 +29,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use mnemos_core::PhotoMedia;
-use mnemos_core::thumbnails::thumbnail_rel_path_for;
+use mnemos_core::thumbnails::read_thumbnail;
 use tauri::http::{Response, StatusCode, header};
 
 /// Qué imagen se pide.
@@ -104,19 +104,13 @@ pub fn respond(
     match kind {
         Kind::Thumbnail => {
             // Sin huella, o con una que no es válida, no hay miniatura.
-            let Some(rel) = media
-                .content_hash
-                .as_deref()
-                .and_then(|hash| thumbnail_rel_path_for(hash, version))
-            else {
+            let Some(hash) = media.content_hash.as_deref() else {
                 return status(StatusCode::NOT_FOUND);
             };
-            match mnemos_imaging::read_regular_limited(
-                &root.join(rel),
-                mnemos_imaging::MAX_THUMBNAIL_FILE,
-            ) {
+            match read_thumbnail(root, hash, version) {
                 Ok(jpeg) => build(StatusCode::OK, Some("image/jpeg"), etag, jpeg),
-                // Aún no generada: la interfaz muestra el hueco.
+                // Aún no generada, o estaba a medias y se ha borrado: la
+                // interfaz muestra el hueco y pide que se haga.
                 Err(_) => status(StatusCode::NOT_FOUND),
             }
         }
