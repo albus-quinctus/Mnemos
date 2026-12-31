@@ -45,6 +45,11 @@ export function videoUrl(id: number): string {
   return medioUrl(`video/${id}`);
 }
 
+/** La copia de visionado de un vídeo (spec 031), por el mismo camino que el vídeo. */
+export function visionadoUrl(id: number): string {
+  return medioUrl(`visionado/${id}`);
+}
+
 /** La foto sin la edición, sobre la que trabaja el editor. */
 export function originalUrl(id: number): string {
   return convertFileSrc(`original/${id}`, "mnemos");
