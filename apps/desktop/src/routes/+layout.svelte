@@ -21,6 +21,7 @@
   import { escucharPapelera } from "#lib/papelera/papelera.svelte.ts";
   import { haySeleccion } from "#lib/seleccion/seleccion.svelte.ts";
   import { onMount } from "svelte";
+  import { bloquearMenuNativo } from "#lib/menu-contextual.ts";
   import Diapositivas from "#lib/diapositivas/Diapositivas.svelte";
   import { cerrarPase, pase } from "#lib/diapositivas/abrir.svelte.ts";
 
@@ -46,9 +47,13 @@
       if (estado !== null) ajustes.pantallaCompleta = estado;
     });
   }
+
+  function alMenuContextual(e: MouseEvent) {
+    if (bloquearMenuNativo(e.target, import.meta.env.DEV)) e.preventDefault();
+  }
 </script>
 
-<svelte:window onkeydowncapture={alPulsar} />
+<svelte:window onkeydowncapture={alPulsar} oncontextmenu={alMenuContextual} />
 
 <div class="galeria">
   <MenuLateral />
