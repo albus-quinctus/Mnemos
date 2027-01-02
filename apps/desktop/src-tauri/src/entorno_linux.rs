@@ -442,6 +442,44 @@ fn variables_aceleracion(
     (variables, true)
 }
 
+/// Cómo se decodificará el vídeo en esta ejecución, para el registro de
+/// vídeo. Es lo que ha quedado configurado: qué decodificador elige GStreamer
+/// para cada vídeo solo lo sabe el motor web. Se lee tras [`preparar`].
+pub fn decodificacion_video() -> String {
+    describir_decodificacion(|n| std::env::var_os(n), libva_en_el_sistema())
+}
+
+fn describir_decodificacion(
+    var: impl Fn(&str) -> Option<OsString>,
+    libva_del_sistema: bool,
+) -> String {
+    let definida = |nombre: &str| var(nombre).filter(|v| !v.is_empty());
+    if definida("APPIMAGE").is_none() || definida("APPDIR").is_none() {
+        return "la decide el GStreamer del sistema (fuera de la AppImage no se cambia)".to_owned();
+    }
+    if definida(SIN_ACELERACION).is_some_and(|v| v != "0") {
+        return format!("por software ({SIN_ACELERACION})");
+    }
+    if !libva_del_sistema {
+        return "por software (el sistema no tiene libva)".to_owned();
+    }
+    let rangos = definida(GST_RANGOS).unwrap_or_default();
+    let rangos = rangos.to_string_lossy();
+    let va: Vec<&str> = rangos
+        .split(',')
+        .map(str::trim)
+        .filter(|entrada| fija_rango_va(OsStr::new(entrada)))
+        .collect();
+    if va.is_empty() {
+        return "sin preparar VA-API (ningún decodificador VA en GST_PLUGIN_FEATURE_RANK)"
+            .to_owned();
+    }
+    format!(
+        "VA-API con {}: por hardware si la GPU admite el códec, si no por software",
+        va.join(",")
+    )
+}
+
 /// Si hace falta, vuelve a ejecutar MNEMOS con el entorno que GTK y GStreamer
 /// necesitan. Hay que llamarla lo primero, antes de que arranque GTK. Si la
 /// nueva ejecución no se puede lanzar, sigue como si nada.
@@ -498,6 +536,29 @@ mod tests {
     const WAYLAND: (&str, &str) = ("WAYLAND_DISPLAY", "wayland-1");
     const APPDIR: (&str, &str) = ("APPDIR", "/tmp/.mount_MNEMOSab12cd");
     const PLUGINS: &str = "/tmp/.mount_MNEMOSab12cd/usr/lib/gstreamer-1.0";
+
+    #[test]
+    fn el_registro_de_video_dice_si_va_por_hardware_o_por_software() {
+        let dice = |vars: &[(&str, &str)], libva| describir_decodificacion(entorno(vars), libva);
+        let rangos = (GST_RANGOS, "vah264dec:MAX,avdec_h264:NONE,vah265dec:MAX");
+        assert_eq!(
+            dice(&[APPIMAGE, APPDIR, rangos], true),
+            "VA-API con vah264dec:MAX,vah265dec:MAX: por hardware si la GPU admite el códec, si no por software"
+        );
+        assert_eq!(
+            dice(&[APPIMAGE, APPDIR, rangos, (SIN_ACELERACION, "1")], true),
+            "por software (MNEMOS_SIN_ACELERACION_VIDEO)"
+        );
+        assert!(
+            dice(&[APPIMAGE, APPDIR, rangos, (SIN_ACELERACION, "0")], true).starts_with("VA-API")
+        );
+        assert_eq!(
+            dice(&[APPIMAGE, APPDIR, rangos], false),
+            "por software (el sistema no tiene libva)"
+        );
+        assert!(dice(&[APPIMAGE, APPDIR], true).starts_with("sin preparar VA-API"));
+        assert!(dice(&[rangos], true).starts_with("la decide el GStreamer del sistema"));
+    }
 
     #[test]
     fn en_sway_desde_la_appimage_se_fuerza() {
