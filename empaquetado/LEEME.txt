@@ -1,12 +1,27 @@
 MNEMOS · versión portátil
 =========================
 
-Este disco lleva MNEMOS y tu biblioteca de fotos (carpeta MNEMOS/).
+Este disco lleva MNEMOS, la aplicación para tu biblioteca de fotos.
 No hace falta instalar nada: los ajustes se guardan en el propio disco
 (carpeta .mnemos-portatil/) y no queda nada en el ordenador, salvo el acceso
 directo si tú lo añades (ver más abajo).
 
 Antes de desenchufar el disco, cierra MNEMOS y expulsa el disco.
+
+La primera vez: crear la biblioteca
+-----------------------------------
+El zip no trae ninguna biblioteca. Una biblioteca es la carpeta donde están
+tus fotos; la primera vez que abras MNEMOS (más abajo, cómo hacerlo en cada
+sistema) verás la bienvenida, con dos botones (si el disco ya trae una
+biblioteca en la carpeta MNEMOS/, junto a la aplicación, se abre sola):
+
+- "Crear biblioteca…": si todavía no tienes ninguna. Se abre una ventana para
+  elegir carpeta. Crea en ella una carpeta nueva, por ejemplo MNEMOS, junto a
+  la aplicación, en este disco, y elígela. MNEMOS crea dentro lo que necesita.
+- "Abrir biblioteca…": si ya tienes una. Elige su carpeta.
+
+Las siguientes veces MNEMOS abre sola la última biblioteca. Si está en este
+disco, la encuentra aunque el disco aparezca con otra letra u otro nombre.
 
 Acceso directo en el ordenador (Linux y Windows)
 ------------------------------------------------
