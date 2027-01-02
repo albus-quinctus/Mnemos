@@ -238,16 +238,11 @@ fn guardar_diapositivas(
 /// buscarlas obliga a mirar el disco foto a foto. Antes, una sola vez por
 /// biblioteca, se relee el EXIF de las fotos con un EXIF dañado (decisión
 /// 010); si alguna recibe coordenadas, se procesa la cola de lugares. Con el
-/// registro de tiempos (spec 030), el mismo hilo se queda después contando las
-/// que se hacen.
+/// registro de tiempos (spec 030), el mismo hilo se queda después mirando
+/// cuántas se hacen.
 fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Result<(), String> {
     let emitter = app.clone();
-    let recuento = tiempos::Recuento::nuevo().map(Arc::new);
-    let contador = recuento.clone();
     let queue = ThumbnailQueue::start(root, default_workers(), move |event| {
-        if let Some(contador) = &contador {
-            contador.contar(&event);
-        }
         let _ = emitter.emit("miniaturas", event);
     })
     .map(Arc::new)
@@ -274,8 +269,8 @@ fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Re
         // débil, para no retenerla.
         let cola = Arc::downgrade(&queue);
         drop(queue);
-        if let Some(recuento) = recuento {
-            tiempos::vigilar_cola(&recuento, &cola);
+        if tiempos::activo() {
+            tiempos::vigilar_cola(&cola);
         }
     });
     Ok(())
