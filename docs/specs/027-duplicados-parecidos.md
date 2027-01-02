@@ -60,15 +60,16 @@ CLAUDE.md).
 
 ### Grupos de parecidas
 - Dos imágenes son **parecidas** si sus huellas se diferencian en **8 bits o
-  menos** (distancia de Hamming). Un grupo es un conjunto de imágenes unidas
-  por parejas parecidas (componentes conexas).
+  menos** (distancia de Hamming). Un grupo es un conjunto de imágenes en el
+  que **cada una se parece a todas las demás**: que A se parezca a B y B a C
+  no junta A con C si están lejos. Se forman empezando por las parejas más
+  parecidas y cada imagen está en un grupo como mucho.
 - La búsqueda usa un índice por trozos de la huella: con distancia ≤ d y la
   huella partida en d + 1 trozos, al menos un trozo coincide, así que solo se
   comparan las huellas que comparten alguno. Con 10 000 fotos tarda menos de
   1 s (44 ms medidos) y no compara todas con todas.
-- Para que no salgan cadenas enormes de fotos que no se parecen entre sí, un
-  grupo se corta en 50 imágenes: se guardan las 50 más cercanas a la primera
-  y el resto vuelve a buscar grupo.
+- Para que la fila se pueda revisar, un grupo no pasa de 50 imágenes; las
+  demás forman otros grupos.
 - Cada grupo enseña sus **fotos** (todas las copias de cada huella de
   contenido, igual que en Duplicados), con id, ruta, medidas en píxeles,
   tamaño, fecha, formato, favorita, archivada, en pila y si sigue en el disco.
@@ -199,7 +200,7 @@ código 0 haya o no parecidas.
        pruebas de recompresión, reducción, recorte y fotos distintas.
 2. [x] Migración 0022 (`perceptual_hashes`, `similar_dismissed`) y cálculo
        incremental en `mnemos-core` con cancelación y progreso.
-3. [x] Búsqueda de grupos en `mnemos-core` (índice por trozos, componentes, corte en
+3. [x] Búsqueda de grupos en `mnemos-core` (índice por trozos, enlace completo, tope de
        50, ocultar pilas y descartadas) con medición de 10 000 huellas.
 4. [x] «No son parecidas» y su deshacer en `mnemos-core`.
 5. [x] `mnemos parecidas <biblioteca>` en la CLI.
