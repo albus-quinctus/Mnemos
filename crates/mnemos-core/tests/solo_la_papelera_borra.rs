@@ -144,6 +144,11 @@ const PERMITIDAS: &[(&str, &str, &str)] = &[
         "miniatura del original hecha con otra orientación (caché, decisión 010)",
     ),
     (
+        "thumbnails.rs",
+        "fs::remove_file(path).is_ok()",
+        "miniatura de vídeo lisa de antes de #308: ruta sacada de la huella dentro de .mnemos/miniaturas/",
+    ),
+    (
         "viewing.rs",
         "fs::remove_file(entry.path())",
         "copias de visionado a medias .mnemos/tmp/visionado-* (spec 031)",

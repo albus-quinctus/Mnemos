@@ -180,7 +180,7 @@ para H.264 ni HEVC. Tres caminos:
 3. [x] `mnemos-imaging`: lector de contenedores ISO (duración, tamaño, giro, fecha, fps, códecs, cámara) con pruebas sobre vídeos mínimos generados en `tests/fixtures/`.
 4. [x] Migración 0015 y extensiones de vídeo en el indexado y la importación; fecha de captura con el contenedor; `.json` de Takeout para vídeos; resumen con fotos y vídeos aparte. Pruebas.
 5. [x] Ruta `mnemos://localhost/video/<id>` con `Range`, cabecera CORS y CSP con `media-src`. Pruebas.
-6. [x] Miniaturas de vídeo: la cola del núcleo se los salta, comandos para pedir los pendientes y guardar la miniatura que manda la interfaz y avisar de los fallos (sin anotarlos). Pruebas.
+6. [x] Miniaturas de vídeo: la cola del núcleo se los salta, comandos para pedir los pendientes y guardar la miniatura que manda la interfaz y avisar de los fallos (sin anotarlos). Pruebas. Las lisas guardadas antes de #308 (18 dic 2026) se borran y se vuelven a pedir; las de ruido no se distinguen de una imagen y se quedan.
 7. [x] Interfaz: generador de miniaturas en segundo plano (`<video>` + `<canvas>`) y miniatura genérica.
 8. [x] Cuadrícula: duración con el icono de reproducir; `GridPhoto` lleva `media_kind` y `duration_ms`.
 9. [x] Visor: reproductor, teclas, parar al cambiar, aviso de no reproducible con «Abrir con otra aplicación», sin «Editar».

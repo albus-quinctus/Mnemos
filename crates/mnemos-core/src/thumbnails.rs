@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -27,6 +28,16 @@ use crate::paths::{RelPath, is_content_hash};
 /// Carpeta de las miniaturas, relativa a la raíz. `v1` cambia si cambia su
 /// tamaño o su calidad, para regenerarlas todas.
 pub const THUMBNAILS_DIR: &str = ".mnemos/miniaturas/v1";
+
+/// 19 de diciembre de 2026 (UTC). Antes de #308, la interfaz podía guardar
+/// como miniatura de vídeo un fotograma liso (verde o gris) que aún no estaba
+/// listo. Solo se revisan las escritas antes: las de después ya se comprobaron
+/// al sacarlas y no se vuelven a tirar, sea cual sea su color.
+const FLAT_VIDEO_THUMBNAILS_UNTIL: Duration = Duration::from_secs(1_797_638_400);
+
+/// Un JPEG liso del tamaño de una miniatura no llega a esto: lo que pese más
+/// no hace falta ni leerlo.
+const MAX_FLAT_THUMBNAIL: u64 = 16 * 1024;
 
 /// Hilos por defecto: uno por núcleo, entre 2 y 4. Lo que más cuesta es
 /// decodificar el JPEG, que va por núcleos; la lectura del disco va de una en
@@ -382,7 +393,10 @@ impl Library {
             }
             // Con una huella no válida no hay miniatura que pedir.
             if seen.insert(hash.clone())
-                && thumbnail_rel_path(&hash).is_some_and(|t| !self.root.join(t).is_file())
+                && thumbnail_rel_path(&hash).is_some_and(|t| {
+                    let path = self.root.join(t);
+                    !path.is_file() || discard_old_flat_thumbnail(&path)
+                })
             {
                 ids.push(id);
             }
@@ -440,6 +454,23 @@ impl Library {
             None => Vec::new(),
         })
     }
+}
+
+/// Borra la miniatura de vídeo de `path` si es una lisa de antes de #308,
+/// para que se vuelva a pedir. `path` sale siempre de la huella, dentro de
+/// `.mnemos/miniaturas/`.
+fn discard_old_flat_thumbnail(path: &Path) -> bool {
+    let candidate = fs::symlink_metadata(path).is_ok_and(|meta| {
+        meta.is_file()
+            && meta.len() <= MAX_FLAT_THUMBNAIL
+            && meta
+                .modified()
+                .is_ok_and(|m| m < SystemTime::UNIX_EPOCH + FLAT_VIDEO_THUMBNAILS_UNTIL)
+    });
+    candidate
+        && mnemos_imaging::read_regular_limited(path, MAX_FLAT_THUMBNAIL)
+            .is_ok_and(|jpeg| mnemos_imaging::is_flat_jpeg(&jpeg))
+        && fs::remove_file(path).is_ok()
 }
 
 fn record_failure(conn: &Connection, content_hash: &str, message: &str) -> rusqlite::Result<()> {
@@ -1182,6 +1213,52 @@ mod tests {
         // No deja nada a medias en tmp.
         let tmp = dir.path().join(".mnemos/tmp");
         assert_eq!(fs::read_dir(tmp).map(|d| d.count()).unwrap_or(0), 0);
+    }
+
+    #[test]
+    fn vuelve_a_pedir_la_miniatura_lisa_de_antes_de_308_y_solo_esa() {
+        let (dir, lib, ids) = biblioteca_con_videos();
+        let thumbs = dir.path().join(THUMBNAILS_DIR);
+        let antigua = SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000);
+        let guardar = |id, jpeg: &[u8], fecha: Option<SystemTime>| {
+            lib.save_video_thumbnail(id, jpeg).unwrap().unwrap();
+            let hash: String = lib
+                .connection()
+                .query_row("SELECT content_hash FROM photos WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            let path = dir.path().join(thumbnail_rel_path(&hash).unwrap());
+            assert!(path.starts_with(&thumbs));
+            if let Some(fecha) = fecha {
+                let file = fs::File::options().write(true).open(&path).unwrap();
+                file.set_modified(fecha).unwrap();
+            }
+            path
+        };
+        // La más grande que se guarda: tiene que entrar en el límite.
+        let lisa = jpeg(1080, 360);
+        assert!(lisa.len() as u64 <= MAX_FLAT_THUMBNAIL, "{}", lisa.len());
+        let con_imagen = {
+            let img = image::RgbImage::from_fn(64, 36, |x, _| image::Rgb([(x * 4) as u8; 3]));
+            let mut out = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+            out.into_inner()
+        };
+
+        // Lisa pero nueva, y antigua pero con imagen: se quedan.
+        let nueva = guardar(ids[0], &lisa, None);
+        let buena = guardar(ids[2], &con_imagen, Some(antigua));
+        assert!(lib.pending_video_thumbnails(10).unwrap().is_empty());
+        assert!(nueva.is_file() && buena.is_file());
+
+        // Antigua y lisa: se borra y se pide.
+        let vieja = guardar(ids[0], &lisa, Some(antigua));
+        let pendientes = lib.pending_video_thumbnails(10).unwrap();
+        assert_eq!(pendientes.len(), 1);
+        assert!(pendientes[0] == ids[0] || pendientes[0] == ids[1]);
+        assert!(!vieja.exists() && buena.is_file());
+        assert!(dir.path().join("Originales/a.mp4").is_file());
     }
 
     #[test]
