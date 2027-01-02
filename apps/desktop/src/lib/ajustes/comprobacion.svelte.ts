@@ -4,6 +4,7 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { avisarCambio } from "../cambios.svelte";
+import { miniaturasVideoTrasImportar } from "../miniaturas-video/generador.ts";
 import { abrirEnExplorar } from "../navegacion.svelte";
 import {
   cancelarComprobacion,
@@ -135,6 +136,8 @@ export async function importarSobrantes(): Promise<void> {
     comprobacion.incorporadas = textoIncorporadas(hecho.anadidas, hecho.errores);
     // Las cuadrículas abiertas se recargan.
     avisarCambio();
+    // Entre las añadidas puede haber vídeos: sus miniaturas las saca la interfaz.
+    if (hecho.anadidas > 0) miniaturasVideoTrasImportar();
   } catch (e) {
     comprobacion.error = String(e);
   } finally {

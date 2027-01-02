@@ -27,10 +27,14 @@ vi.mock("./comprobar", async (original) => ({
   cancelarComprobacion: vi.fn(async () => {}),
 }));
 
-const { abrirEnExplorar, importarCarpeta, incorporarSobrantes } = vi.hoisted(() => ({
+const { abrirEnExplorar, importarCarpeta, incorporarSobrantes, miniaturasVideo } = vi.hoisted(() => ({
+  miniaturasVideo: vi.fn(),
   incorporarSobrantes: vi.fn(),
   abrirEnExplorar: vi.fn(),
   importarCarpeta: vi.fn(async () => {}),
+}));
+vi.mock("../miniaturas-video/generador.ts", () => ({
+  miniaturasVideoTrasImportar: miniaturasVideo,
 }));
 vi.mock("../navegacion.svelte", () => ({ abrirEnExplorar }));
 vi.mock("../importacion/importacion.svelte", () => ({ importarCarpeta }));
@@ -167,6 +171,8 @@ describe("comprobar la biblioteca desde Ajustes", () => {
     expect(comprobacion.incorporadas).toBe("2 añadidas a la biblioteca");
     expect(comprobacion.incorporando).toBe(false);
     expect(cambios.version).toBe(antes + 1);
+    // Los vídeos añadidos no esperan a reabrir la biblioteca.
+    expect(miniaturasVideo).toHaveBeenCalledOnce();
   });
 
   it("si «Importar» falla, enseña el error", async () => {
