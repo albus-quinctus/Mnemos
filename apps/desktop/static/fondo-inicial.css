@@ -1,0 +1,16 @@
+/* Fondo antes de que carguen los estilos de la aplicación, para que la página
+   no pinte en blanco con el tema oscuro. Los colores son el --fondo de
+   tokens.css; `data-tema` lo pone el núcleo antes de cargar la página. */
+html {
+  background: #f7f7f8;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-tema="claro"]) {
+    background: #121315;
+  }
+}
+
+html[data-tema="oscuro"] {
+  background: #121315;
+}

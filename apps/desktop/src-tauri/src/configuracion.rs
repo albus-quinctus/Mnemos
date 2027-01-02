@@ -47,6 +47,18 @@ impl Tema {
         }
     }
 
+    /// Color de fondo de la ventana antes del primer pintado: el `--fondo` de
+    /// `tokens.css` que tendrá la página. `sistema_oscuro` solo cuenta con
+    /// `Sistema`.
+    pub fn color_fondo(self, sistema_oscuro: bool) -> tauri::window::Color {
+        let oscuro = match self {
+            Tema::Sistema => sistema_oscuro,
+            Tema::Claro => false,
+            Tema::Oscuro => true,
+        };
+        if oscuro { FONDO_OSCURO } else { FONDO_CLARO }
+    }
+
     /// Guion que se ejecuta antes de cargar la página: pone `data-tema` en
     /// `<html>` para que no haya destello del tema contrario al arrancar. Si
     /// `<html>` aún no existe, espera a que aparezca.
@@ -67,6 +79,11 @@ impl Tema {
         ))
     }
 }
+
+/// `--fondo` claro y oscuro de la interfaz. Una prueba comprueba que coinciden
+/// con `tokens.css` y `static/fondo-inicial.css`.
+const FONDO_CLARO: tauri::window::Color = tauri::window::Color(0xf7, 0xf7, 0xf8, 0xff);
+const FONDO_OSCURO: tauri::window::Color = tauri::window::Color(0x12, 0x13, 0x15, 0xff);
 
 /// Segundos que se ve cada foto en el pase de diapositivas.
 pub const SEGUNDOS_PASE: [u8; 3] = [3, 5, 10];
@@ -172,6 +189,29 @@ impl Configuracion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_fondo_sigue_al_tema_elegido_y_con_sistema_a_la_preferencia() {
+        for sistema_oscuro in [false, true] {
+            assert_eq!(Tema::Claro.color_fondo(sistema_oscuro), FONDO_CLARO);
+            assert_eq!(Tema::Oscuro.color_fondo(sistema_oscuro), FONDO_OSCURO);
+        }
+        assert_eq!(Tema::Sistema.color_fondo(false), FONDO_CLARO);
+        assert_eq!(Tema::Sistema.color_fondo(true), FONDO_OSCURO);
+    }
+
+    #[test]
+    fn el_fondo_inicial_coincide_con_el_de_la_interfaz() {
+        let css = [
+            include_str!("../../src/lib/estilos/tokens.css"),
+            include_str!("../../static/fondo-inicial.css"),
+        ];
+        for color in [FONDO_CLARO, FONDO_OSCURO] {
+            let tauri::window::Color(r, g, b, _) = color;
+            let hex = format!("#{r:02x}{g:02x}{b:02x}");
+            assert!(css.iter().all(|c| c.contains(&hex)), "falta {hex}");
+        }
+    }
 
     #[test]
     fn sin_archivo_la_configuracion_esta_vacia() {

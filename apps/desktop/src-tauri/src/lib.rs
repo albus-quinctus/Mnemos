@@ -210,7 +210,17 @@ fn poner_tema(
 ) -> Result<(), String> {
     // Si el sistema no admite cambiar el tema nativo, la página sigue bien.
     let _ = window.set_theme(tema.nativo());
+    pintar_fondo(&window, tema);
     cambiar_config(&app, |config| config.tema = tema)
+}
+
+/// Pone en la ventana y en el WebView el color de fondo del tema: es lo que se
+/// ve antes de que la página pinte y en los huecos al redimensionar. Con
+/// `Sistema` se pregunta a la ventana por la preferencia del equipo.
+fn pintar_fondo(window: &tauri::WebviewWindow, tema: configuracion::Tema) {
+    let sistema_oscuro = window.theme().is_ok_and(|t| t == tauri::Theme::Dark);
+    // Si no se puede, queda el fondo por defecto.
+    let _ = window.set_background_color(Some(tema.color_fondo(sistema_oscuro)));
 }
 
 /// Velocidad y orden del pase de diapositivas guardados (spec 028). Sin
@@ -919,7 +929,8 @@ fn iniciar_servidor_medios(app: &AppHandle) -> Option<servidor_medios::Servidor>
 
 /// Crea la ventana principal. En modo portátil, los datos del WebView (caché,
 /// almacenamiento local) se guardan en el disco y no en el perfil del usuario.
-/// El tema elegido en Ajustes se aplica antes de cargar la página (spec 013).
+/// El tema elegido en Ajustes se aplica antes de cargar la página y de enseñar
+/// la ventana (spec 013).
 fn crear_ventana(
     app: &AppHandle,
     raiz: Option<&Path>,
@@ -935,7 +946,10 @@ fn crear_ventana(
         .title("MNEMOS")
         .inner_size(1200.0, 800.0)
         .min_inner_size(640.0, 480.0)
-        .theme(tema.nativo());
+        .theme(tema.nativo())
+        // Se enseña ya con su color de fondo: si no, con el tema oscuro se ve
+        // blanca unas décimas mientras carga la página.
+        .visible(false);
     if let Some(guion) = tema.guion_inicial() {
         ventana = ventana.initialization_script(guion);
     }
@@ -945,7 +959,9 @@ fn crear_ventana(
     if let Some(raiz) = raiz {
         ventana = ventana.data_directory(portatil::carpeta_webview(raiz));
     }
-    ventana.build()?;
+    let ventana = ventana.build()?;
+    pintar_fondo(&ventana, tema);
+    ventana.show()?;
     Ok(())
 }
 
