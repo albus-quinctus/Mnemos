@@ -1456,7 +1456,9 @@
           <!-- Controles nativos del motor web; se para solo al cambiar de
                elemento porque el `{#key}` lo vuelve a crear. Tras usarlos, el
                foco vuelve al visor para que las teclas (Esc) sigan siendo
-               suyas. -->
+               suyas. En WebView2 la barra y los botones no avisan del clic y se
+               quedan las teclas: ahí solo llega el foco (`onfocus`). Con el
+               teclado (`:focus-visible`) el foco se queda en el vídeo. -->
           {#key reaperturas}
             <!-- svelte-ignore a11y_media_has_caption -->
             <video
@@ -1469,6 +1471,11 @@
               playsinline
               preload="auto"
               onpointerup={() => visor?.focus({ preventScroll: true })}
+              onfocus={(e) => {
+                if (!e.currentTarget.matches(":focus-visible")) {
+                  setTimeout(() => visor?.focus({ preventScroll: true }));
+                }
+              }}
               onloadstart={(e) => alCargarVideo(e.currentTarget)}
               onvolumechange={(e) => alCambiarVolumen(e.currentTarget)}
               onplay={() => trasFin.alReproducir()}
