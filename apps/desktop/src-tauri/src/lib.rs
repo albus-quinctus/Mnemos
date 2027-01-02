@@ -1033,6 +1033,7 @@ pub fn run() {
             copiar::descargar,
             copiar::descargar_varias,
             copiar::guardar_como,
+            copiar::carpeta_inicial,
             copiar::mostrar_en_carpeta,
             poner_tema,
             ajustes_diapositivas,

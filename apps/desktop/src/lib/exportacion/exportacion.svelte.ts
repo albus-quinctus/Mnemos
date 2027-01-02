@@ -5,12 +5,14 @@ import { listen } from "@tauri-apps/api/event";
 import { abrirDialogo } from "#lib/dialogos.ts";
 import {
   cancelarExportacion as cancelar,
+  carpetaInicial,
   descargarVarias,
   exportarVarias as empezar,
   type EventoExportacion,
   type TamanoExportacion,
 } from "../biblioteca";
 import { alcanceDeLaSeleccion } from "../pilas/alcance";
+import { carpetaPropuesta } from "./carpeta";
 
 export const exportacion = $state<{ actual: EventoExportacion | null; descarga: boolean }>({
   actual: null,
@@ -52,7 +54,7 @@ export async function exportarVarias(
     directory: true,
     multiple: false,
     title: tituloSelector(ids.length),
-    defaultPath: destino.ultima,
+    defaultPath: await carpetaPropuesta(destino.ultima, carpetaInicial),
   });
   if (typeof carpeta !== "string") return;
   destino.ultima = carpeta;

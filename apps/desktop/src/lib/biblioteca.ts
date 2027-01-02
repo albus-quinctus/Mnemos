@@ -469,6 +469,11 @@ export function guardarComo(id: number, ruta: string): Promise<string> {
   return invoke("guardar_como", { id, ruta });
 }
 
+// Imágenes o, si no existe, la carpeta de inicio.
+export function carpetaInicial(): Promise<string | null> {
+  return invoke("carpeta_inicial");
+}
+
 export function mostrarEnCarpeta(ruta: string): Promise<void> {
   return invoke("mostrar_en_carpeta", { ruta });
 }
