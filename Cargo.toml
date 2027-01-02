@@ -14,7 +14,7 @@ publish = false
 mnemos-core = { path = "crates/mnemos-core" }
 mnemos-imaging = { path = "crates/mnemos-imaging" }
 blake3 = "1"
-fast_image_resize = { version = "5", default-features = false, features = ["image"] }
+fast_image_resize = { version = "6", default-features = false, features = ["image"] }
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
 imagesize = "0.15"
