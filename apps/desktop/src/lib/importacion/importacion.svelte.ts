@@ -31,7 +31,9 @@ export function escucharImportacion(): void {
   listen<EventoImportacion>("importacion", (e) => {
     importacion.actual = e.payload;
     if (e.payload.estado !== "en_curso" && e.payload.copiadas > 0) importacion.version++;
-    if (e.payload.estado !== "en_curso" && e.payload.videos > 0) miniaturasVideoTrasImportar();
+    // Sin mirar cuántos vídeos dice: una importación que falla a medias no
+    // trae la cuenta, y pedir los pendientes sale barato si no hay ninguno.
+    if (e.payload.estado !== "en_curso") miniaturasVideoTrasImportar();
   }).catch(() => (escuchando = false));
 }
 

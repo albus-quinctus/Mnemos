@@ -80,6 +80,21 @@ describe("crearGenerador", () => {
     expect(b.fallidas).toEqual([]);
   });
 
+  it("tras terminar, arrancar vuelve a pedir la lista y hace las nuevas", async () => {
+    const nuevas: number[] = [];
+    const guardadas: number[] = [];
+    const gen = crearGenerador({
+      pendientes: async () => nuevas.filter((id) => !guardadas.includes(id)),
+      sacar: async () => new Uint8Array([0xff, 0xd8]),
+      guardar: async (id) => void guardadas.push(id),
+      fallida: async () => {},
+    });
+    await gen.arrancar();
+    nuevas.push(5); // recién importado
+    await gen.arrancar();
+    expect(guardadas).toEqual([5]);
+  });
+
   it("avisa de las que fallan y no se atasca con ellas", async () => {
     const rotos = Array.from({ length: 25 }, (_, i) => i + 1);
     const b = biblioteca([...rotos, 100], rotos);
