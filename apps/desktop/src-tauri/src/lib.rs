@@ -284,25 +284,26 @@ fn start_thumbnails(app: &AppHandle, root: &Path, miniaturas: &Thumbnails) -> Re
 /// Adelanta las miniaturas de las fotos que se ven en pantalla. Las que no
 /// están en la cola (por ejemplo, una que estaba a medias y se ha borrado al
 /// servirla) se añaden.
-#[tauri::command]
+#[tauri::command(async)]
 fn priorizar_miniaturas(
     ids: Vec<i64>,
     miniaturas: State<'_, Thumbnails>,
     estado: State<'_, OpenLibrary>,
 ) {
-    // Primero la biblioteca y luego la cola, sin tener los dos cerrojos a la vez.
-    let faltan = with_library(&estado, |lib| {
-        let mut jobs = Vec::new();
-        for &id in &ids {
-            jobs.extend(lib.pending_thumbnail(id)?);
+    // La cola se toca sin soltar la biblioteca: al ser asíncrono, se podría
+    // cambiar de biblioteca entre medias y dar a la cola nueva trabajos de la
+    // anterior. El orden es siempre biblioteca y luego cola; nadie toma la
+    // biblioteca teniendo la cola.
+    let _ = with_library(&estado, |lib| {
+        let faltan: mnemos_core::Result<Vec<_>> =
+            ids.iter().map(|&id| lib.pending_thumbnail(id)).collect();
+        if let Some(queue) = lock(&miniaturas.0).as_ref() {
+            // Aunque falle la consulta, lo que ya está en la cola pasa delante.
+            queue.push(faltan.unwrap_or_default().into_iter().flatten());
+            queue.prioritize(&ids);
         }
-        Ok(jobs)
-    })
-    .unwrap_or_default();
-    if let Some(queue) = lock(&miniaturas.0).as_ref() {
-        queue.push(faltan);
-        queue.prioritize(&ids);
-    }
+        Ok(())
+    });
 }
 
 /// Vídeos sin miniatura (spec 019). Los genera la interfaz, que es la que
@@ -393,14 +394,14 @@ fn with_library_mut<T>(
 }
 
 /// Meses con fotos y cuántas tiene cada uno, del más reciente al más antiguo.
-#[tauri::command]
+#[tauri::command(async)]
 fn meses(estado: State<'_, OpenLibrary>) -> Result<Vec<Month>, String> {
     with_library(&estado, Library::timeline_months)
 }
 
 /// Página de fotos para la cuadrícula, a partir de `despues` o desde la más
 /// reciente.
-#[tauri::command]
+#[tauri::command(async)]
 fn fotos(
     despues: Option<TimelineCursor>,
     limite: u32,
@@ -413,7 +414,7 @@ fn fotos(
 }
 
 /// Meses con resultados para `texto` y cuántos tiene cada uno (spec 003).
-#[tauri::command]
+#[tauri::command(async)]
 fn buscar_meses(
     texto: String,
     filtros: Option<SearchFilters>,
@@ -425,7 +426,7 @@ fn buscar_meses(
 }
 
 /// Página de resultados para `texto`, con el mismo cursor que `fotos`.
-#[tauri::command]
+#[tauri::command(async)]
 fn buscar_fotos(
     texto: String,
     filtros: Option<SearchFilters>,
