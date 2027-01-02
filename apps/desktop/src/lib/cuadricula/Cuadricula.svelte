@@ -50,7 +50,7 @@
   import BarraMeses from "./BarraMeses.svelte";
   import { cargarTitulos } from "./titulos.svelte";
   import TituloDia from "./TituloDia.svelte";
-  import { diaDe, disponer, nombreDia, visibles, type Opciones } from "./disposicion";
+  import { diaDe, disponer, nombreDia, ordenPrioridad, visibles, type Opciones } from "./disposicion";
   import { cuandoSeEliminan, enviadasEl } from "#lib/papelera/fechas.ts";
   import { borrado, pedirEliminar, pedirVaciar } from "#lib/papelera/papelera.svelte.ts";
   import {
@@ -384,12 +384,12 @@
   });
 
   // Las miniaturas que se ven pasan delante en la cola, con una pequeña espera
-  // para no avisar al núcleo en cada evento de desplazamiento.
+  // para no avisar al núcleo en cada evento de desplazamiento. Las del margen
+  // van detrás: tras un salto largo, si fueran de arriba abajo, las filas de
+  // encima de la vista harían esperar segundos a las que se ven.
   let temporizador: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    const ids = enPantalla.flatMap((b) =>
-      b.tipo === "fila" ? b.celdas.map((c) => fotos[c.indice].id) : [],
-    );
+    const ids = ordenPrioridad(enPantalla, enLienzo, enLienzo + altoVista).map((i) => fotos[i].id);
     clearTimeout(temporizador);
     temporizador = setTimeout(() => {
       const faltan = ids.filter((id) => !estaCargada(id) && !fallidas.has(id));

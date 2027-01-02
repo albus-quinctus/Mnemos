@@ -6,6 +6,7 @@ import {
   mesEn,
   nombreDia,
   nombreMes,
+  ordenPrioridad,
   proporcion,
   visibles,
   type Bloque,
@@ -155,6 +156,28 @@ describe("visibles", () => {
     }));
     expect(visibles(bloques, 1050, 1250).map((b) => b.y)).toEqual([1000, 1100, 1200]);
     expect(visibles(bloques, 50_000, 60_000)).toEqual([]);
+  });
+});
+
+describe("ordenPrioridad", () => {
+  it("pone delante las que se ven, luego las de debajo y al final las de encima", () => {
+    const fila = (y: number, indices: number[]): Bloque => ({
+      tipo: "fila",
+      y,
+      alto: 100,
+      altoTitulo: 0,
+      titulos: [],
+      celdas: indices.map((indice) => ({ indice, x: 0, ancho: 10 })),
+    });
+    const bloques = [
+      fila(0, [0, 1]),
+      fila(100, [2, 3]),
+      fila(200, [4, 5]),
+      fila(300, [6, 7]),
+      { tipo: "pendiente", mes: "x", y: 400, alto: 100, fotos: 3 } as Bloque,
+      fila(500, [8, 9]),
+    ];
+    expect(ordenPrioridad(bloques, 210, 350)).toEqual([4, 5, 6, 7, 8, 9, 2, 3, 0, 1]);
   });
 });
 
