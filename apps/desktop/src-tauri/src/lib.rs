@@ -958,6 +958,13 @@ pub fn run() {
     let raiz = portatil::raiz();
     tauri::Builder::default()
         .setup(|app| {
+            if registro_video() {
+                #[cfg(target_os = "linux")]
+                let decodificacion = entorno_linux::decodificacion_video();
+                #[cfg(not(target_os = "linux"))]
+                let decodificacion = "la decide el motor web del sistema";
+                eprintln!("MNEMOS vídeo: decodificación: {decodificacion}");
+            }
             let raiz = app.state::<Portatil>().0.clone();
             let medios = iniciar_servidor_medios(app.handle());
             crear_ventana(app.handle(), raiz.as_deref(), medios.as_ref())?;

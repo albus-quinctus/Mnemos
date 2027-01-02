@@ -135,6 +135,9 @@ para H.264 ni HEVC. Tres caminos:
   fotograma negro o liso (todo casi del mismo color, como el verde de un NV12
   a ceros que aún no está listo) no se guarda como miniatura: se reintenta en
   otros momentos y, si sigue igual, en la siguiente sesión.
+  Con `MNEMOS_REGISTRO_VIDEO=1`, al arrancar se escribe si queda configurada
+  la decodificación por hardware (VA-API) o por software; qué decodificador se
+  usa con cada vídeo no lo sabe la app.
 
 ## Casos límite
 - Disco desconectado a mitad de reproducción: el visor enseña «El archivo no
