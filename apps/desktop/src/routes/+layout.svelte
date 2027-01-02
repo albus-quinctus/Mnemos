@@ -21,7 +21,7 @@
   import { escucharPapelera } from "#lib/papelera/papelera.svelte.ts";
   import { haySeleccion } from "#lib/seleccion/seleccion.svelte.ts";
   import { onMount } from "svelte";
-  import { bloquearMenuNativo } from "#lib/menu-contextual.ts";
+  import MenuTexto from "#lib/componentes/MenuTexto.svelte";
   import Diapositivas from "#lib/diapositivas/Diapositivas.svelte";
   import { cerrarPase, pase } from "#lib/diapositivas/abrir.svelte.ts";
 
@@ -47,13 +47,9 @@
       if (estado !== null) ajustes.pantallaCompleta = estado;
     });
   }
-
-  function alMenuContextual(e: MouseEvent) {
-    if (bloquearMenuNativo(e.target, import.meta.env.DEV)) e.preventDefault();
-  }
 </script>
 
-<svelte:window onkeydowncapture={alPulsar} oncontextmenu={alMenuContextual} />
+<svelte:window onkeydowncapture={alPulsar} />
 
 <div class="galeria">
   <MenuLateral />
@@ -78,6 +74,7 @@
 <ProgresoExportacion />
 <Ajustes />
 <Aviso />
+<MenuTexto />
 <Confirmar />
 <!-- El pase de diapositivas (spec 028), encima de todo. -->
 {#if pase.abierto}
