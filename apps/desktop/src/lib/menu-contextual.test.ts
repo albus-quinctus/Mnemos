@@ -1,28 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { bloquearMenuNativo } from "./menu-contextual";
+import { campoDeTexto, entradas } from "./menu-contextual";
 
-function destino({ editable = false, dentroDe = "" } = {}) {
-  return {
-    isContentEditable: editable,
-    closest: (selector: string) =>
-      selector.split(", ").includes(dentroDe) ? { tagName: dentroDe } : null,
-  };
-}
+const campo = { value: "playa", selectionStart: 0, selectionEnd: 0, readOnly: false, type: "text" };
+const activas = (c: Partial<typeof campo>) =>
+  entradas({ ...campo, ...c })
+    .filter((e) => e.activa)
+    .map((e) => e.accion);
 
-describe("bloquearMenuNativo", () => {
-  it("bloquea fuera de los campos de texto", () => {
-    expect(bloquearMenuNativo(destino(), false)).toBe(true);
-    expect(bloquearMenuNativo(destino({ dentroDe: "button" }), false)).toBe(true);
-    expect(bloquearMenuNativo(null, false)).toBe(true);
+describe("campoDeTexto", () => {
+  it("devuelve el campo del clic o nada", () => {
+    const input = {};
+    expect(campoDeTexto({ closest: () => input })).toBe(input);
+    expect(campoDeTexto({ closest: () => null })).toBeNull();
+    expect(campoDeTexto(null)).toBeNull();
+  });
+});
+
+describe("entradas", () => {
+  it("sin selección solo pega y selecciona", () => {
+    expect(activas({})).toEqual(["pegar", "todo"]);
   });
 
-  it("lo deja en los campos de texto y en lo editable", () => {
-    for (const dentroDe of ["input", "textarea", "select"])
-      expect(bloquearMenuNativo(destino({ dentroDe }), false)).toBe(false);
-    expect(bloquearMenuNativo(destino({ editable: true }), false)).toBe(false);
+  it("con selección también corta y copia", () => {
+    expect(activas({ selectionEnd: 3 })).toEqual(["cortar", "copiar", "pegar", "todo"]);
   });
 
-  it("en desarrollo no bloquea nunca", () => {
-    expect(bloquearMenuNativo(destino(), true)).toBe(false);
+  it("en solo lectura no cambia el texto", () => {
+    expect(activas({ selectionEnd: 3, readOnly: true })).toEqual(["copiar", "todo"]);
+  });
+
+  it("no copia una contraseña", () => {
+    expect(activas({ selectionEnd: 3, type: "password" })).toEqual(["pegar", "todo"]);
+  });
+
+  it("con el campo vacío solo pega", () => {
+    expect(activas({ value: "" })).toEqual(["pegar"]);
   });
 });
