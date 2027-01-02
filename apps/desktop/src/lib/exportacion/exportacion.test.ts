@@ -12,6 +12,7 @@ vi.mock("../biblioteca", () => ({
     if (fallo.mensaje) throw fallo.mensaje;
   }),
   cancelarExportacion: vi.fn(async () => {}),
+  carpetaInicial: vi.fn(async () => "/home/ana/Imágenes"),
 }));
 
 import { open } from "@tauri-apps/plugin-dialog";
@@ -57,6 +58,11 @@ describe("exportar varias", () => {
     await exportarVarias([1, 2], "original");
     expect(biblioteca.exportarVarias).not.toHaveBeenCalled();
     expect(exportacion.actual).toBeNull();
+  });
+
+  it("la primera vez propone la carpeta por defecto", async () => {
+    await exportarVarias([1, 2], "original");
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: "/home/ana/Imágenes" }));
   });
 
   it("propone la última carpeta usada", async () => {

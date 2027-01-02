@@ -3,6 +3,7 @@
   // instante la miniatura ampliada y la cambia por la foto completa en cuanto
   // carga. La anterior y la siguiente se precargan en memoria.
   import { abrirDialogo, guardarDialogo } from "#lib/dialogos.ts";
+  import { carpetaPropuesta } from "#lib/exportacion/carpeta.ts";
   import { destino } from "#lib/exportacion/exportacion.svelte.ts";
   import { onDestroy, onMount } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
@@ -18,6 +19,7 @@
     descargar as descargarFoto,
     guardarComo as guardarFotoComo,
     mostrarEnCarpeta,
+    carpetaInicial,
     copiasIdenticas,
     datosVideo,
     detalles as pedirDetalles,
@@ -908,10 +910,11 @@
   async function guardarComo() {
     cerrarMenus();
     if (!foto || enPapelera || exportando) return;
-    const id = foto.id;
+    const { id, name } = foto;
+    const propuesta = await carpetaPropuesta(destino.ultima, carpetaInicial);
     const elegida = await guardarDialogo({
       title: "Guardar como",
-      defaultPath: unir(destino.ultima, foto.name),
+      defaultPath: unir(propuesta, name),
     });
     if (typeof elegida !== "string") return;
     destino.ultima = carpetaDe(elegida) || destino.ultima;
@@ -945,7 +948,7 @@
       directory: true,
       multiple: false,
       title: "Elige dónde guardar la foto",
-      defaultPath: destino.ultima,
+      defaultPath: await carpetaPropuesta(destino.ultima, carpetaInicial),
     });
     if (typeof carpeta !== "string") return;
     destino.ultima = carpeta;

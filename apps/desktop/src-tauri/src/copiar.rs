@@ -87,6 +87,23 @@ fn descargas(app: &AppHandle) -> Result<PathBuf, String> {
         .ok_or_else(|| "No se encuentra la carpeta Descargas. Usa Guardar como…".to_owned())
 }
 
+/// La primera de las dos carpetas que exista.
+fn primera_que_exista(imagenes: Option<PathBuf>, inicio: Option<PathBuf>) -> Option<PathBuf> {
+    imagenes
+        .filter(|d| d.is_dir())
+        .or_else(|| inicio.filter(|d| d.is_dir()))
+}
+
+/// Carpeta en la que se abren «Guardar como» y exportar la primera vez:
+/// Imágenes o, si no existe, la de inicio. Sin ella el diálogo se abre en el
+/// directorio actual, que en la AppImage es su montaje temporal.
+#[tauri::command]
+pub fn carpeta_inicial(app: AppHandle) -> Option<String> {
+    let rutas = app.path();
+    primera_que_exista(rutas.picture_dir().ok(), rutas.home_dir().ok())
+        .map(|d| d.display().to_string())
+}
+
 /// El error de exportar a Descargas, con el consejo que corresponde.
 fn motivo_descarga(err: Error) -> String {
     match err {
@@ -287,6 +304,18 @@ fn argumento_carpeta(ruta: &Path) -> Result<OsString, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_carpeta_inicial_es_imagenes_y_si_no_existe_la_de_inicio() {
+        let inicio = std::env::temp_dir();
+        let imagenes = inicio.join(".");
+        let falta = inicio.join("mnemos-carpeta-que-no-existe");
+        let elegir = |a: &Path, b: &Path| primera_que_exista(Some(a.into()), Some(b.into()));
+        assert_eq!(elegir(&imagenes, &inicio), Some(imagenes.clone()));
+        assert_eq!(elegir(&falta, &inicio), Some(inicio.clone()));
+        assert_eq!(primera_que_exista(None, Some(inicio.clone())), Some(inicio));
+        assert_eq!(primera_que_exista(Some(falta), None), None);
+    }
 
     #[test]
     fn la_carpeta_va_como_un_solo_argumento() {
