@@ -251,7 +251,7 @@
   bind:this={raiz}
 >
   <header>
-    <button type="button" class="boton" aria-label="Cancelar" title="Cancelar (Esc)" onclick={cancelar}>
+    <button type="button" class="boton" aria-label="Cerrar sin guardar" title="Cerrar sin guardar (Esc)" onclick={cancelar}>
       <Icono nombre="cerrar" />
     </button>
     <span class="titulo">Editar</span>
