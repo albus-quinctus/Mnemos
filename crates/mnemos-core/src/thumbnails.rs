@@ -457,23 +457,26 @@ fn photos_with_hash(conn: &Connection, content_hash: &str) -> rusqlite::Result<V
     stmt.query_map([content_hash], |r| r.get(0))?.collect()
 }
 
+/// Lo que identifica la miniatura de un trabajo: huella y versión.
+type Key = (String, Option<u32>);
+
 /// Trabajos pendientes, con los prioritarios delante y sin huellas repetidas.
 #[derive(Default)]
 struct Jobs {
     queue: VecDeque<ThumbnailJob>,
     /// Huella y versión de cada trabajo en la cola, para no repetirlos.
-    hashes: HashSet<(String, Option<u32>)>,
-    /// Trabajos sacados de la cola cuyo evento aún no se ha avisado.
-    in_flight: usize,
+    hashes: HashSet<Key>,
+    /// Huella y versión de cada trabajo sacado de la cola cuyo evento aún no
+    /// se ha avisado: su miniatura puede no estar todavía en disco, así que
+    /// tampoco se repiten.
+    running: HashSet<Key>,
     stopped: bool,
 }
 
 impl Jobs {
     fn push(&mut self, job: ThumbnailJob) {
-        if self
-            .hashes
-            .insert((job.content_hash.clone(), job.edit_version))
-        {
+        let key = (job.content_hash.clone(), job.edit_version);
+        if !self.running.contains(&key) && self.hashes.insert(key) {
             self.queue.push_back(job);
         }
     }
@@ -491,9 +494,15 @@ impl Jobs {
 
     fn pop(&mut self) -> Option<ThumbnailJob> {
         let job = self.queue.pop_front()?;
-        self.hashes
-            .remove(&(job.content_hash.clone(), job.edit_version));
+        let key = (job.content_hash.clone(), job.edit_version);
+        self.hashes.remove(&key);
+        self.running.insert(key);
         Some(job)
+    }
+
+    /// El trabajo sacado con `pop` ha terminado.
+    fn done(&mut self, key: &Key) {
+        self.running.remove(key);
     }
 }
 
@@ -506,6 +515,9 @@ struct Shared {
     /// Turno para leer del disco: los hilos decodifican a la vez, pero leen
     /// los originales de uno en uno.
     reading: Mutex<()>,
+    /// Miniaturas escritas y fallidas desde que arrancó la cola.
+    written: AtomicUsize,
+    failed: AtomicUsize,
     on_event: Box<dyn Fn(ThumbnailEvent) + Send + Sync>,
 }
 
@@ -531,6 +543,8 @@ impl ThumbnailQueue {
             wake: Condvar::new(),
             conn: Mutex::new(conn),
             reading: Mutex::new(()),
+            written: AtomicUsize::new(0),
+            failed: AtomicUsize::new(0),
             on_event: Box::new(on_event),
         });
         let workers = (0..workers.max(1))
@@ -565,7 +579,17 @@ impl ThumbnailQueue {
     /// cada trabajo ya se ha avisado.
     pub fn unfinished(&self) -> usize {
         let jobs = lock(&self.shared.jobs);
-        jobs.queue.len() + jobs.in_flight
+        jobs.queue.len() + jobs.running.len()
+    }
+
+    /// Miniaturas escritas y fallidas desde que arrancó la cola. Las que ya
+    /// estaban hechas no cuentan. Cada una se cuenta antes de avisar de su
+    /// evento, así que leído después de [`Self::unfinished`] ya la incluye.
+    pub fn terminadas(&self) -> (usize, usize) {
+        (
+            self.shared.written.load(Ordering::Relaxed),
+            self.shared.failed.load(Ordering::Relaxed),
+        )
     }
 
     /// Espera a que se vacíe la cola y se paran los hilos. Los trabajos en
@@ -603,11 +627,11 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Un trabajo en curso: deja de contar al soltarlo, después de avisar de su
 /// evento (o si el hilo acaba antes).
-struct InFlight<'a>(&'a Shared);
+struct InFlight<'a>(&'a Shared, Key);
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        lock(&self.0.jobs).in_flight -= 1;
+        lock(&self.0.jobs).done(&self.1);
     }
 }
 
@@ -617,8 +641,8 @@ fn work(shared: &Shared) {
             let mut jobs = lock(&shared.jobs);
             loop {
                 if let Some(job) = jobs.pop() {
-                    jobs.in_flight += 1;
-                    break (job, InFlight(shared));
+                    let key = (job.content_hash.clone(), job.edit_version);
+                    break (job, InFlight(shared, key));
                 }
                 if jobs.stopped {
                     return;
@@ -626,7 +650,11 @@ fn work(shared: &Shared) {
                 jobs = shared.wake.wait(jobs).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let event = match make_thumbnail_reading(&shared.root, &job, Some(&shared.reading)) {
+        let outcome = make_thumbnail_reading(&shared.root, &job, Some(&shared.reading));
+        if matches!(outcome, Ok(Outcome::Written)) {
+            shared.written.fetch_add(1, Ordering::Relaxed);
+        }
+        let event = match outcome {
             Ok(Outcome::Written | Outcome::AlreadyThere) => ThumbnailEvent::Ready {
                 photo_ids: sharing(shared, &job),
             },
@@ -634,6 +662,7 @@ fn work(shared: &Shared) {
                 if job.edit_version.is_none() {
                     let _ = record_failure(&lock(&shared.conn), &job.content_hash, &message);
                 }
+                shared.failed.fetch_add(1, Ordering::Relaxed);
                 ThumbnailEvent::Failed {
                     photo_ids: sharing(shared, &job),
                     message,
@@ -652,10 +681,13 @@ fn work(shared: &Shared) {
                 return;
             }
             // El original falta o no se puede leer: se reintenta en otra sesión.
-            Err(err) => ThumbnailEvent::Failed {
-                photo_ids: vec![job.photo_id],
-                message: err.to_string(),
-            },
+            Err(err) => {
+                shared.failed.fetch_add(1, Ordering::Relaxed);
+                ThumbnailEvent::Failed {
+                    photo_ids: vec![job.photo_id],
+                    message: err.to_string(),
+                }
+            }
         };
         (shared.on_event)(event);
     }
@@ -919,6 +951,41 @@ mod tests {
     }
 
     #[test]
+    fn un_trabajo_en_curso_no_se_vuelve_a_encolar() {
+        let mut jobs = Jobs::default();
+        jobs.push(job(1, "a"));
+        let en_curso = jobs.pop().unwrap();
+        jobs.push(job(1, "a"));
+        assert!(jobs.pop().is_none());
+
+        // Al terminar, se puede volver a encolar.
+        jobs.done(&(en_curso.content_hash, en_curso.edit_version));
+        jobs.push(job(1, "a"));
+        assert!(jobs.pop().is_some());
+    }
+
+    #[test]
+    fn una_miniatura_ya_hecha_avisa_pero_no_cuenta() {
+        let (dir, mut lib) = library();
+        write_image(&dir.path().join("Originales/a.png"), 300, 200, 1);
+        lib.index().unwrap();
+        // La lista se busca antes de generarla y llega a la cola después.
+        let atrasada = lib.pending_thumbnails().unwrap();
+        assert_eq!(lib.generate_thumbnails().unwrap().written, 1);
+
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let queue = ThumbnailQueue::start(dir.path(), 1, move |event| {
+            lock(&tx).send(event).unwrap();
+        })
+        .unwrap();
+        queue.push(atrasada);
+        assert!(matches!(rx.recv().unwrap(), ThumbnailEvent::Ready { .. }));
+        assert_eq!(queue.terminadas(), (0, 0));
+        queue.finish();
+    }
+
+    #[test]
     fn la_cola_genera_en_segundo_plano_y_avisa() {
         let (dir, mut lib) = library();
         let originals = dir.path().join("Originales");
@@ -935,6 +1002,11 @@ mod tests {
         })
         .unwrap();
         queue.push(lib.pending_thumbnails().unwrap());
+        let hasta = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while queue.unfinished() > 0 && std::time::Instant::now() < hasta {
+            std::thread::yield_now();
+        }
+        assert_eq!(queue.terminadas(), (5, 1));
         queue.finish();
 
         let events: Vec<_> = rx.try_iter().collect();

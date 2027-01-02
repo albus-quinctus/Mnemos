@@ -8,12 +8,10 @@
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use mnemos_core::ThumbnailQueue;
-use mnemos_core::thumbnails::ThumbnailEvent;
 use serde::Deserialize;
 use tauri::State;
 
@@ -200,29 +198,6 @@ pub fn anotar_tiempo(marca: Marca, estado: State<'_, OpenLibrary>) -> Result<(),
     Ok(())
 }
 
-/// Miniaturas terminadas por la cola desde que arrancó.
-#[derive(Debug, Default)]
-pub struct Recuento {
-    hechas: AtomicUsize,
-    fallidas: AtomicUsize,
-}
-
-impl Recuento {
-    /// Un recuento nuevo, solo si el registro está activo.
-    pub fn nuevo() -> Option<Self> {
-        activo().then(Self::default)
-    }
-
-    /// Cuenta un evento de la cola. Se llama desde sus hilos.
-    pub fn contar(&self, evento: &ThumbnailEvent) {
-        match evento {
-            ThumbnailEvent::Ready { .. } => self.hechas.fetch_add(1, Ordering::Relaxed),
-            ThumbnailEvent::Failed { .. } => self.fallidas.fetch_add(1, Ordering::Relaxed),
-            ThumbnailEvent::Stopped { .. } => return,
-        };
-    }
-}
-
 /// La relectura única del EXIF de las fotos ya indexadas (decisión 010),
 /// medida desde `inicio`. Escribe su línea solo si `fotos` dice cuántas se
 /// han releído: si ya estaba hecha o ha fallado, no escribe nada. Devuelve
@@ -259,16 +234,17 @@ pub fn por_hacer(reloj: Option<Instant>, cuantas: usize) {
 /// Mira la cola cada segundo y escribe cuántas miniaturas se hacen por
 /// minuto y cuándo se vacía. Vuelve cuando se suelta la cola (al abrir otra
 /// biblioteca). Solo se llama con el registro activo.
-pub fn vigilar_cola(recuento: &Recuento, cola: &Weak<ThumbnailQueue>) {
+pub fn vigilar_cola(cola: &Weak<ThumbnailQueue>) {
     let mut vigilancia = Vigilancia::new(Instant::now());
     loop {
         // Primero lo que queda: la cola descuenta un trabajo después de
         // avisar de su evento, así que el recuento leído después ya lo tiene.
-        let Some(sin_terminar) = cola.upgrade().map(|cola| cola.unfinished()) else {
+        let Some((sin_terminar, (hechas, fallidas))) = cola.upgrade().map(|cola| {
+            let sin_terminar = cola.unfinished();
+            (sin_terminar, cola.terminadas())
+        }) else {
             return;
         };
-        let hechas = recuento.hechas.load(Ordering::Relaxed);
-        let fallidas = recuento.fallidas.load(Ordering::Relaxed);
         for texto in vigilancia.paso(Instant::now(), hechas, fallidas, sin_terminar) {
             escribir(&texto);
         }
@@ -332,6 +308,10 @@ impl Vigilancia {
                     ));
                     self.base = total;
                     self.desde = None;
+                } else if sin_terminar == 0 {
+                    // Todas estaban ya hechas: no hay nada que contar y el
+                    // siguiente tramo no debe medirse desde este.
+                    self.desde = None;
                 }
             }
         }
@@ -370,7 +350,6 @@ mod pruebas {
         }
         assert!(!activo());
         assert!(empezar().is_none());
-        assert!(Recuento::nuevo().is_none());
     }
 
     #[test]
@@ -459,23 +438,6 @@ mod pruebas {
     }
 
     #[test]
-    fn el_recuento_separa_hechas_y_fallidas() {
-        let recuento = Recuento::default();
-        recuento.contar(&ThumbnailEvent::Ready {
-            photo_ids: vec![1, 2],
-        });
-        recuento.contar(&ThumbnailEvent::Failed {
-            photo_ids: vec![3],
-            message: "dañada".into(),
-        });
-        recuento.contar(&ThumbnailEvent::Stopped {
-            message: "sin disco".into(),
-        });
-        assert_eq!(recuento.hechas.load(Ordering::Relaxed), 1);
-        assert_eq!(recuento.fallidas.load(Ordering::Relaxed), 1);
-    }
-
-    #[test]
     fn la_vigilancia_escribe_cada_minuto_y_al_vaciarse() {
         let t0 = Instant::now();
         let s = |n| t0 + Duration::from_secs(n);
@@ -501,6 +463,15 @@ mod pruebas {
         assert!(v.paso(s(500), 199, 1, 1).is_empty());
         assert_eq!(
             v.paso(s(502), 200, 1, 0),
+            ["miniaturas: cola vacía, 1 en 2 s (30 por minuto)"]
+        );
+        // Un tramo en el que todas estaban ya hechas no escribe nada ni
+        // alarga el siguiente.
+        assert!(v.paso(s(600), 200, 1, 3).is_empty());
+        assert!(v.paso(s(601), 200, 1, 0).is_empty());
+        assert!(v.paso(s(900), 200, 1, 1).is_empty());
+        assert_eq!(
+            v.paso(s(902), 201, 1, 0),
             ["miniaturas: cola vacía, 1 en 2 s (30 por minuto)"]
         );
     }
