@@ -112,6 +112,29 @@ pub fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
     ))
 }
 
+/// Diferencia máxima por canal entre píxeles para que un JPEG cuente como
+/// liso; la misma que usa la interfaz con los fotogramas de vídeo.
+const FLAT_JPEG_TOLERANCE: u8 = 6;
+
+/// Si un JPEG del tamaño de una miniatura es todo casi del mismo color. Con
+/// uno mayor o que no se puede decodificar responde que no.
+pub fn is_flat_jpeg(bytes: &[u8]) -> bool {
+    if !jpeg_size(bytes).is_some_and(|(w, h)| w <= THUMBNAIL_MAX_WIDTH && h <= THUMBNAIL_HEIGHT) {
+        return false;
+    }
+    let Ok(img) = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg) else {
+        return false;
+    };
+    let (mut min, mut max) = ([u8::MAX; 3], [u8::MIN; 3]);
+    img.to_rgb8().pixels().all(|pixel| {
+        (0..3).all(|c| {
+            min[c] = min[c].min(pixel.0[c]);
+            max[c] = max[c].max(pixel.0[c]);
+            max[c] - min[c] <= FLAT_JPEG_TOLERANCE
+        })
+    })
+}
+
 /// Orientación EXIF (1 a 8) de la imagen principal.
 ///
 /// Devuelve `None` si el archivo no tiene EXIF, no trae la etiqueta o su
