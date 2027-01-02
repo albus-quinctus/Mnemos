@@ -66,11 +66,25 @@ jobs:
         env:
           # El strip de linuxdeploy no entiende las bibliotecas de Ubuntu 24.04.
           NO_STRIP: ${{ runner.os == 'Linux' && 'true' || '' }}
-      # La libva de la AppImage impide decodificar vídeo por hardware: se aparta
-      # para que se use la del sistema (entorno_linux.rs).
-      - name: Apartar la libva de la AppImage
+      # El WebKit de la AppImage busca sus traducciones en una ruta relativa
+      # («././/share/locale», desde $APPDIR/usr): solo ve las que van dentro.
+      # Ubuntu 24.04 no publica las de 4.1, pero las de 4.0 que trae el paquete
+      # de idioma de GNOME tienen los mismos textos.
+      - name: Descargar las traducciones de WebKitGTK
         if: runner.os == 'Linux'
-        run: empaquetado/appimage-libva.sh target/release/bundle/appimage/*.AppImage
+        run: |
+          mkdir "$RUNNER_TEMP/idioma"
+          cd "$RUNNER_TEMP/idioma"
+          apt-get download language-pack-gnome-es-base
+          dpkg -x language-pack-gnome-es-base_*.deb raiz
+      # La libva de la AppImage impide decodificar vídeo por hardware: se aparta
+      # para que se use la del sistema (entorno_linux.rs). De paso se añaden
+      # las traducciones.
+      - name: Apartar la libva de la AppImage y añadir las traducciones
+        if: runner.os == 'Linux'
+        run: >-
+          empaquetado/appimage-libva.sh target/release/bundle/appimage/*.AppImage
+          "$RUNNER_TEMP/idioma/raiz/usr/share/locale-langpack/es/LC_MESSAGES/WebKit2GTK-4.0.mo"
       # tar conserva los permisos de ejecución, que upload-artifact pierde.
       - name: Recoger el ejecutable
         shell: bash
@@ -99,6 +113,10 @@ jobs:
             exit 1
           fi
           test -e squashfs-root/usr/lib/libva-respaldo/libva.so.2
+          if ! test -s squashfs-root/usr/share/locale/es/LC_MESSAGES/WebKitGTK-4.1.mo; then
+            echo "La AppImage no lleva la traducción de WebKitGTK: el menú de los textos saldrá en inglés"
+            exit 1
+          fi
           # Sin libva del sistema, con la de respaldo, libav tiene que cargar.
           LD_LIBRARY_PATH=squashfs-root/usr/lib/libva-respaldo \
             ldd squashfs-root/usr/lib/gstreamer-1.0/libgstlibav.so | tee ldd.txt

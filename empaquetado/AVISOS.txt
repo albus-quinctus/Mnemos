@@ -30,7 +30,8 @@ https://ffmpeg.org/
 WebKitGTK (solo en MNEMOS-linux.AppImage)
 -----------------------------------------
 Motor web que dibuja la interfaz de MNEMOS en Linux (webkit2gtk 4.1 de
-Ubuntu 24.04).
+Ubuntu 24.04). Sus textos en español (el menú de los campos de texto) son los
+del paquete language-pack-gnome-es-base de Ubuntu 24.04.
 Licencia: GNU LGPL 2.1 o posterior, y partes con licencia BSD.
 https://webkitgtk.org/
 

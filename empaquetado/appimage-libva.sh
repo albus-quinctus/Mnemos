@@ -9,16 +9,27 @@
 # que decodifica por software la necesita para cargar, y en equipos sin libva
 # la app la busca en usr/lib/libva-respaldo.
 #
-# Uso: empaquetado/appimage-libva.sh MNEMOS.AppImage
+# De paso, ya que se rehace, puede meter las traducciones de WebKitGTK (el
+# menú contextual de los campos de texto). El WebKit de la AppImage busca las
+# suyas en la ruta relativa «././/share/locale» y AppRun arranca desde
+# $APPDIR/usr, así que solo mira usr/share/locale de dentro de la AppImage,
+# nunca las del sistema: sin el archivo, el menú sale en inglés.
+#
+# Uso: empaquetado/appimage-libva.sh MNEMOS.AppImage [WebKitGTK-es.mo]
 # Necesita squashfs-tools y patchelf. Rehace la AppImage en su sitio con el
 # mismo arranque (runtime), compresión y tamaño de bloque que la original.
 set -euo pipefail
 
-if [ "$#" -ne 1 ]; then
-  echo "Uso: $0 MNEMOS.AppImage" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo "Uso: $0 MNEMOS.AppImage [WebKitGTK-es.mo]" >&2
   exit 2
 fi
 appimage=$(realpath "$1")
+traduccion=${2:-}
+if [ -n "$traduccion" ] && [ ! -s "$traduccion" ]; then
+  echo "No existe la traducción de WebKitGTK: $traduccion" >&2
+  exit 1
+fi
 trabajo=$(mktemp -d)
 trap 'rm -rf "$trabajo"' EXIT
 
@@ -50,6 +61,13 @@ done
 for libreria in "$respaldo"/*; do
   [ -L "$libreria" ] || patchelf --set-rpath '$ORIGIN:$ORIGIN/..' "$libreria"
 done
+
+if [ -n "$traduccion" ]; then
+  # El nombre es el que pide webkit2gtk 4.1, venga de donde venga el archivo.
+  destino=usr/share/locale/es/LC_MESSAGES/WebKitGTK-4.1.mo
+  install -D -m 644 "$traduccion" "$trabajo/raiz/$destino"
+  echo "añadida: $destino"
+fi
 
 mksquashfs "$trabajo/raiz" "$trabajo/raiz.squashfs" -root-owned -noappend \
   -comp "$compresion" -b "$bloque" -quiet
