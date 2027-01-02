@@ -59,13 +59,13 @@ impl Ambito {
 }
 
 /// Meses con fotos de una vista (Fotos sin archivadas, Favoritos o Archivo).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn vista_meses(vista: View, estado: State<'_, OpenLibrary>) -> Result<Vec<Month>, String> {
     with_library(&estado, |lib| lib.view_months(vista))
 }
 
 /// Página de fotos de una vista, con el mismo cursor que `fotos`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn vista_fotos(
     vista: View,
     despues: Option<TimelineCursor>,
@@ -138,7 +138,7 @@ pub fn seleccionar_rango(
 }
 
 /// Todos los títulos de día de la biblioteca.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn titulos_dia(estado: State<'_, OpenLibrary>) -> Result<Vec<DayTitle>, String> {
     with_library(&estado, Library::day_titles)
 }
