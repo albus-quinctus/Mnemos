@@ -1451,7 +1451,9 @@
       {#key foto.id}
         {#if esVideo && !noReproducible && preparando === null && !comprobandoCopia}
           <!-- Controles nativos del motor web; se para solo al cambiar de
-               elemento porque el `{#key}` lo vuelve a crear. -->
+               elemento porque el `{#key}` lo vuelve a crear. Tras usarlos, el
+               foco vuelve al visor para que las teclas (Esc) sigan siendo
+               suyas. -->
           {#key reaperturas}
             <!-- svelte-ignore a11y_media_has_caption -->
             <video
@@ -1463,6 +1465,7 @@
               autoplay
               playsinline
               preload="auto"
+              onpointerup={() => visor?.focus({ preventScroll: true })}
               onloadstart={(e) => alCargarVideo(e.currentTarget)}
               onvolumechange={(e) => alCambiarVolumen(e.currentTarget)}
               onplay={() => trasFin.alReproducir()}
