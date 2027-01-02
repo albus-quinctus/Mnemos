@@ -236,8 +236,8 @@ pub const DEFAULT_MAX_DISTANCE: u32 = 8;
 /// Distancia máxima que se puede pedir (`mnemos parecidas --distancia`).
 pub const MAX_DISTANCE: u32 = 16;
 
-/// Huellas de contenido por grupo como mucho, para que no salgan cadenas de
-/// fotos que no se parecen entre sí.
+/// Huellas de contenido por grupo como mucho, para que la fila se pueda
+/// revisar.
 pub const MAX_GROUP_SIZE: usize = 50;
 
 /// Grupos por página como máximo.
@@ -358,56 +358,39 @@ fn hamming(a: u64, b: u64) -> u32 {
     mnemos_imaging::hamming(a, b)
 }
 
-fn find(parent: &mut [usize], mut i: usize) -> usize {
-    while parent[i] != i {
-        parent[i] = parent[parent[i]];
-        i = parent[i];
-    }
-    i
-}
-
-/// Componentes conexas de `members` usando solo las aristas entre ellos.
-fn components(members: &[usize], edges: &HashMap<usize, Vec<usize>>) -> Vec<Vec<usize>> {
-    let pos: HashMap<usize, usize> = members.iter().enumerate().map(|(p, &m)| (m, p)).collect();
-    let mut parent: Vec<usize> = (0..members.len()).collect();
-    for (p, m) in members.iter().enumerate() {
-        for n in edges.get(m).into_iter().flatten() {
-            if let Some(&q) = pos.get(n) {
-                let (a, b) = (find(&mut parent, p), find(&mut parent, q));
-                if a != b {
-                    parent[a.max(b)] = a.min(b);
-                }
-            }
-        }
-    }
-    let mut by_root: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (p, &m) in members.iter().enumerate() {
-        by_root.entry(find(&mut parent, p)).or_default().push(m);
-    }
-    by_root.into_values().filter(|c| c.len() > 1).collect()
-}
-
-/// Corta los grupos de más de [`MAX_GROUP_SIZE`]: se quedan los más
-/// cercanos al primero y el resto vuelve a buscar grupo entre sí.
-fn split_large(
-    group: Vec<usize>,
-    bits: &[u64],
-    edges: &HashMap<usize, Vec<usize>>,
-    out: &mut Vec<Vec<usize>>,
-) {
-    let mut pending = vec![group];
-    while let Some(mut g) = pending.pop() {
-        if g.len() <= MAX_GROUP_SIZE {
-            out.push(g);
+/// Reparte las huellas en grupos en los que **todas** se parecen entre sí
+/// (enlace completo): así una cadena A~B~C no junta A con C si están lejos.
+///
+/// `pairs[d]` son las parejas a distancia `d` que se parecen. Se recorren de
+/// más a menos parecidas y dos grupos se unen solo si cada huella de uno se
+/// parece (`similar`) a todas las del otro y no pasan de [`MAX_GROUP_SIZE`].
+/// Así las casi idénticas se juntan primero y cada huella está en un grupo
+/// como mucho.
+fn complete_linkage(
+    len: usize,
+    pairs: &[Vec<(usize, usize)>],
+    similar: impl Fn(usize, usize) -> bool,
+) -> Vec<Vec<usize>> {
+    let mut cluster: Vec<usize> = (0..len).collect();
+    let mut members: Vec<Vec<usize>> = (0..len).map(|i| vec![i]).collect();
+    for &(i, j) in pairs.iter().flatten() {
+        let (a, b) = (cluster[i], cluster[j]);
+        if a == b
+            || members[a].len() + members[b].len() > MAX_GROUP_SIZE
+            || !members[a]
+                .iter()
+                .all(|&x| members[b].iter().all(|&y| similar(x, y)))
+        {
             continue;
         }
-        g.sort_unstable();
-        let first = bits[g[0]];
-        g[1..].sort_by_key(|&i| (hamming(bits[i], first), i));
-        let rest = g.split_off(MAX_GROUP_SIZE);
-        out.push(g);
-        pending.extend(components(&rest, edges));
+        let moved = std::mem::take(&mut members[b]);
+        for &m in &moved {
+            cluster[m] = a;
+        }
+        members[a].extend(moved);
     }
+    members.retain(|g| g.len() > 1);
+    members
 }
 
 impl Library {
@@ -521,23 +504,21 @@ impl Library {
             }
         }
 
+        let similar = |i: usize, j: usize| {
+            hamming(bits[i], bits[j]) <= max_distance && !dismissed.contains(&(i.min(j), i.max(j)))
+        };
         let index = ChunkIndex::new(&bits, max_distance);
-        let mut edges: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut pairs = vec![Vec::new(); max_distance as usize + 1];
         let mut near = Vec::new();
         for (i, &b) in bits.iter().enumerate() {
             index.within(&bits, b, &mut near);
-            for &j in &near {
-                if j != i && !dismissed.contains(&(i.min(j), i.max(j))) {
-                    edges.entry(i).or_default().push(j);
+            for &j in near.iter().filter(|&&j| j > i) {
+                if similar(i, j) {
+                    pairs[hamming(b, bits[j]) as usize].push((i, j));
                 }
             }
         }
-        let linked: Vec<usize> = (0..bits.len()).filter(|i| edges.contains_key(i)).collect();
-        let mut groups = Vec::new();
-        for g in components(&linked, &edges) {
-            split_large(g, &bits, &edges, &mut groups);
-        }
-
+        let groups = complete_linkage(bits.len(), &pairs, similar);
         let mut photos_stmt = self.conn.prepare(&format!(
             "SELECT p.id, p.content_hash, p.rel_path, p.width, p.height, p.size_bytes,
                     p.{DATE}, strftime('%Y-%m-%d', p.{DATE}, 'unixepoch'), p.favorite,
@@ -974,7 +955,7 @@ pub(crate) mod tests {
     #[test]
     fn los_grupos_enormes_se_cortan() {
         let (_dir, lib) = library();
-        // 120 huellas a 1 o 2 bits de la misma: un solo componente.
+        // 120 huellas a 4 bits o menos entre sí: todas se parecen.
         let mut id = 0;
         for a in 0..16 {
             for b in a..16 {
@@ -988,7 +969,29 @@ pub(crate) mod tests {
         let g = grupos(&lib);
         assert!(g.iter().all(|g| g.len() <= MAX_GROUP_SIZE));
         assert_eq!(g.iter().map(Vec::len).sum::<usize>(), 120);
-        assert_eq!(g.iter().map(Vec::len).max(), Some(MAX_GROUP_SIZE));
+        assert!(g.len() >= 3);
+    }
+
+    #[test]
+    fn una_cadena_no_junta_los_extremos() {
+        let (_dir, lib) = library();
+        // A–B–C–D–E: cada una a 6 bits de la siguiente y A a 24 de E.
+        for (i, hash) in ["aa", "bb", "cc", "dd", "ee"].into_iter().enumerate() {
+            let id = i as i64 + 1;
+            foto_con_huella(&lib, id, hash, (1u64 << (6 * i)) - 1, id);
+        }
+        assert_eq!(grupos(&lib), [vec![3, 4], vec![1, 2]]);
+    }
+
+    #[test]
+    fn un_grupo_claro_no_arrastra_a_la_vecina() {
+        let (_dir, lib) = library();
+        // Tres casi iguales y una cuarta a 8 bits o menos solo de la última.
+        foto_con_huella(&lib, 1, "aa", 0, 1);
+        foto_con_huella(&lib, 2, "bb", 0b1, 2);
+        foto_con_huella(&lib, 3, "cc", 0b11, 3);
+        foto_con_huella(&lib, 4, "dd", 0x3FF, 4);
+        assert_eq!(grupos(&lib), [vec![1, 2, 3]]);
     }
 
     #[test]
